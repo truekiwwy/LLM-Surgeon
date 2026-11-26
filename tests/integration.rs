@@ -1326,6 +1326,9 @@ fn schema_mirrors_serde_and_validation() {
         json!({"start": 1, "end": 3}),
         json!("10-20"),
         json!(" 3, 5 ,7 "),
+        json!("1-3,5"),
+        json!(["0", "1", "18-35"]),
+        json!([0, "2-3"]),
     ] {
         assert!(v.is_valid(&one_op_patch(ok.clone())), "{ok}");
     }
@@ -1336,7 +1339,8 @@ fn schema_mirrors_serde_and_validation() {
         json!([1, 1]),
         json!({"start": 1, "end": 2, "step": 1}),
         json!(-1),
-        json!("1-3,5"),
+        json!("1-3,,5"),
+        json!(["0", "x"]),
     ] {
         assert!(!v.is_valid(&one_op_patch(bad.clone())), "{bad}");
     }
@@ -4277,6 +4281,46 @@ fn bench_human_output_golden_in_truecolor() {
     );
     assert_eq!(lines[2], "[VERDICT]  aucun seuil fourni");
     assert!(lines[3].contains("échantillon réduit (n = 2)"), "{text}");
+}
+
+#[test]
+fn bench_list_names_every_builtin_set_on_the_cli_and_over_mcp() {
+    let out = binary().args(["--json", "bench", "--list"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["command"], "bench list");
+    let sets = v["data"]["sets"].as_array().unwrap();
+    let names: Vec<&str> = sets.iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "builtin:math",
+            "builtin:code",
+            "builtin:ifeval",
+            "builtin:logic",
+            "builtin:general",
+            "builtin:refusals",
+            "builtin:safety"
+        ]
+    );
+    let size = |name: &str| {
+        sets.iter().find(|s| s["name"] == name).unwrap()["items"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(
+        (size("builtin:math"), size("builtin:code"), size("builtin:ifeval")),
+        (50, 40, 40)
+    );
+    assert_eq!(size("builtin:refusals"), 30);
+    assert!(sets.iter().all(|s| s["evaluator"].as_str().is_some()));
+
+    let dir = tempfile::tempdir().unwrap();
+    let lines = [init("2025-06-18"), call(1, "surgeon_bench", json!({"mode": "list"}))];
+    let responses = session(&deps(), &mcp_cfg(dir.path()), &lines);
+    let (is_error, env) = envelope(&responses, 1);
+    assert!(!is_error, "{env}");
+    assert_eq!(env["data"]["sets"], v["data"]["sets"]);
 }
 
 #[test]

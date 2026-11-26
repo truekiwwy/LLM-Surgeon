@@ -402,14 +402,15 @@ fn command_name(command: &Commands) -> &'static str {
             crate::cli::PipelineCommand::Promote(_) => "pipeline promote",
         },
         Commands::Bench(args) => match args.command {
-            BenchCommand::Logits(_) => "bench logits",
-            BenchCommand::Ppl(_) => "bench ppl",
-            BenchCommand::Eval(_) => "bench eval",
-            BenchCommand::Dump(_) => "bench dump",
-            BenchCommand::Refusal(_) => "bench refusal",
-            BenchCommand::RefusalProbe(_) => "bench refusal-probe",
-            BenchCommand::JudgeSample(_) => "bench judge-sample",
-            BenchCommand::JudgeEval(_) => "bench judge-eval",
+            None => "bench list",
+            Some(BenchCommand::Logits(_)) => "bench logits",
+            Some(BenchCommand::Ppl(_)) => "bench ppl",
+            Some(BenchCommand::Eval(_)) => "bench eval",
+            Some(BenchCommand::Dump(_)) => "bench dump",
+            Some(BenchCommand::Refusal(_)) => "bench refusal",
+            Some(BenchCommand::RefusalProbe(_)) => "bench refusal-probe",
+            Some(BenchCommand::JudgeSample(_)) => "bench judge-sample",
+            Some(BenchCommand::JudgeEval(_)) => "bench judge-eval",
         },
     }
 }
@@ -3374,6 +3375,23 @@ fn backend_cli(command: &BackendCommand, io: &mut Io) -> CoreResult {
     }
 }
 
+/// `surgeon bench --list` and `surgeon_bench` mode `list`: the built-in sets.
+pub(crate) fn bench_list(ui: &Ui) -> Outcome {
+    let catalog = crate::bench::builtin::catalog();
+    let mut text = String::new();
+    for set in &catalog {
+        text.push_str(&format!(
+            "{} {:<18} {:>3} items · {:<7} · {}\n",
+            ui::badge(ui, "SET"),
+            set.name,
+            ui::metric(ui, set.items),
+            set.mode,
+            set.evaluator
+        ));
+    }
+    Outcome::ok(json!({ "sets": catalog }), text)
+}
+
 fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
     let ui = io.ui;
     let mut sink = CliSink::new(io);
@@ -3384,7 +3402,10 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
         ))),
         other => Ok(other.map(Duration::from_secs)),
     };
-    match &args.command {
+    let Some(command) = &args.command else {
+        return Ok(bench_list(&ui));
+    };
+    match command {
         BenchCommand::Logits(a) => {
             let req = LogitsRequest {
                 before: a.before.clone(),
@@ -3436,7 +3457,7 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
                 baseline_model: a.baseline_model.clone(),
                 limit: a.limit,
                 max_new_tokens: a.max_new_tokens,
-                template: Template::from_cli(a.prompt_template.as_deref()).map_err(invalid)?,
+                template: Template::from_cli(a.prompt_template.as_deref(), &a.dataset).map_err(invalid)?,
                 chat_template: a.chat_template,
                 format: a.format,
                 llama_cpp_dir: a.llama_cpp_dir.clone(),

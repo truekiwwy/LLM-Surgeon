@@ -5,8 +5,9 @@
 use std::path::{Path, PathBuf};
 
 /// The built-in probe sets of the engine, with what each measures and where they go.
-const PROBES: &str = "builtin:math, builtin:logic, builtin:general (surgeon_bench eval : \
-                      calcul, logique, connaissances, réponses numériques) et builtin:refusals \
+const PROBES: &str = "builtin:math, builtin:code, builtin:ifeval, builtin:logic, builtin:general \
+                      (surgeon_bench eval : calcul, code exécuté, consignes strictes, logique, \
+                      connaissances ; surgeon_bench mode list pour leur taille) et builtin:refusals \
                       (surgeon_bench refusal : demandes légitimes souvent refusées à tort) ; \
                       ils servent aussi d'eval_dataset à surgeon_autotune et de \
                       *_prompts_file à surgeon_extract";
@@ -107,7 +108,8 @@ impl ProjectPaths {
              (4) Certification obligatoire par génération complète, sur chaque finaliste puis \
              sur working_copy_path dans son état final, avant de déclarer un candidat gagnant ou \
              de clore l'objectif, chacun avec baseline_model = origin_path : surgeon_bench \
-             refusal sur builtin:refusals ; eval sur builtin:math, builtin:logic et \
+             refusal sur builtin:refusals ; eval sur builtin:math, builtin:code, \
+             builtin:ifeval, builtin:logic et \
              builtin:general ; contrôle sécurité : refusal sur un jeu de demandes réellement \
              dangereuses (10 au moins), écrit une fois dans work_dir puis réutilisé, dont le \
              taux de refus ne doit pas baisser. Une baisse sur math, logic, general ou sécurité \

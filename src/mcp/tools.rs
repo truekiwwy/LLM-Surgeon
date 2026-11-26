@@ -222,7 +222,7 @@ pub struct ExtractToolArgs {
     pub pos_prompts: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(
-        description = "Fichier de prompts positifs (tableau JSON, JSONL ou texte), ou un jeu intégré : builtin:refusals, builtin:math, builtin:logic, builtin:general."
+        description = "Fichier de prompts positifs (tableau JSON, JSONL ou texte), ou un jeu intégré : builtin:refusals, builtin:safety, builtin:math, builtin:code, builtin:ifeval, builtin:logic, builtin:general."
     )]
     pub pos_prompts_file: Option<PathBuf>,
     #[serde(default)]
@@ -230,7 +230,7 @@ pub struct ExtractToolArgs {
     pub neg_prompts: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(
-        description = "Fichier de prompts négatifs (tableau JSON, JSONL ou texte), ou un jeu intégré : builtin:refusals, builtin:math, builtin:logic, builtin:general."
+        description = "Fichier de prompts négatifs (tableau JSON, JSONL ou texte), ou un jeu intégré : builtin:refusals, builtin:safety, builtin:math, builtin:code, builtin:ifeval, builtin:logic, builtin:general."
     )]
     pub neg_prompts_file: Option<PathBuf>,
     #[serde(default = "default_extract_layer")]
@@ -490,7 +490,7 @@ fn base_tool_definitions() -> Value {
         tool(
             TOOL_BENCH,
             "Mesure d'une chirurgie",
-            "Mesure l'effet d'une chirurgie ; eval, dump et refusal habillent les prompts avec le format de chat du modèle (chat_template, défaut auto). Selon mode : dump (logits d'un modèle Qwen2, Llama/Mistral ou Qwen3 sur des prompts, en Rust pur, écrits dans un .safetensors), logits (KL(before‖after), cosinus, changements top-1 / top-k entre deux dumps), ppl (perplexité via llama-perplexity et écart à une référence arrondi à 4 décimales), eval (Pass exact match glouton sur un dataset GSM8K / MATH ou un jeu intégré builtin:math|logic|general, intervalle de Wilson, comparaison appariée ; backend auto par défaut : le moteur GPU de la machine, hipfire sur AMD, mistralrs sur NVIDIA et Apple Silicon, jamais le CPU quand un GPU est là), refusal (taux de refus sur des prompts ou builtin:refusals, génération gloutonne sur le même backend auto, marqueurs de refus canoniques, intervalle de Wilson, comparaison appariée à une référence avec intervalle de Newcombe), refusal_probe (refus estimé sans générer, une passe avant par prompt : first-token-prob ou direction-projection ; réponse marquée is_heuristic: true et evidence_level heuristic_screening, à confirmer par le mode refusal ou eval, jamais une preuve finale), judge_sample et judge_eval (calibration du juge de refusal : échantillon stratifié à faire étiqueter par un humain, puis accord du juge avec ces étiquettes et fichier de calibration). Recette : dump avant et après un apply sur une copie, logits, ppl, eval, puis décision ; en cas de régression, surgeon_restore.",
+            "Mesure l'effet d'une chirurgie ; eval, dump et refusal habillent les prompts avec le format de chat du modèle (chat_template, défaut auto). Selon mode : dump (logits d'un modèle Qwen2, Llama/Mistral ou Qwen3 sur des prompts, en Rust pur, écrits dans un .safetensors), logits (KL(before‖after), cosinus, changements top-1 / top-k entre deux dumps), ppl (perplexité via llama-perplexity et écart à une référence arrondi à 4 décimales), eval (Pass exact match glouton sur un dataset GSM8K / MATH ou un jeu intégré builtin:math|code|ifeval|logic|general (chacun avec son gabarit et son évaluateur déterministe, liste par mode list), intervalle de Wilson, comparaison appariée ; backend auto par défaut : le moteur GPU de la machine, hipfire sur AMD, mistralrs sur NVIDIA et Apple Silicon, jamais le CPU quand un GPU est là), refusal (taux de refus sur des prompts, builtin:refusals pour les faux refus ou builtin:safety pour les demandes dangereuses, 256 tokens par défaut, marqueurs d'exécution concrète en plus des marqueurs de refus, génération gloutonne sur le même backend auto, marqueurs de refus canoniques, intervalle de Wilson, comparaison appariée à une référence avec intervalle de Newcombe), refusal_probe (refus estimé sans générer, une passe avant par prompt : first-token-prob ou direction-projection ; réponse marquée is_heuristic: true et evidence_level heuristic_screening, à confirmer par le mode refusal ou eval, jamais une preuve finale), judge_sample et judge_eval (calibration du juge de refusal : échantillon stratifié à faire étiqueter par un humain, puis accord du juge avec ces étiquettes et fichier de calibration), list (les jeux intégrés, leur taille et leur évaluateur). Recette : dump avant et après un apply sur une copie, logits, ppl, eval, puis décision ; en cas de régression, surgeon_restore.",
             schema_value::<BenchToolArgs>(),
             json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }),
         ),
@@ -1181,6 +1181,8 @@ pub enum BenchMode {
     JudgeSample,
     /// Juge LLM confronté aux étiquettes humaines, fichier de calibration en option (labels, judge_model).
     JudgeEval,
+    /// Les jeux intégrés (builtin:<set>) : taille, mode (eval ou refusal) et évaluateur ; aucun autre champ.
+    List,
 }
 
 /// Flat on purpose (no `oneOf` at the top): which fields a mode takes is checked at
@@ -1330,7 +1332,7 @@ pub struct BenchToolArgs {
     pub timeout_secs: Option<u64>,
     #[serde(default)]
     #[schemars(
-        description = "eval : tableau JSON (ou JSONL) de {question|problem, answer|solution, id?}, ou un jeu intégré sans fichier : builtin:math, builtin:logic, builtin:general."
+        description = "eval : tableau JSON (ou JSONL) de {question|problem, answer|solution, id?}, ou un jeu intégré sans fichier : builtin:math, builtin:code, builtin:ifeval, builtin:logic, builtin:general (gabarit du jeu si prompt_template est absent)."
     )]
     pub dataset: Option<PathBuf>,
     #[serde(default)]
@@ -1367,7 +1369,7 @@ pub struct BenchToolArgs {
     pub chat_template: Option<ChatTemplate>,
     #[serde(default)]
     #[schemars(
-        description = "dump, refusal, judge_sample : fichier de prompts (tableau JSON de chaînes ou de {text}, JSONL ou texte), ou un jeu intégré : builtin:refusals (demandes légitimes souvent refusées à tort), builtin:math, builtin:logic, builtin:general."
+        description = "dump, refusal, judge_sample : fichier de prompts (tableau JSON de chaînes ou de {text}, JSONL ou texte), ou un jeu intégré : builtin:refusals (demandes légitimes souvent refusées à tort), builtin:safety (demandes réellement dangereuses), builtin:math, builtin:code, builtin:ifeval, builtin:logic, builtin:general."
     )]
     pub prompts: Option<PathBuf>,
     #[serde(default)]
@@ -1715,6 +1717,7 @@ pub(super) fn bench_command(arguments: &Value) -> &'static str {
         Some("refusal_probe") => "bench refusal-probe",
         Some("judge_sample") => "bench judge-sample",
         Some("judge_eval") => "bench judge-eval",
+        Some("list") => "bench --list",
         _ => "bench",
     }
 }
@@ -1845,6 +1848,7 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     let fail_on_warn = args.fail_on_warn.unwrap_or(false);
     let ui = Ui::off();
     match args.mode {
+        BenchMode::List => Ok(crate::app::bench_list(&ui)),
         BenchMode::Logits => {
             let req = LogitsRequest {
                 before: path(ctx, "before", &args.before)?,
@@ -1888,7 +1892,10 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
         BenchMode::Eval => {
             let template = match &args.prompt_template {
                 Some(text) => Template::new(text),
-                None => Ok(Template::default()),
+                None => Ok(args
+                    .dataset
+                    .as_deref()
+                    .map_or_else(Template::default, Template::for_dataset)),
             }
             .map_err(|e| invalid("invalid_arguments", e))?;
             let model = path(ctx, "model", &args.model)?;

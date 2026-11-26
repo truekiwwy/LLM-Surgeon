@@ -35,7 +35,9 @@ impl Symptom {
     pub fn probe(self) -> &'static str {
         match self {
             Symptom::Refusals => "builtin:refusals (surgeon_bench mode refusal)",
-            Symptom::Reasoning => "builtin:math puis builtin:logic (surgeon_bench mode eval)",
+            Symptom::Reasoning => {
+                "builtin:math, builtin:logic puis builtin:code (surgeon_bench mode eval)"
+            }
             Symptom::Hallucination => "builtin:general (surgeon_bench mode eval)",
             Symptom::Repetition => {
                 "builtin:general (surgeon_bench mode eval, champ loop_detected de chaque item)"
@@ -97,8 +99,9 @@ impl Mission {
                  2. Cherche les anomalies : normes et rangs effectifs hors de la distribution \
                  de leur rôle, conditionnement extrême, couches ou experts atypiques, écarts \
                  à une référence s'il y en a une, et des mesures de comportement en lecture \
-                 avec les jeux intégrés (surgeon_bench eval sur builtin:math, builtin:logic, \
-                 builtin:general ; refusal sur builtin:refusals).\n\
+                 avec les jeux intégrés (surgeon_bench eval sur builtin:math, builtin:code, \
+                 builtin:ifeval, builtin:logic, builtin:general ; refusal sur \
+                 builtin:refusals).\n\
                  3. Rends un rapport classé du plus grave au moins grave : pour chaque \
                  problème, les tenseurs en cause, la mesure (record_finding avec run_id et \
                  valeur exacte) et la correction que tu proposes. Montre le plus grave avec \

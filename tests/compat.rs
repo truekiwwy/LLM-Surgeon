@@ -139,6 +139,14 @@
 //! - refusal subsets: `bench refusal --limit` (first N prompts, default all) and the existing
 //!   property `limit` of `surgeon_bench` accepted in mode `refusal`, additive. One entry added
 //!   to `cli_surface.json`; no tool schema, no output hash moved.
+//! - benchmark overhaul: `bench --list` (the subcommand of `bench` becomes optional, exactly
+//!   one of it or `--list`) and the mode `list` of `surgeon_bench`; `--max-tokens` as an alias
+//!   of `bench refusal --max-new-tokens`, whose default goes back from 40 to 256 (one
+//!   deliberate change of default: a compliance after a first warning was missed). The
+//!   `layers` of a patch operation, `surgeon_extract`, `surgeon_inspect`,
+//!   `surgeon_causal_trace` and now `surgeon_compose` also take mixed lists (`["0",
+//!   "18-35"]`) and mixed CSV (`"0,1,18-35"`); every former value stays valid. Only the
+//!   `schema` hash (the patch schema) and the tool schema hash moved.
 //!
 //! Apart from that value, no entry changed or disappeared, and the only output hashes that moved are the two
 //! schemas, which list those properties; every extraction file is still byte for byte what

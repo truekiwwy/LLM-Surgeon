@@ -200,7 +200,7 @@ pub fn binary(
         PillarKind::Gsm8k => {
             let template = match &pillar.prompt_template {
                 Some(path) => Template::from_file(path).map_err(bench_error)?,
-                None => Template::default(),
+                None => Template::for_dataset(dataset),
             };
             let req = EvalRequest {
                 model: model.to_path_buf(),

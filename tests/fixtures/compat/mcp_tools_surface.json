@@ -44,13 +44,21 @@
             {
               "anyOf": [
                 {
-                  "pattern": "^\\s*([Aa][Ll][Ll]|\\d+\\s*-\\s*\\d+|\\d+(\\s*,\\s*\\d+)*)\\s*$",
+                  "pattern": "^\\s*([Aa][Ll][Ll]|\\d+(\\s*-\\s*\\d+)?(\\s*,\\s*\\d+(\\s*-\\s*\\d+)?)*)\\s*$",
                   "type": "string"
                 },
                 {
                   "items": {
-                    "minimum": 0.0,
-                    "type": "integer"
+                    "anyOf": [
+                      {
+                        "minimum": 0.0,
+                        "type": "integer"
+                      },
+                      {
+                        "pattern": "^\\s*\\d+(\\s*-\\s*\\d+)?\\s*$",
+                        "type": "string"
+                      }
+                    ]
                   },
                   "minItems": 1,
                   "type": "array",
@@ -385,13 +393,21 @@
                   "layers": {
                     "anyOf": [
                       {
-                        "pattern": "^\\s*([Aa][Ll][Ll]|\\d+\\s*-\\s*\\d+|\\d+(\\s*,\\s*\\d+)*)\\s*$",
+                        "pattern": "^\\s*([Aa][Ll][Ll]|\\d+(\\s*-\\s*\\d+)?(\\s*,\\s*\\d+(\\s*-\\s*\\d+)?)*)\\s*$",
                         "type": "string"
                       },
                       {
                         "items": {
-                          "minimum": 0.0,
-                          "type": "integer"
+                          "anyOf": [
+                            {
+                              "minimum": 0.0,
+                              "type": "integer"
+                            },
+                            {
+                              "pattern": "^\\s*\\d+(\\s*-\\s*\\d+)?\\s*$",
+                              "type": "string"
+                            }
+                          ]
                         },
                         "minItems": 1,
                         "type": "array",
@@ -729,13 +745,21 @@
             {
               "anyOf": [
                 {
-                  "pattern": "^\\s*([Aa][Ll][Ll]|\\d+\\s*-\\s*\\d+|\\d+(\\s*,\\s*\\d+)*)\\s*$",
+                  "pattern": "^\\s*([Aa][Ll][Ll]|\\d+(\\s*-\\s*\\d+)?(\\s*,\\s*\\d+(\\s*-\\s*\\d+)?)*)\\s*$",
                   "type": "string"
                 },
                 {
                   "items": {
-                    "minimum": 0.0,
-                    "type": "integer"
+                    "anyOf": [
+                      {
+                        "minimum": 0.0,
+                        "type": "integer"
+                      },
+                      {
+                        "pattern": "^\\s*\\d+(\\s*-\\s*\\d+)?\\s*$",
+                        "type": "string"
+                      }
+                    ]
                   },
                   "minItems": 1,
                   "type": "array",
@@ -1422,6 +1446,12 @@
             {
               "enum": [
                 "judge_eval"
+              ],
+              "type": "string"
+            },
+            {
+              "enum": [
+                "list"
               ],
               "type": "string"
             }
@@ -2703,11 +2733,55 @@
           ]
         },
         "layers": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "pattern": "^\\s*([Aa][Ll][Ll]|\\d+(\\s*-\\s*\\d+)?(\\s*,\\s*\\d+(\\s*-\\s*\\d+)?)*)\\s*$",
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "minimum": 0.0,
+                        "type": "integer"
+                      },
+                      {
+                        "pattern": "^\\s*\\d+(\\s*-\\s*\\d+)?\\s*$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "end": {
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "start": {
+                      "minimum": 0.0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "end",
+                    "start"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "mode": {
           "anyOf": [
@@ -3134,13 +3208,21 @@
             {
               "anyOf": [
                 {
-                  "pattern": "^\\s*([Aa][Ll][Ll]|\\d+\\s*-\\s*\\d+|\\d+(\\s*,\\s*\\d+)*)\\s*$",
+                  "pattern": "^\\s*([Aa][Ll][Ll]|\\d+(\\s*-\\s*\\d+)?(\\s*,\\s*\\d+(\\s*-\\s*\\d+)?)*)\\s*$",
                   "type": "string"
                 },
                 {
                   "items": {
-                    "minimum": 0.0,
-                    "type": "integer"
+                    "anyOf": [
+                      {
+                        "minimum": 0.0,
+                        "type": "integer"
+                      },
+                      {
+                        "pattern": "^\\s*\\d+(\\s*-\\s*\\d+)?\\s*$",
+                        "type": "string"
+                      }
+                    ]
                   },
                   "minItems": 1,
                   "type": "array",

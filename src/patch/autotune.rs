@@ -537,7 +537,7 @@ fn selection_inputs(req: &AutotuneRequest, sel: &SelectionRequest) -> Result<Sel
                 baseline_model: None,
                 limit: *limit,
                 max_new_tokens: bench::DEFAULT_MAX_NEW_TOKENS,
-                template: bench::prompt::Template::default(),
+                template: bench::prompt::Template::for_dataset(path),
                 chat_template: ChatTemplate::Auto,
                 format: dataset::DatasetFormat::default(),
                 llama_cpp_dir: None,

@@ -412,7 +412,7 @@ mod tests {
             .question
             .as_deref()
             .unwrap()
-            .starts_with("Tom has 15 apples"));
+            .starts_with("A 1200-liter tank"));
         assert_eq!(second.gold.as_deref(), Some("20"));
         assert!(second.after.good);
         let before = second.before.as_ref().unwrap();

@@ -133,10 +133,10 @@ fn uses_backend(command: &Commands) -> bool {
         Commands::Eval(_) => true,
         Commands::Bench(b) => matches!(
             b.command,
-            BenchCommand::Ppl(_)
-                | BenchCommand::Eval(_)
-                | BenchCommand::Refusal(_)
-                | BenchCommand::JudgeEval(_)
+            Some(BenchCommand::Ppl(_))
+                | Some(BenchCommand::Eval(_))
+                | Some(BenchCommand::Refusal(_))
+                | Some(BenchCommand::JudgeEval(_))
         ),
         Commands::Pipeline(p) => matches!(
             p.command,
@@ -160,13 +160,13 @@ pub fn apply_with(command: &mut Commands, user: &BackendConfig) -> Result<(), St
     match command {
         Commands::Eval(a) => fill_dir(&mut a.llama_cpp_dir, user),
         Commands::Bench(b) => match &mut b.command {
-            BenchCommand::Ppl(a) => fill_dir(&mut a.llama_cpp_dir, user),
-            BenchCommand::JudgeEval(a) => fill_dir(&mut a.judge_args.llama_cpp_dir, user),
-            BenchCommand::Eval(a) => {
+            Some(BenchCommand::Ppl(a)) => fill_dir(&mut a.llama_cpp_dir, user),
+            Some(BenchCommand::JudgeEval(a)) => fill_dir(&mut a.judge_args.llama_cpp_dir, user),
+            Some(BenchCommand::Eval(a)) => {
                 let (backend, dir, g) = (&mut a.backend, &mut a.llama_cpp_dir, &mut a.generation);
                 generation(backend, dir, g, user);
             }
-            BenchCommand::Refusal(a) => {
+            Some(BenchCommand::Refusal(a)) => {
                 let (backend, dir) = (&mut a.backend, &mut a.judge_args.llama_cpp_dir);
                 generation(backend, dir, &mut a.generation, user);
             }
@@ -215,7 +215,7 @@ mod tests {
         let mut cmd = parse(&[EVAL.as_slice(), &["30"]].concat());
         apply_with(&mut cmd, &gpu_user()).unwrap();
         let Commands::Bench(b) = cmd else { panic!() };
-        let BenchCommand::Eval(a) = b.command else {
+        let Some(BenchCommand::Eval(a)) = b.command else {
             panic!()
         };
         assert_eq!(a.backend, Some(Backend::LlamaServer));
@@ -236,7 +236,7 @@ mod tests {
         );
         apply_with(&mut cmd, &gpu_user()).unwrap();
         let Commands::Bench(b) = cmd else { panic!() };
-        let BenchCommand::Eval(a) = b.command else {
+        let Some(BenchCommand::Eval(a)) = b.command else {
             panic!()
         };
         // Native: the user's -ngl does not apply, the flag's batch does.
@@ -249,7 +249,7 @@ mod tests {
         let mut cmd = parse(&[EVAL.as_slice(), &["30"]].concat());
         apply_with(&mut cmd, &BackendConfig::default()).unwrap();
         let Commands::Bench(b) = cmd else { panic!() };
-        let BenchCommand::Eval(a) = b.command else {
+        let Some(BenchCommand::Eval(a)) = b.command else {
             panic!()
         };
         assert_eq!(
@@ -265,7 +265,7 @@ mod tests {
         let mut cmd = parse(&["bench", "refusal", "--model", "m", "--prompts", "p"]);
         apply_with(&mut cmd, &BackendConfig::default()).unwrap();
         let Commands::Bench(b) = cmd else { panic!() };
-        let BenchCommand::Refusal(a) = b.command else {
+        let Some(BenchCommand::Refusal(a)) = b.command else {
             panic!()
         };
         assert_eq!(a.backend, Some(Backend::Auto), "never the CPU by default");
@@ -283,7 +283,7 @@ mod tests {
         let mut cmd = parse(&[EVAL.as_slice(), &["30"]].concat());
         apply_with(&mut cmd, &user).unwrap();
         let Commands::Bench(b) = cmd else { panic!() };
-        let BenchCommand::Eval(a) = b.command else {
+        let Some(BenchCommand::Eval(a)) = b.command else {
             panic!()
         };
         assert_eq!(a.backend, Some(Backend::MistralRs));

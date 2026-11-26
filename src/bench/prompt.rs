@@ -37,10 +37,17 @@ impl Template {
         Self::new(text.trim_start_matches('\u{feff}'))
     }
 
-    /// CLI form: `@path` reads a file, anything else is the template itself.
-    pub fn from_cli(spec: Option<&str>) -> Result<Self> {
+    /// The template a built-in set brings (`\boxed{}` answers, raw instructions...), else
+    /// the default.
+    pub fn for_dataset(dataset: &Path) -> Self {
+        super::builtin::template(dataset).map_or_else(Self::default, |t| Self(t.to_owned()))
+    }
+
+    /// CLI form: `@path` reads a file, anything else is the template itself; none given,
+    /// the dataset's own ([`Self::for_dataset`]).
+    pub fn from_cli(spec: Option<&str>, dataset: &Path) -> Result<Self> {
         match spec {
-            None => Ok(Self::default()),
+            None => Ok(Self::for_dataset(dataset)),
             Some(s) => match s.strip_prefix('@') {
                 Some(path) => Self::from_file(Path::new(path)),
                 None => Self::new(s),
@@ -67,13 +74,18 @@ mod tests {
         assert_eq!(t.render("2+2?"), "Q: 2+2?\nAgain: 2+2?");
         assert!(Template::new("no variable").is_err());
         assert!(Template::default().render("x").contains("Problem: x"));
-        assert_eq!(Template::from_cli(None).unwrap(), Template::default());
+        let file = Path::new("data.json");
+        assert_eq!(Template::from_cli(None, file).unwrap(), Template::default());
+        let math = Template::from_cli(None, Path::new("builtin:math")).unwrap();
+        assert!(math.render("x").contains("boxed"), "a built-in set brings its template");
+        let raw = Template::from_cli(None, Path::new("builtin:ifeval")).unwrap();
+        assert_eq!(raw.render("Write a haiku."), "Write a haiku.");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("t.txt");
         std::fs::write(&path, "<<{question}>>").unwrap();
         let spec = format!("@{}", path.display());
         assert_eq!(
-            Template::from_cli(Some(&spec)).unwrap().render("a"),
+            Template::from_cli(Some(&spec), Path::new("builtin:math")).unwrap().render("a"),
             "<<a>>"
         );
         assert_ne!(t.sha256(), Template::default().sha256());

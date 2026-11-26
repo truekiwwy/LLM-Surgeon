@@ -477,9 +477,13 @@ pub struct AutotuneArgs {
 /// output, incompatible shapes, generation), 9 threshold exceeded with `--fail-on-warn`,
 /// 70 internal.
 #[derive(Debug, Clone, Args)]
+#[command(args_conflicts_with_subcommands = true, arg_required_else_help = true)]
 pub struct BenchArgs {
+    /// List the built-in sets (builtin:<set>) with their size, mode and evaluator.
+    #[arg(long)]
+    pub list: bool,
     #[command(subcommand)]
-    pub command: BenchCommand,
+    pub command: Option<BenchCommand>,
 }
 
 #[derive(Debug, Clone, Subcommand)]
@@ -1284,12 +1288,22 @@ mod tests {
     }
 
     #[test]
+    fn bench_list_stands_alone() {
+        let Commands::Bench(b) = parse(&["bench", "--list"]).unwrap().command else {
+            panic!()
+        };
+        assert!(b.list && b.command.is_none());
+        assert!(parse(&["bench"]).is_err(), "a mode or --list is required");
+        assert!(parse(&["bench", "--list", "eval", "--model", "m", "--dataset", "d"]).is_err());
+    }
+
+    #[test]
     fn bench_subcommands_defaults_requirements_and_conflicts() {
         let bench = |args: &[&str]| -> BenchCommand {
             let mut argv = vec!["bench"];
             argv.extend_from_slice(args);
             match parse(&argv).unwrap().command {
-                Commands::Bench(b) => b.command,
+                Commands::Bench(b) => b.command.unwrap(),
                 other => panic!("{other:?}"),
             }
         };

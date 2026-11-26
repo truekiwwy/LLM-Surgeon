@@ -34,7 +34,8 @@ pub const CERTIFY_REMINDER: &str = "[Rappel du studio] Tu t'apprêtes à conclur
      (surgeon_bench mode refusal_probe, is_heuristic: true) : c'est un criblage, pas une preuve. \
      Avant de déclarer un candidat gagnant ou de clore l'objectif, certifie working_copy_path \
      par génération complète : surgeon_bench mode refusal (builtin:refusals) et mode eval \
-     (builtin:math, builtin:logic, builtin:general), chacun avec baseline_model = origin_path. \
+     (builtin:math, builtin:code, builtin:ifeval, builtin:logic, builtin:general), chacun avec \
+     baseline_model = origin_path. \
      Si tu ne peux pas, dis explicitement que le résultat n'est pas certifié.";
 
 fn file_name(v: &Value) -> String {

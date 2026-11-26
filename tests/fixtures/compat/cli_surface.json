@@ -2750,6 +2750,26 @@
             "false"
           ],
           "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "list",
+          "long": "list",
+          "num_args": "0",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LIST"
+          ]
+        },
+        {
+          "action": "SetTrue",
+          "aliases": null,
+          "default_values": [
+            "false"
+          ],
+          "env": null,
           "global": true,
           "hidden": false,
           "id": "json",
@@ -2820,7 +2840,7 @@
       ],
       "hidden": false,
       "name": "bench",
-      "subcommand_required": true,
+      "subcommand_required": false,
       "subcommands": [
         {
           "aliases": [],
@@ -4522,9 +4542,11 @@
             },
             {
               "action": "Set",
-              "aliases": null,
+              "aliases": [
+                "max-tokens"
+              ],
               "default_values": [
-                "40"
+                "256"
               ],
               "env": null,
               "global": false,
