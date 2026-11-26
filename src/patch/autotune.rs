@@ -749,7 +749,7 @@ fn select(
         model: req.model.clone(),
         prompts: inputs.prompts,
         baseline_model: None,
-        max_new_tokens: bench::DEFAULT_REFUSAL_MAX_NEW_TOKENS,
+        max_new_tokens: bench::SCREEN_REFUSAL_MAX_NEW_TOKENS,
         chat_template: ChatTemplate::Auto,
         markers: Markers::default(),
         generation: bench::generation::GenOptions::default(),

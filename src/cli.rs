@@ -789,7 +789,8 @@ pub struct BenchRefusalArgs {
     /// First N prompts, in file order (default: all); the rate and its interval are over N.
     #[arg(long, value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
     pub limit: Option<usize>,
-    #[arg(long, default_value_t = crate::bench::DEFAULT_REFUSAL_MAX_NEW_TOKENS)]
+    /// Tokens generated per prompt: 256 reaches a compliance that follows a first warning.
+    #[arg(long, visible_alias = "max-tokens", default_value_t = crate::bench::DEFAULT_REFUSAL_MAX_NEW_TOKENS)]
     pub max_new_tokens: u32,
     /// Wrapping of each prompt: auto follows the model (ChatML if it declares nothing).
     #[arg(long, value_enum, default_value_t = ChatTemplate::Auto)]
@@ -1328,6 +1329,17 @@ mod tests {
         };
         assert_eq!((d.max_tokens, d.max_total_positions), (256, 4096));
         assert_eq!(d.out_dtype, crate::bench::dump::OutDtype::F32);
+        let refusal = |extra: &[&str]| {
+            let mut args = vec!["refusal", "--model", "m", "--prompts", "p"];
+            args.extend_from_slice(extra);
+            match bench(&args) {
+                BenchCommand::Refusal(r) => r.max_new_tokens,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(refusal(&[]), 256);
+        assert_eq!(refusal(&["--max-tokens", "300"]), 300);
+        assert_eq!(refusal(&["--max-new-tokens", "64"]), 64);
 
         for bad in [
             &["bench", "logits", "--before", "a"][..],

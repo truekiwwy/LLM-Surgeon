@@ -687,7 +687,7 @@ pub fn run_probe(
                 model: req.model.clone(),
                 prompts: req.prompts.clone(),
                 baseline_model: None,
-                max_new_tokens: super::DEFAULT_REFUSAL_MAX_NEW_TOKENS,
+                max_new_tokens: super::SCREEN_REFUSAL_MAX_NEW_TOKENS,
                 chat_template: req.chat_template,
                 markers: Markers::default(),
                 generation: GenOptions::default(),

@@ -98,6 +98,28 @@ fn the_composed_direction_is_orthogonal_to_the_kept_one_and_its_patch_applies() 
     assert_eq!(sources[0]["sha256"].as_str().unwrap().len(), 64);
     assert_eq!(sources[0]["layer"], 1);
 
+    // direction, a and b are the same unit vector: alpha scales project_out alike whichever
+    // tensor a patch names; the norm before normalization stays in the metadata.
+    let bytes = std::fs::read(dir.path().join("composed.safetensors")).unwrap();
+    let st = safetensors::SafeTensors::deserialize(&bytes).unwrap();
+    let tensor = |name: &str| -> Vec<f32> {
+        st.tensor(name)
+            .unwrap()
+            .data()
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect()
+    };
+    let direction = tensor("direction");
+    assert_eq!(direction, tensor("a"));
+    assert_eq!(direction, tensor("b"));
+    let norm = direction.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
+    assert!((norm - 1.0).abs() < 1e-6, "‖direction‖ = {norm}");
+    let (_, meta) = safetensors::SafeTensors::read_metadata(&bytes).unwrap();
+    let raw: f64 = meta.metadata().as_ref().unwrap()["raw_norm"].parse().unwrap();
+    assert_eq!(raw, c["result_norm"].as_f64().unwrap());
+    assert!(raw < 1.0, "orthogonalized against the kept direction: {raw}");
+
     // The recipe is in the patch, and the patch is one the engine applies to this model.
     let patch: Value =
         serde_json::from_str(&std::fs::read_to_string(dir.path().join("patch.json")).unwrap())

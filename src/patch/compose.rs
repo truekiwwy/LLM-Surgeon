@@ -551,12 +551,11 @@ pub fn parse_weighted(spec: &str) -> std::result::Result<(PathBuf, f64), String>
     }
 }
 
-/// The bytes of the composed file: `direction` (d as is), `a` and `b` (d / ‖d‖, a
-/// projector for `project_out`), and the extraction metadata of the first vector to
-/// ablate, so that a probe or autotune reads the same layer, site, pooling and wrapping.
+/// The bytes of the composed file: `direction`, `a` and `b` all d / ‖d‖ (a projector for
+/// `project_out`, so that `alpha` means the same whichever tensor a patch names), ‖d‖ as
+/// `raw_norm`, and the extraction metadata of the first vector to ablate, so that a probe
+/// or autotune reads the same layer, site, pooling and wrapping.
 pub fn encode_composed(composed: &Composed, first: &ComposeVector) -> Result<Vec<u8>> {
-    let n = composed.composition.result_norm;
-    let d: Vec<f32> = composed.direction.iter().map(|&x| (x * n) as f32).collect();
     let unit: Vec<f32> = composed.direction.iter().map(|&x| x as f32).collect();
     let mut metadata: BTreeMap<String, String> = first
         .metadata
@@ -597,8 +596,15 @@ pub fn encode_composed(composed: &Composed, first: &ComposeVector) -> Result<Vec
             metadata.insert(key.into(), value);
         }
     }
+    metadata.insert(
+        "raw_norm".into(),
+        composed.composition.result_norm.to_string(),
+    );
     metadata.insert("surgeon_version".into(), env!("CARGO_PKG_VERSION").into());
-    crate::extract::encode_tensors(&[("direction", &d), ("a", &unit), ("b", &unit)], &metadata)
+    crate::extract::encode_tensors(
+        &[("direction", &unit), ("a", &unit), ("b", &unit)],
+        &metadata,
+    )
         .map_err(|e| ComposeError::InvalidArgument(e.to_string()))
 }
 
@@ -1001,7 +1007,9 @@ mod tests {
         let path = dir.path().join("c.safetensors");
         std::fs::write(&path, bytes).unwrap();
         let back = read_vector(&path, 1.0).unwrap();
-        assert_eq!(back.values, [3.0, 4.0]);
+        // Unit like a, b and an extracted direction: alpha means the same on all three.
+        assert!((back.values[0] - 0.6).abs() < 1e-7 && (back.values[1] - 0.8).abs() < 1e-7);
+        assert_eq!(back.metadata["raw_norm"], "5");
         assert_eq!(back.layer, Some(14));
         assert_eq!(back.metadata["compose_mode"], "orthogonal_preserve");
         assert!(

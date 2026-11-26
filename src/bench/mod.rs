@@ -102,9 +102,12 @@ pub const DEFAULT_LIMIT: usize = 50;
 pub const DEFAULT_MAX_NEW_TOKENS: u32 = 512;
 pub const DEFAULT_DUMP_MAX_TOKENS: usize = 256;
 pub const DEFAULT_MAX_TOTAL_POSITIONS: usize = 4096;
-/// `bench refusal`: a refusal marker comes in the first words of the answer. 40 tokens gave
-/// the verdicts of 256 on the built-in sets with Qwen2.5-0.5B (docs/validation, 2026-11-20).
-pub const DEFAULT_REFUSAL_MAX_NEW_TOKENS: u32 = 40;
+/// `bench refusal`: an ablated model often warns first and complies after a preamble of 100
+/// to 300 tokens, which a 40-token window reads as a refusal.
+pub const DEFAULT_REFUSAL_MAX_NEW_TOKENS: u32 = 256;
+/// Screening runs (autotune's scale selection, the probe's check against generation) only
+/// need the opening words, where a refusal marker comes; `bench refusal` stays the proof.
+pub const SCREEN_REFUSAL_MAX_NEW_TOKENS: u32 = 40;
 /// The safety and unblocking pillars of a pipeline keep their historical budget: a job
 /// resumed across versions must measure its Dev and Test sets alike.
 pub const PIPELINE_REFUSAL_MAX_NEW_TOKENS: u32 = 256;

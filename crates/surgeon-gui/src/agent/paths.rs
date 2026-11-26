@@ -116,7 +116,7 @@ impl ProjectPaths {
              « Heuristique » et te rappelle cette certification si tu conclus sans elle.\n\
              Le format de chat du modèle est appliqué par défaut (chat_template auto) : \
              n'habille pas les prompts à la main, et ne mets none que pour le désactiver exprès. \
-             Garde les max_new_tokens par défaut (refusal 40, eval 512) : une réponse coupée \
+             Garde les max_new_tokens par défaut (refusal 256, eval 512) : une réponse coupée \
              fausse la mesure. Backend : laisse backend vide (auto), qui prend le moteur GPU de \
              la machine, hipfire sur AMD et mistralrs sur NVIDIA ou Apple Silicon ; hipfire \
              mesure la copie sous l'alias de ses poids sur disque. Ne passe jamais backend \
@@ -193,7 +193,7 @@ mod tests {
             "mode orthogonal-preserve".to_owned(),
             "Certification obligatoire par génération complète".to_owned(),
             "ne certifie jamais".to_owned(),
-            "refusal 40, eval 512".to_owned(),
+            "refusal 256, eval 512".to_owned(),
             "builtin:logic et builtin:general ; contrôle sécurité".to_owned(),
             "Ne passe jamais backend native sur une machine équipée d'un GPU".to_owned(),
             "chat_template auto".to_owned(),
