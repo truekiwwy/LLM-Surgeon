@@ -5917,6 +5917,55 @@ fn mcp_extract_methods_and_autotune_tool() {
 }
 
 #[test]
+fn mcp_extract_takes_layers_as_integers_strings_ranges_or_csv() {
+    let f = extract_fixture("F32", false);
+    let root = f.dir.path();
+    let extract = |id: i64, layers: Value| {
+        call(
+            id,
+            "surgeon_extract",
+            json!({"model": "qwen2-mini", "pos_prompts_file": f.pos, "neg_prompts_file": f.neg,
+                   "layers": layers, "out": format!("s{id}.safetensors")}),
+        )
+    };
+    let lines = [
+        init("2025-06-18"),
+        extract(1, json!([0, 1, 2])),
+        extract(2, json!(["0", "1", "2-3"])),
+        extract(3, json!("0,1,2")),
+        extract(4, json!("1-3")),
+        extract(5, json!("0,2-3")),
+        extract(6, json!("[\"1\", \"2\"]")),
+        extract(7, json!(["0", "x"])),
+    ];
+    let responses = session(&deps(), &mcp_cfg(root), &lines);
+    for (id, expected) in [
+        (1, vec![0, 1, 2]),
+        (2, vec![0, 1, 2, 3]),
+        (3, vec![0, 1, 2]),
+        (4, vec![1, 2, 3]),
+        (5, vec![0, 2, 3]),
+        (6, vec![1, 2]),
+    ] {
+        let (is_error, env) = envelope(&responses, id);
+        assert!(!is_error, "{id}: {env}");
+        let layers: Vec<u64> = env["data"]["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["layer"].as_u64().unwrap())
+            .collect();
+        assert_eq!(layers, expected, "{id}");
+    }
+    let (is_error, env) = envelope(&responses, 7);
+    assert!(is_error);
+    assert!(
+        env["error"]["message"].as_str().unwrap().contains("« x »"),
+        "{env}"
+    );
+}
+
+#[test]
 fn mcp_extract_returns_its_stats_and_autotune_takes_builtin_and_inline_sets() {
     let t = autotune_fixture("F32");
     let root = t.f.dir.path();

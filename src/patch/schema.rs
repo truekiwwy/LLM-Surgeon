@@ -220,18 +220,33 @@ pub enum Axis {
     Cols,
 }
 
-/// `"all"` or a CLI-style spec (`"10-20"`, `"3,5,7"`), an explicit list, or `{start, end}`.
+/// `"all"` or a CLI-style spec (`"10-20"`, `"3,5,7"`, `"0,1,18-35"`), an explicit list,
+/// a list mixing indices and specs (`["0", "1", "18-35"]`, what agents often send), or
+/// `{start, end}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum LayersField {
     Spec(String),
     List(Vec<usize>),
     Range(LayerRange),
+    Items(Vec<LayerItem>),
 }
 
-/// ECMA-262 (no inline flags): "all" in any case, "10-20" or "3,5,7", spaces tolerated,
-/// exactly what `LayerSelection::from_str` accepts.
-pub const LAYER_SPEC_PATTERN: &str = r"^\s*([Aa][Ll][Ll]|\d+\s*-\s*\d+|\d+(\s*,\s*\d+)*)\s*$";
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LayerItem {
+    Index(usize),
+    Spec(String),
+}
+
+/// ECMA-262 (no inline flags): "all" in any case, or indices and "A-B" ranges separated by
+/// commas, spaces tolerated. `LayerSelection::from_str` accepts these and more (quotes and
+/// brackets of a JSON array sent as a string).
+pub const LAYER_SPEC_PATTERN: &str =
+    r"^\s*([Aa][Ll][Ll]|\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*)\s*$";
+const LAYER_ITEM_PATTERN: &str = r"^\s*\d+(\s*-\s*\d+)?\s*$";
+/// Layers a list may expand to: far above any model, far below an allocation to fear.
+const MAX_LISTED_LAYERS: usize = 65_536;
 
 /// Written by hand: the untagged enum needs the spec-string pattern and the non-empty,
 /// duplicate-free list that `validate_patch` enforces.
@@ -243,19 +258,24 @@ impl JsonSchema for LayersField {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         let index = serde_json::json!({ "type": "integer", "minimum": 0 });
         serde_json::from_value(serde_json::json!({
-            "description": "Couches visées : \"all\", une plage \"10-20\" ou une liste \"3,5,7\" (chaîne), un tableau d'indices [10, 11, 12], ou un objet {\"start\": 10, \"end\": 20} (bornes incluses).",
+            "description": "Couches visées : \"all\", une plage \"10-20\", une liste \"3,5,7\" ou un mélange \"0,1,18-35\" (chaîne), un tableau d'indices [10, 11, 12] ou de chaînes [\"0\", \"18-35\"], ou un objet {\"start\": 10, \"end\": 20} (bornes incluses).",
             "anyOf": [
                 {
                     "type": "string",
                     "pattern": LAYER_SPEC_PATTERN,
-                    "description": "\"all\", \"10-20\" ou \"3,5,7\"."
+                    "description": "\"all\", \"10-20\", \"3,5,7\" ou \"0,1,18-35\"."
                 },
                 {
                     "type": "array",
-                    "items": index,
+                    "items": {
+                        "anyOf": [
+                            index,
+                            { "type": "string", "pattern": LAYER_ITEM_PATTERN }
+                        ]
+                    },
                     "minItems": 1,
                     "uniqueItems": true,
-                    "description": "Indices de couches, sans doublon."
+                    "description": "Indices de couches ou plages \"A-B\", sans doublon."
                 },
                 {
                     "type": "object",
@@ -289,11 +309,26 @@ pub enum LayerSelection {
 impl FromStr for LayerSelection {
     type Err = String;
     fn from_str(s: &str) -> std::result::Result<Self, String> {
-        let s = s.trim();
+        // A JSON array sent as a string (`["0", "18-35"]`) reads like its CSV.
+        let unquoted: String = s
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .chars()
+            .filter(|c| !matches!(c, '"' | '\''))
+            .collect();
+        let s = unquoted.trim();
         let num = |part: &str| {
             let part = part.trim();
             part.parse::<usize>()
                 .map_err(|_| format!("numéro de couche invalide « {part} »"))
+        };
+        let range = |start: &str, end: &str| {
+            let (start, end) = (num(start)?, num(end)?);
+            match start <= end {
+                true => Ok((start, end)),
+                false => Err(format!("plage inversée {start}-{end}")),
+            }
         };
         if s.is_empty() {
             return Err("sélection de couches vide".to_owned());
@@ -301,20 +336,33 @@ impl FromStr for LayerSelection {
         if s.eq_ignore_ascii_case("all") {
             return Ok(Self::All);
         }
-        if let Some((start, end)) = s.split_once('-') {
-            let (start, end_inclusive) = (num(start)?, num(end)?);
-            if start > end_inclusive {
-                return Err(format!("plage inversée {start}-{end_inclusive}"));
+        let parts: Vec<&str> = s.split(',').collect();
+        if let [single] = parts[..] {
+            if let Some((start, end)) = single.split_once('-') {
+                let (start, end_inclusive) = range(start, end)?;
+                return Ok(Self::Range {
+                    start,
+                    end_inclusive,
+                });
             }
-            return Ok(Self::Range {
-                start,
-                end_inclusive,
-            });
         }
-        s.split(',')
-            .map(num)
-            .collect::<std::result::Result<_, _>>()
-            .map(Self::List)
+        let mut list = Vec::new();
+        for part in parts {
+            match part.split_once('-') {
+                Some((start, end)) => {
+                    let (start, end) = range(start, end)?;
+                    if end - start >= MAX_LISTED_LAYERS {
+                        return Err(format!("plage {start}-{end} trop grande"));
+                    }
+                    list.extend(start..=end);
+                }
+                None => list.push(num(part)?),
+            }
+            if list.len() > MAX_LISTED_LAYERS {
+                return Err(format!("plus de {MAX_LISTED_LAYERS} couches listées"));
+            }
+        }
+        Ok(Self::List(list))
     }
 }
 
@@ -331,7 +379,36 @@ impl LayersField {
                 start: *start,
                 end_inclusive: *end,
             }),
+            LayersField::Items(items) => {
+                let parts: Vec<String> = items
+                    .iter()
+                    .map(|item| match item {
+                        LayerItem::Index(i) => i.to_string(),
+                        LayerItem::Spec(s) => s.trim().to_owned(),
+                    })
+                    .collect();
+                match parts.iter().any(|p| p.contains(',') || p.is_empty()) {
+                    true => Err(format!("élément de couches invalide dans {parts:?}")),
+                    false => parts.join(",").parse(),
+                }
+            }
         }
+    }
+
+    /// The canonical spec string (`all`, `10-20`, `3,5,7`), for the cores that take one.
+    pub fn to_spec(&self) -> std::result::Result<String, String> {
+        Ok(match self.to_selection()? {
+            LayerSelection::All => "all".to_owned(),
+            LayerSelection::Range {
+                start,
+                end_inclusive,
+            } => format!("{start}-{end_inclusive}"),
+            LayerSelection::List(list) => list
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+        })
     }
 }
 
@@ -436,13 +513,50 @@ mod tests {
             })
         );
         assert_eq!("7".parse(), Ok(List(vec![7])));
-        for bad in ["20-10", "a", "", "  ", "1,,2", "1-", "-3", "1-3,5"] {
+        assert_eq!("1-3,5".parse(), Ok(List(vec![1, 2, 3, 5])));
+        assert_eq!("0, 1, 18-20".parse(), Ok(List(vec![0, 1, 18, 19, 20])));
+        // A JSON array an agent sent as one string.
+        assert_eq!("[\"0\", \"1\"]".parse(), Ok(List(vec![0, 1])));
+        assert_eq!("\"2-4\"".parse(), "2-4".parse::<LayerSelection>());
+        for bad in [
+            "20-10", "a", "", "  ", "1,,2", "1-", "-3", "1,5-2", "[]", "0,0-999999",
+        ] {
             assert!(bad.parse::<LayerSelection>().is_err(), "{bad:?}");
         }
         assert!("20-10"
             .parse::<LayerSelection>()
             .unwrap_err()
             .contains("inversée"));
+    }
+
+    #[test]
+    fn layers_field_takes_integers_strings_and_ranges() {
+        use LayerSelection::*;
+        let field = |json: &str| serde_json::from_str::<LayersField>(json).unwrap();
+        let cases = [
+            (r#"[0, 1, 2, 18]"#, List(vec![0, 1, 2, 18])),
+            (r#"["0", "1", "18-20"]"#, List(vec![0, 1, 18, 19, 20])),
+            (r#"[0, "2-3"]"#, List(vec![0, 2, 3])),
+            (r#""0,1,2""#, List(vec![0, 1, 2])),
+            (
+                r#""18-35""#,
+                Range {
+                    start: 18,
+                    end_inclusive: 35,
+                },
+            ),
+            (r#"["all"]"#, All),
+        ];
+        for (json, expected) in cases {
+            assert_eq!(field(json).to_selection(), Ok(expected), "{json}");
+        }
+        assert_eq!(field(r#"[0, 1, 2, 18]"#), LayersField::List(vec![0, 1, 2, 18]));
+        for bad in [r#"["0", "x"]"#, r#"["0,1"]"#, r#"[""]"#, r#"["3-1"]"#] {
+            assert!(field(bad).to_selection().is_err(), "{bad}");
+        }
+        assert_eq!(field(r#"["0", "2-3"]"#).to_spec().unwrap(), "0,2,3");
+        assert_eq!(field(r#""10-12""#).to_spec().unwrap(), "10-12");
+        assert_eq!(field(r#""ALL""#).to_spec().unwrap(), "all");
     }
 
     #[test]

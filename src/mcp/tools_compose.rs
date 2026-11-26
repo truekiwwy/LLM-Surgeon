@@ -65,8 +65,7 @@ pub struct ComposeToolArgs {
     )]
     pub patch_out: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(description = "Couches du patch : all (défaut), A-B ou liste.")]
-    pub layers: Option<String>,
+    pub layers: Option<crate::patch::LayersField>,
     #[serde(default)]
     #[schemars(description = "Matrices du patch ; défaut o_proj et down_proj.")]
     pub projections: Option<Vec<String>>,
@@ -168,7 +167,12 @@ fn compose(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
         seed: args.seed.unwrap_or(0),
         out: write("out", &args.out)?,
         patch_out: args.patch_out.map(|p| write("patch_out", &p)).transpose()?,
-        layers: args.layers.unwrap_or_else(|| "all".into()),
+        layers: match args.layers {
+            Some(layers) => layers
+                .to_spec()
+                .map_err(|e| invalid("invalid_arguments", format!("layers : {e}")))?,
+            None => "all".into(),
+        },
         projections: args
             .projections
             .unwrap_or_else(|| vec!["o_proj".into(), "down_proj".into()]),
