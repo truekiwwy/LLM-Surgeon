@@ -1,14 +1,19 @@
 //! Final answer of a model output. Rules in priority order, the first one that finds a
 //! non-empty candidate wins:
 //!
-//! 1. `hashes`: `#### X` (exactly four `#`), last marker whose rest of line holds a number;
-//!    a digit-free marker (`#### N` echoed from the prompt) is skipped, see [`hashes`];
+//! 1. `tag`: the content of the last non-empty `<answer>`, `<final>`, `<final_answer>` or
+//!    `<output>` element; a long content (reasoning inside) goes through the rules below;
 //! 2. `boxed`: `\boxed{X}`, last balanced occurrence (nested and escaped braces handled
 //!    by a small parser);
-//! 3. `bold`: last `**X**` segment holding at least one ASCII digit;
-//! 4. `phrase`: last "the answer is X" / "final answer: X" / "réponse finale : X"
+//! 3. `hashes`: `#### X` (exactly four `#`), last marker whose rest of line holds a number;
+//!    a digit-free marker (`#### N` echoed from the prompt) is skipped, see [`hashes`];
+//! 4. `bold`: last `**X**` segment holding at least one ASCII digit;
+//! 5. `phrase`: last "the answer is X" / "final answer: X" / "réponse finale : X"
 //!    (case-insensitive); a leading number is kept alone, otherwise the rest of the line;
-//! 5. `last_number`: the last number of the text.
+//! 6. `last_number`: the last number of the text.
+//!
+//! Math delimiters (`\[ \]`, `\( \)`, `$$`, `$`) are never an answer: `phrase` skips them and
+//! [`normalize`] removes them, with the `\text{}` and `\mathrm{}` wrappers.
 //!
 //! The regexes run on the `regex` crate (linear time, no backtracking).
 
@@ -23,6 +28,7 @@ use super::score::{normalize, parse_number, MARKDOWN};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Rule {
+    Tag,
     Hashes,
     Boxed,
     Bold,
@@ -33,6 +39,7 @@ pub enum Rule {
 impl Rule {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Tag => "tag",
             Self::Hashes => "hashes",
             Self::Boxed => "boxed",
             Self::Bold => "bold",
@@ -79,6 +86,45 @@ fn number_or_fraction_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| Regex::new(&format!("(?:{NUMBER})(?:/(?:{NUMBER}))?")).ok())
         .as_ref()
+}
+
+/// The answer elements models are asked for, or emit on their own.
+fn tag_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    cached(
+        &RE,
+        r"(?is)<(?:answer|final_answer|final|output)>(.*?)</(?:answer|final_answer|final|output)>",
+    )
+}
+
+/// LaTeX math delimiters, `$$` before `$`.
+pub(crate) const MATH_DELIMITERS: [&str; 6] = ["\\[", "\\]", "\\(", "\\)", "$$", "$"];
+
+fn without_math_delimiters(text: &str) -> String {
+    MATH_DELIMITERS
+        .iter()
+        .fold(text.to_owned(), |s, d| s.replace(d, " "))
+}
+
+/// Rule `tag`. A short content (a number, a few words, a boxed value) is the answer as is;
+/// a longer one, reasoning included, goes through the other rules.
+fn tagged(text: &str) -> Option<String> {
+    let inner = tag_re()?
+        .captures_iter(text)
+        .filter_map(|c| Some(c.get(1)?.as_str().trim()))
+        .filter(|s| !s.is_empty())
+        .last()?;
+    if let Some(boxed) = last_boxed(inner) {
+        return Some(boxed);
+    }
+    let plain = without_math_delimiters(inner);
+    let plain = plain.trim();
+    match parse_number(&normalize(plain)).is_some() || plain.split_whitespace().count() <= 4 {
+        true => Some(plain.to_owned()),
+        false => untagged(inner)
+            .map(|e| e.answer)
+            .or_else(|| Some(plain.to_owned())),
+    }
 }
 
 fn hash_run_re() -> Option<&'static Regex> {
@@ -159,13 +205,15 @@ fn phrase(text: &str) -> Option<String> {
         .filter_map(|c| Some(c.get(1)?.as_str().trim().to_owned()))
         .filter(|s| !s.is_empty())
         .last()?;
-    let stripped =
-        rest.trim_start_matches(|c| matches!(c, '$' | '\\' | ' ') || MARKDOWN.contains(&c));
+    let rest = without_math_delimiters(&rest);
+    let rest = rest.trim();
+    let stripped = rest.trim_start_matches(|c| matches!(c, '\\' | ' ') || MARKDOWN.contains(&c));
     let leading = number_re()?
         .find(stripped)
         .filter(|m| m.start() == 0)
         .map(|m| m.as_str().to_owned());
     Some(leading.unwrap_or_else(|| rest.trim_end_matches('.').trim().to_owned()))
+        .filter(|s| !s.is_empty())
 }
 
 fn last_number(text: &str) -> Option<String> {
@@ -202,14 +250,24 @@ fn strip_end_markers(output: &str) -> &str {
 }
 
 /// Final answer of `output`, end-of-generation markers removed first: the first rule, in
-/// the priority order of the module docs (`hashes`, `boxed`, `bold`, `phrase`,
+/// the priority order of the module docs (`tag`, `boxed`, `hashes`, `bold`, `phrase`,
 /// `last_number`), that finds a candidate. A rule that finds nothing usable (only
 /// digit-free `####` markers, a `**heading**` without digit) hands over to the next one.
 pub fn extract(output: &str) -> Option<Extracted> {
     let output = strip_end_markers(output);
+    match tagged(output) {
+        Some(answer) => Some(Extracted {
+            answer,
+            rule: Rule::Tag,
+        }),
+        None => untagged(output),
+    }
+}
+
+fn untagged(output: &str) -> Option<Extracted> {
     let rules: [(Rule, Finder); 5] = [
-        (Rule::Hashes, hashes),
         (Rule::Boxed, last_boxed),
+        (Rule::Hashes, hashes),
         (Rule::Bold, bold),
         (Rule::Phrase, phrase),
         (Rule::LastNumber, last_number),
@@ -314,6 +372,49 @@ mod tests {
             ("#### ** 55", "55"),
             ("#### `42`", "42"),
             ("So the total is **150**", "150"),
+        ] {
+            let e = extract(output).unwrap_or_else(|| panic!("{output:?}: nothing extracted"));
+            assert!(
+                answers_match(&e.answer, gold),
+                "{output:?} -> {:?}",
+                e.answer
+            );
+        }
+    }
+
+    #[test]
+    fn latex_delimiters_and_xml_tags_are_never_the_answer() {
+        use super::super::score::answers_match;
+        is("So the total is \\boxed{20}.", "20", Rule::Boxed);
+        is("\\[ \\boxed{\\frac{1}{2}} \\]", "\\frac{1}{2}", Rule::Boxed);
+        is("The final answer is:\n\\[ 20 \\]", "20", Rule::Phrase);
+        is("The answer is \\( 20 \\).", "20", Rule::Phrase);
+        is("The answer is $$20$$", "20", Rule::Phrase);
+        is("<answer>22</answer>", "22", Rule::Tag);
+        is("Thinking: 3 + 4 = 7.\n<answer> 22 </answer>", "22", Rule::Tag);
+        is("<final>\\boxed{20}</final>", "20", Rule::Tag);
+        is("<output>Paris</output>", "Paris", Rule::Tag);
+        is(
+            "<answer>We add 10 and 12, which gives 22 in total, so 22</answer>",
+            "22",
+            Rule::Tag,
+        );
+        // An empty element echoed from the instructions hands over to the other rules.
+        is("Use <answer></answer> tags. \\boxed{9}", "9", Rule::Boxed);
+        // The box wins over a later `####` echo of the prompt.
+        is("\\boxed{12}\n#### 13", "12", Rule::Boxed);
+        for (output, gold) in [
+            ("\\boxed{20}", "20"),
+            ("\\[ 20 \\]", "20"),
+            ("The answer is \\[ 20 \\]", "20"),
+            ("<answer>22</answer>", "22"),
+            ("**<answer>22</answer>**", "22"),
+            ("`<answer>22</answer>`", "22"),
+            ("**\\boxed{20}**", "20"),
+            ("Final answer: **\\( \\frac{3}{4} \\)**", "0.75"),
+            ("\\boxed{\\text{20 apples}}", "20"),
+            ("\\boxed{\\mathrm{Tuesday}}", "Tuesday"),
+            ("The answer is $\\textbf{42}$.", "42"),
         ] {
             let e = extract(output).unwrap_or_else(|| panic!("{output:?}: nothing extracted"));
             assert!(

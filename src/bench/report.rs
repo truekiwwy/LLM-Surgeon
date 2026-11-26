@@ -212,7 +212,7 @@ pub struct ItemResult {
     pub gold: String,
     /// Réponse extraite de la sortie du modèle ; null si aucune.
     pub extracted: Option<String>,
-    /// Règle d'extraction gagnante : hashes, boxed, bold, phrase, last_number.
+    /// Règle d'extraction gagnante : tag, boxed, hashes, bold, phrase, last_number.
     pub rule: Option<String>,
     /// Exact match (numérique ou chaîne normalisée).
     pub correct: bool,

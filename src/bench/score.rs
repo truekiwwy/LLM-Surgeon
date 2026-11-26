@@ -1,7 +1,8 @@
 //! `surgeon bench eval`: greedy generation per question, answer extraction, exact match.
 //!
-//! Normalization (both sides): `\left`/`\right`, `\!`, `\,`, `\;`, `$`, `%`, `^\circ`
-//! removed, `\dfrac`/`\tfrac` -> `\frac`, `\text{X}` -> `X`, whitespace, a final `.` and
+//! Normalization (both sides): `\[ \]`, `\( \)`, `\left`/`\right`, `\!`, `\,`, `\;`, `$`,
+//! `%`, `^\circ` removed, `\dfrac`/`\tfrac` -> `\frac`, `\text{X}`, `\textbf{X}`,
+//! `\mathrm{X}`, `\mathbf{X}` and `\boxed{X}` -> `X`, whitespace, a final `.` and
 //! the Markdown markers around the answer (`*`, `_`, backticks) removed, a trailing unit word dropped after a number (`18dollars` -> `18`). When both
 //! sides read as numbers (`18`, `18.0`, `1,8e1`, `1,000`, `1/2`, `\frac{1}{2}`) they are
 //! compared numerically with a relative tolerance of 1e-9 (so `0.1+0.2` style rounding
@@ -51,10 +52,17 @@ fn unit_re() -> Option<&'static Regex> {
         .as_ref()
 }
 
-/// `\text{X}` -> `X`, every occurrence.
+/// Formatting commands whose argument is the answer itself.
+const WRAPPERS: [&str; 5] = ["\\text{", "\\textbf{", "\\mathrm{", "\\mathbf{", "\\boxed{"];
+
+/// `\text{X}`, `\mathrm{X}`... -> `X`, every occurrence.
 fn unwrap_text(mut s: String) -> String {
-    while let Some(at) = s.find("\\text{") {
-        let open = at + "\\text".len();
+    while let Some((at, wrapper)) = WRAPPERS
+        .iter()
+        .filter_map(|w| Some((s.find(w)?, *w)))
+        .min_by_key(|(at, _)| *at)
+    {
+        let open = at + wrapper.len() - 1;
         let mut depth = 0usize;
         let mut close = None;
         for (i, c) in s[open..].char_indices() {
@@ -80,6 +88,10 @@ fn unwrap_text(mut s: String) -> String {
 pub fn normalize(answer: &str) -> String {
     let mut s = answer.trim().to_owned();
     for (from, to) in [
+        ("\\[", ""),
+        ("\\]", ""),
+        ("\\(", ""),
+        ("\\)", ""),
         ("\\left", ""),
         ("\\right", ""),
         ("\\!", ""),
