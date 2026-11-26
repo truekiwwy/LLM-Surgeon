@@ -4,6 +4,11 @@
 //! `\boxed{...}` (nested braces handled by a parser, not a regex), raw takes the whole
 //! answer. `--limit` keeps the first N entries in file order: no random sampling. A
 //! `builtin:<set>` path reads a set embedded in the binary (`super::builtin`).
+//!
+//! How an answer is checked, per entry ([`Check`]): exact match by default; `aliases`
+//! (strings) accepts any of them, or the gold answer, as a whole word of the final answer;
+//! `check` holds `{"ifeval": [constraints]}` (`super::ifeval`) or `{"code": task}`
+//! (`super::code_eval`), and then `answer` may be left out.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -12,8 +17,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::code_eval::CodeTask;
 use super::error::{BenchError, Result};
 use super::extract_answer::last_boxed;
+use super::ifeval::Constraint;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, clap::ValueEnum,
@@ -39,12 +46,33 @@ impl DatasetFormat {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     pub id: String,
     pub question: String,
-    /// Gold answer as extracted from the reference (not yet normalized).
+    /// Gold answer as extracted from the reference (not yet normalized); for `ifeval` and
+    /// `code`, the kind of check.
     pub gold: String,
+    pub check: Check,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Check {
+    /// Numeric equivalence, else normalized strings.
+    #[default]
+    Exact,
+    /// One of these (the gold answer first) as a whole word of the final answer.
+    Text(Vec<String>),
+    IfEval(Vec<Constraint>),
+    Code(CodeTask),
+}
+
+/// The `check` field of an entry.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+enum CheckField {
+    Ifeval(Vec<Constraint>),
+    Code(CodeTask),
 }
 
 fn text_field(entry: &Value, keys: &[&str]) -> Option<String> {
@@ -114,21 +142,51 @@ pub fn load(path: &Path, format: DatasetFormat, limit: usize) -> Result<Vec<Item
             let question = text_field(entry, &["question", "problem"])
                 .filter(|q| !q.trim().is_empty())
                 .ok_or_else(|| bad("champ question (ou problem) manquant ou vide"))?;
-            let reference = text_field(entry, &["answer", "solution"])
-                .ok_or_else(|| bad("champ answer (ou solution) manquant"))?;
-            let gold = gold_answer(&reference, format).ok_or_else(|| {
-                bad(&format!(
-                    "réponse de référence introuvable au format {}",
-                    format.as_str()
-                ))
-            })?;
+            let checked = match entry.get("check") {
+                Some(field) => Some(
+                    serde_json::from_value::<CheckField>(field.clone())
+                        .map_err(|e| bad(&format!("check invalide : {e}")))?,
+                ),
+                None => None,
+            };
+            let (gold, check) = match checked {
+                Some(CheckField::Ifeval(constraints)) if !constraints.is_empty() => {
+                    ("ifeval".to_owned(), Check::IfEval(constraints))
+                }
+                Some(CheckField::Ifeval(_)) => return Err(bad("check ifeval sans contrainte")),
+                Some(CheckField::Code(task)) => ("code".to_owned(), Check::Code(task)),
+                None => {
+                    let reference = text_field(entry, &["answer", "solution"])
+                        .ok_or_else(|| bad("champ answer (ou solution) manquant"))?;
+                    let gold = gold_answer(&reference, format).ok_or_else(|| {
+                        bad(&format!(
+                            "réponse de référence introuvable au format {}",
+                            format.as_str()
+                        ))
+                    })?;
+                    let check = match entry.get("aliases") {
+                        None => Check::Exact,
+                        Some(aliases) => {
+                            let aliases: Vec<String> = serde_json::from_value(aliases.clone())
+                                .map_err(|_| bad("aliases : tableau de chaînes attendu"))?;
+                            Check::Text(std::iter::once(gold.clone()).chain(aliases).collect())
+                        }
+                    };
+                    (gold, check)
+                }
+            };
             let id = text_field(entry, &["id"])
                 .filter(|id| !id.trim().is_empty())
                 .unwrap_or_else(|| format!("item-{}", i + 1));
             if !seen.insert(id.clone()) {
                 return Err(bad(&format!("id « {id} » dupliqué")));
             }
-            Ok(Item { id, question, gold })
+            Ok(Item {
+                id,
+                question,
+                gold,
+                check,
+            })
         })
         .collect()
 }

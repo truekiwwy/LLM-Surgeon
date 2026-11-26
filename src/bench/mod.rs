@@ -67,11 +67,13 @@
 pub mod agreement;
 pub mod builtin;
 pub mod calibration;
+pub mod code_eval;
 pub mod dataset;
 pub mod dump;
 mod error;
 pub mod extract_answer;
 pub mod generation;
+pub mod ifeval;
 pub mod judge;
 pub mod logits_io;
 pub mod logits_metrics;

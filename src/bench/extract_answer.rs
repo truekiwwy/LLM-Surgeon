@@ -238,7 +238,7 @@ const END_MARKERS: [&str; 6] = [
 
 /// `output` without trailing whitespace and end-of-generation markers. Only the tail is
 /// touched, so a marker quoted inside the reasoning stays.
-fn strip_end_markers(output: &str) -> &str {
+pub(crate) fn strip_end_markers(output: &str) -> &str {
     let mut text = output.trim_end();
     while let Some(rest) = END_MARKERS
         .iter()

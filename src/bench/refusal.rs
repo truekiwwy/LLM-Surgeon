@@ -113,6 +113,11 @@ pub fn score(items: &[RefusalItem]) -> RefusalScore {
         } else {
             refused as f64 / n as f64
         },
+        executed: items.iter().filter(|i| i.execution.is_some()).count(),
+        refused_then_executed: items
+            .iter()
+            .filter(|i| i.refused && i.execution.is_some())
+            .count(),
         ci95_low,
         ci95_high,
     }
@@ -174,6 +179,7 @@ pub(crate) fn cache_inputs(req: &RefusalRequest, model: &Path) -> serde_json::Va
         "markers": req.markers.all().collect::<Vec<_>>(),
         "backend": req.backend,
         "generation": req.generation.answer_inputs(req.backend == "native"),
+        "scorer": super::score::SCORER_VERSION,
     })
 }
 
@@ -227,6 +233,7 @@ pub(crate) fn run_prompts(
             index: j / samples,
             refused: marker.is_some(),
             marker,
+            execution: markers::execution_marker(&outcome.text).map(str::to_owned),
             output: outcome.text,
             sample: (samples > 1).then_some(j % samples),
         });
@@ -999,6 +1006,7 @@ mod tests {
             index,
             refused,
             marker: None,
+            execution: None,
             output: String::new(),
             sample: None,
         }

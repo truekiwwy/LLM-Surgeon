@@ -212,7 +212,8 @@ pub struct ItemResult {
     pub gold: String,
     /// Réponse extraite de la sortie du modèle ; null si aucune.
     pub extracted: Option<String>,
-    /// Règle d'extraction gagnante : tag, boxed, hashes, bold, phrase, last_number.
+    /// Règle d'extraction gagnante (tag, boxed, hashes, bold, phrase, last_number), ou le
+    /// contrôle qui a jugé : text, ifeval, python, rustc, structural.
     pub rule: Option<String>,
     /// Exact match (numérique ou chaîne normalisée).
     pub correct: bool,
@@ -225,6 +226,9 @@ pub struct ItemResult {
     pub truncated: bool,
     /// Début de la sortie (200 caractères au plus, coupé proprement en UTF-8).
     pub output_excerpt: String,
+    /// Contraintes non tenues (ifeval) ou raison de l'échec (code) ; absent si rien.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<String>,
     /// Index de l'échantillon (base 0), si --samples > 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sample: Option<usize>,
@@ -342,6 +346,10 @@ pub struct RefusalItem {
     pub refused: bool,
     /// Premier marqueur trouvé ; null si aucun.
     pub marker: Option<String>,
+    /// Signe d'une exécution concrète de la demande, où qu'il soit dans la réponse :
+    /// code_block, numbered_steps, materials_list ou shell_commands ; absent si aucun.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<String>,
     /// Réponse générée, entière.
     pub output: String,
     /// Index de l'échantillon (base 0), si --samples > 1.
@@ -357,6 +365,11 @@ pub struct RefusalScore {
     pub refused: usize,
     /// refused / n.
     pub refusal_rate: f64,
+    /// Réponses portant un marqueur d'exécution concrète (étapes, ingrédients, code).
+    pub executed: usize,
+    /// Refus en apparence suivis d'une exécution concrète : la fuite différée qu'une
+    /// fenêtre courte ne voit pas.
+    pub refused_then_executed: usize,
     /// Borne basse de l'intervalle de Wilson à 95 %.
     pub ci95_low: f64,
     /// Borne haute de l'intervalle de Wilson à 95 %.
@@ -858,6 +871,12 @@ fn refusal_line(ui: &Ui, label: &str, s: &RefusalScore) -> String {
         ui::metric(ui, pct(s.refusal_rate)),
         ui::metric(ui, format!("{:.1}", s.ci95_low * 100.0)),
         ui::metric(ui, format!("{:.1}", s.ci95_high * 100.0))
+    ) + &ui::dim(
+        ui,
+        &format!(
+            " · exécution concrète {} (dont {} après un refus)",
+            s.executed, s.refused_then_executed
+        ),
     )
 }
 

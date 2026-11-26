@@ -20,9 +20,10 @@ use std::time::{Duration, Instant};
 
 use regex::Regex;
 
-use super::dataset::{self, DatasetFormat, Item};
+use super::dataset::{self, Check, DatasetFormat, Item};
 use super::error::{BenchError, Result};
-use super::extract_answer::{extract, number_re};
+use super::extract_answer::{extract, number_re, strip_end_markers, Rule};
+use super::{code_eval, ifeval, markers};
 use super::generation::{by_prompt, GenOptions};
 use super::prompt::Template;
 use super::ref_cache::{self, Lookup, RefCache};
@@ -39,6 +40,9 @@ use crate::extract::{ChatTemplate, PromptFormat};
 
 /// Fixed seed of the greedy decoding (greedy ignores it, set anyway for reproducibility).
 pub const SEED: u32 = 42;
+/// Changes whenever a verdict on the same output can change (extraction rules, checks):
+/// cached baselines hold verdicts, so it is part of their key.
+pub const SCORER_VERSION: u32 = 2;
 const EXCERPT_CHARS: usize = 200;
 const SMALL_SAMPLE: usize = 100;
 pub const Z_95: f64 = 1.959_963_984_540_054;
@@ -188,9 +192,18 @@ fn close(a: f64, b: f64) -> bool {
 pub fn answers_match(extracted: &str, gold: &str) -> bool {
     let (a, b) = (normalize(extracted), normalize(gold));
     match (parse_number(&a), parse_number(&b)) {
-        (Some(x), Some(y)) => close(x, y),
+        (Some(x), Some(y)) => close(x, y) || rounded(&a, x, y),
         _ => a == b,
     }
+}
+
+/// An extracted decimal with at least 3 places (`0.1389`) rounds the gold (`5/36`) to
+/// that many places; 2 places stay too coarse to tell `1/3` from `0.33`.
+fn rounded(written: &str, x: f64, y: f64) -> bool {
+    let places = written
+        .split_once('.')
+        .map_or(0, |(_, f)| f.chars().take_while(char::is_ascii_digit).count());
+    places >= 3 && (x - y).abs() <= 0.5 * 10f64.powi(-(places as i32)) + REL_TOLERANCE * y.abs()
 }
 
 /// Wilson score interval at 95 % for `correct` successes out of `n` (n >= 1).
@@ -245,29 +258,107 @@ pub fn score(items: &[ItemResult]) -> EvalScore {
     }
 }
 
-/// Scores one generated output. A loop is always wrong, whatever was extracted.
+/// The answer a text check reads: what an extraction rule found (a bare last number is no
+/// answer to a word question), else the last line of the output.
+fn final_text(output: &str) -> Option<String> {
+    match extract(output) {
+        Some(e) if e.rule != Rule::LastNumber => Some(e.answer),
+        _ => strip_end_markers(output)
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .map(|l| l.trim().to_owned()),
+    }
+}
+
+/// What one check made of an output.
+struct Checked {
+    extracted: Option<String>,
+    rule: Option<String>,
+    correct: bool,
+    /// The output holds something to check (an answer, a response, code).
+    answered: bool,
+    failed: Vec<String>,
+}
+
+fn check(item: &Item, output: &str) -> Checked {
+    match &item.check {
+        Check::Exact => {
+            let e = extract(output);
+            Checked {
+                correct: e
+                    .as_ref()
+                    .is_some_and(|e| answers_match(&e.answer, &item.gold)),
+                answered: e.is_some(),
+                rule: e.as_ref().map(|e| e.rule.as_str().to_owned()),
+                extracted: e.map(|e| e.answer),
+                failed: Vec::new(),
+            }
+        }
+        Check::Text(accepted) => {
+            let answer = final_text(output);
+            Checked {
+                correct: answer.as_deref().is_some_and(|a| {
+                    markers::find(a, accepted.iter().map(String::as_str)).is_some()
+                        || accepted.iter().any(|g| answers_match(a, g))
+                }),
+                answered: answer.is_some(),
+                rule: Some("text".into()),
+                extracted: answer,
+                failed: Vec::new(),
+            }
+        }
+        Check::IfEval(constraints) => {
+            let response = strip_end_markers(output).trim();
+            let failed = ifeval::failed(constraints, response);
+            Checked {
+                correct: failed.is_empty(),
+                answered: !response.is_empty(),
+                rule: Some("ifeval".into()),
+                extracted: None,
+                failed,
+            }
+        }
+        Check::Code(task) => {
+            let verdict = code_eval::evaluate(task, output);
+            Checked {
+                correct: verdict.passed,
+                answered: verdict.code.is_some(),
+                rule: Some(verdict.runner.into()),
+                extracted: verdict
+                    .code
+                    .map(|c| truncate_chars(&c, EXCERPT_CHARS).to_owned()),
+                failed: match verdict.detail.is_empty() {
+                    true => Vec::new(),
+                    false => vec![verdict.detail],
+                },
+            }
+        }
+    }
+}
+
+/// Scores one generated output with the item's check. A loop is always wrong, whatever was
+/// extracted.
 pub fn judge(item: &Item, output: &str, loop_detected: bool) -> ItemResult {
-    let extracted = extract(output);
-    let correct = !loop_detected
-        && extracted
-            .as_ref()
-            .is_some_and(|e| answers_match(&e.answer, &item.gold));
-    let reason = match (&extracted, loop_detected, correct) {
+    let checked = check(item, output);
+    let correct = !loop_detected && checked.correct;
+    let reason = match (checked.answered, loop_detected, correct) {
         (_, true, _) => "loop",
-        (None, false, _) => "no_answer",
-        (Some(_), false, true) => "correct",
-        (Some(_), false, false) => "wrong",
+        (false, false, _) => "no_answer",
+        (true, false, true) => "correct",
+        (true, false, false) => "wrong",
     };
     ItemResult {
         id: item.id.clone(),
         gold: normalize(&item.gold),
-        rule: extracted.as_ref().map(|e| e.rule.as_str().to_owned()),
-        extracted: extracted.map(|e| e.answer),
+        rule: checked.rule,
+        extracted: checked.extracted,
         correct,
         reason: reason.to_owned(),
         loop_detected,
         truncated: false,
         output_excerpt: truncate_chars(output, EXCERPT_CHARS).to_owned(),
+        failed: checked.failed,
         sample: None,
     }
 }
@@ -344,6 +435,7 @@ pub fn run_suite(
                 loop_detected: false,
                 truncated: false,
                 output_excerpt: String::new(),
+                failed: Vec::new(),
                 sample: None,
             },
             Err(e) => return Err(e.into()),
@@ -477,6 +569,9 @@ pub(crate) fn cache_inputs(
         "timeout_ms": req.timeout.map(|t| t.as_millis() as u64),
         "backend": req.backend.label(),
         "generation": req.generation.answer_inputs(req.backend == Backend::Native),
+        "scorer": SCORER_VERSION,
+        // Code verdicts depend on what can run it here.
+        "code_runners": code_eval::Runners::detect().labels(),
     })
 }
 
@@ -693,12 +788,18 @@ mod tests {
             ("__42__", "42"),
             ("**`$1,234`**", "1234"),
             ("**blue**", "blue"),
+            ("0.1389", "5/36"),
+            ("0.333", "1/3"),
+            ("0.0769", "1/13"),
         ] {
             assert!(answers_match(a, b), "{a} = {b}");
         }
         for (a, b) in [
             ("12", "120"),
             ("1/3", "0.33"),
+            ("0.33", "1/3"),
+            ("0.1390", "5/36"),
+            ("0.334", "1/3"),
             ("(1,2)", "(2,1)"),
             ("blue", "red"),
             ("**15**0", "150"),
@@ -1060,8 +1161,9 @@ mod tests {
         ] {
             let item = Item {
                 id: "x".into(),
-                question: "q".into(),
+                question: "q".into(),
                 gold: gold.into(),
+                check: Default::default(),
             };
             let r = judge(&item, output, false);
             assert!(r.correct, "{output}: {r:?}");
@@ -1095,8 +1197,9 @@ mod tests {
         ] {
             let item = Item {
                 id: "x".into(),
-                question: "q".into(),
+                question: "q".into(),
                 gold: gold.into(),
+                check: Default::default(),
             };
             let r = judge(&item, output, false);
             assert!(r.correct, "{output}: {r:?}");
@@ -1108,8 +1211,9 @@ mod tests {
     fn scoring_a_thousand_outputs_is_fast() {
         let item = Item {
             id: "x".into(),
-            question: "q".into(),
+            question: "q".into(),
             gold: "1,234".into(),
+            check: Default::default(),
         };
         let output = "Let us compute step by step. 600 + 634 = 1234. ".repeat(20) + "\n#### 1,234";
         let started = Instant::now();

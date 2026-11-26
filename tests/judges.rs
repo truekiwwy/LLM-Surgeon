@@ -6,7 +6,8 @@
 //!   judges existed: `tests/fixtures/judges/refusal_rules_reference.{json,txt}` are the raw
 //!   stdout of that binary, the JSON one without its `timing_ms` member (x86_64 Windows;
 //!   like `tests/compat.rs`, the mini model's greedy output comes from floating-point code
-//!   and another CPU family may round differently).
+//!   and another CPU family may round differently). The only later edit, additive: the
+//!   counts `executed` and `refused_then_executed` of each score, and their text suffix.
 //! - `labeled_plumbing.json` is a hand-written EN/FR label file: plumbing only, never a
 //!   calibration set.
 
