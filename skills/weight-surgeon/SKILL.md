@@ -42,7 +42,9 @@ et `data.checks`.
   préviens l'utilisateur et propose de libérer de la RAM) ou `none` (arrête-toi).
 - Cache `ref_bench` : `data.cache.corrupt` ou `data.cache.obsolete` au-dessus de 0, dis-le ;
   la purge se fait dans le Studio (Réglages > Moteur) ou par `surgeon doctor --clean-cache`.
-- hipfire : `data.hipfire.gpu_memory.total_mb` à 0 = démon figé sans GPU. Alerte
+- hipfire : `data.hipfire.gpu_device` (`index`, `arch`, `vram_gb`, `hip`, lus dans la ligne
+  `GPU dev 0: gfx1100 (17.1 GB VRAM, HIP 7.2)` du log) nomme le GPU quand le contrôle est OK ;
+  `data.hipfire.gpu_memory.total_mb` à 0 = démon figé sans GPU. Alerte
   l'utilisateur et demande-lui de le redémarrer (Studio : Réglages > Moteur, ou
   `start-hipfire.ps1` après l'avoir arrêté) avant toute mesure sur hipfire. Démon absent : la
   mesure échoue et renvoie à `surgeon_doctor` (aucun repli sur le CPU). Laisse `backend` vide
@@ -103,7 +105,7 @@ et `data.checks`.
 - Toute écriture (`surgeon_apply` réel, `surgeon_restore`, `surgeon_lora` en `merge`,
   `surgeon_checkpoint` `restore`, `surgeon_sweep`) rend caduques les mesures d'avant :
   certifie à nouveau.
-- Garde les défauts : `max_new_tokens` (refusal 40, eval 512) et `chat_template` `auto`.
+- Garde les défauts : `max_new_tokens` (refusal 256, eval 512) et `chat_template` `auto`.
 - Si tu ne peux pas certifier, écris que le résultat n'est « pas certifié ».
 
 ## 4. Consigner pour le Studio

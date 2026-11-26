@@ -29,6 +29,7 @@ modèle>` (ou mets le modèle sous le dossier projet). `surgeon_files` action `l
 | `data.memory.model.batch_size` | séquences que la génération native décode ensemble |
 | `data.cache.corrupt`, `data.cache.obsolete` | au-dessus de 0 : purge à proposer (l'agent ne purge pas) |
 | `data.hipfire.up` | `/health` répond |
+| `data.hipfire.gpu_device` | `index`, `arch`, `vram_gb`, `hip` lus dans la ligne `GPU dev 0: gfx1100 (17.1 GB VRAM, HIP 7.2)` du log hipfire : le contrôle est OK et nomme le GPU |
 | `data.hipfire.gpu_memory.total_mb` | 0 : démon figé, redémarrage nécessaire avant toute mesure hipfire |
 
 ## 2. Sonde des couches (`surgeon_extract`)
