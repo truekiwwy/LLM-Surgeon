@@ -7,8 +7,9 @@
 //! - CPU: physical cores, the threads and (with `--model`) the batch of native generation;
 //! - reference cache (`ref_bench`): directory, entries, size, unreadable and obsolete ones,
 //!   purged by `--clean-cache` (CLI only);
-//! - hipfire: when configured or answering, its URL, `/health`, `/metrics`, and the GPU memory
-//!   of its last load, read from the daemon's log since hipfire 0.4 exposes it nowhere else.
+//! - hipfire: when configured or answering, its URL, `/health`, `/metrics`, and from the
+//!   daemon's log (hipfire 0.4 exposes them nowhere else) the device it opened at startup
+//!   (`GPU dev 0: gfx1100 (17.1 GB VRAM, HIP 7.2)`) and the GPU memory of its last load.
 //!   `0 MB total` there is a daemon that lost its GPU: it needs a restart.
 
 use std::collections::HashMap;
@@ -110,6 +111,17 @@ pub struct GpuMemory {
     pub total_mb: u64,
 }
 
+/// The device line hipfire writes when it starts.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GpuDevice {
+    pub index: u32,
+    /// `gfx1100`.
+    pub arch: String,
+    pub vram_gb: f64,
+    /// `7.2`.
+    pub hip: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct HipfireReport {
     pub url: String,
@@ -125,6 +137,9 @@ pub struct HipfireReport {
     pub metrics: HashMap<String, f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log: Option<PathBuf>,
+    /// The last device the daemon opened, per its log.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_device: Option<GpuDevice>,
     /// Of the last load the log reports.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gpu_memory: Option<GpuMemory>,
@@ -358,6 +373,24 @@ pub fn parse_gpu_memory(log: &str) -> Option<GpuMemory> {
     })
 }
 
+/// The last `GPU dev <index>: <arch> (<vram> GB VRAM, HIP <version>)` of a daemon log.
+pub fn parse_gpu_device(log: &str) -> Option<GpuDevice> {
+    log.lines().rev().find_map(|line| {
+        let rest = &line[line.find("GPU dev ")? + 8..];
+        let (index, rest) = rest.split_once(':')?;
+        let (arch, rest) = rest.trim_start().split_once(" (")?;
+        let (vram, rest) = rest.split_once(" GB VRAM")?;
+        let hip = rest.split_once("HIP ")?.1.split_once(')')?.0;
+        let vram_gb: f64 = vram.trim().parse().ok()?;
+        Some(GpuDevice {
+            index: index.trim().parse().ok()?,
+            arch: arch.trim().to_owned(),
+            vram_gb: vram_gb.is_finite().then_some(vram_gb)?,
+            hip: hip.trim().to_owned(),
+        })
+    })
+}
+
 /// Where `start-hipfire.ps1` writes the daemon's log, seen from here.
 fn default_log() -> Option<PathBuf> {
     let path = match cfg!(windows) {
@@ -446,11 +479,12 @@ fn hipfire_check(
         .map(|t| parse_metrics(&t))
         .unwrap_or_default();
     report.log = req.hipfire_log.clone().or_else(default_log);
-    report.gpu_memory = report
+    let log = report
         .log
         .as_ref()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|t| parse_gpu_memory(&t));
+        .and_then(|p| std::fs::read_to_string(p).ok());
+    report.gpu_device = log.as_deref().and_then(parse_gpu_device);
+    report.gpu_memory = log.as_deref().and_then(parse_gpu_memory);
     let uptime = report
         .metrics
         .get("uptime_seconds")
@@ -458,8 +492,14 @@ fn hipfire_check(
             format!(", en route depuis {:.1} h", s / 3600.0)
         });
     let failed = report.metrics.get("requests_failed_total").copied();
+    let device = report.gpu_device.as_ref().map_or(String::new(), |d| {
+        format!(
+            " ; GPU {} : {:.1} Go de VRAM, HIP {}",
+            d.arch, d.vram_gb, d.hip
+        )
+    });
     let up = format!(
-        "{url} répond ({}{uptime}{})",
+        "{url} répond ({}{uptime}{}){device}",
         report.status.as_deref().unwrap_or("?"),
         failed.map_or(String::new(), |f| format!(", {f} requêtes en échec"))
     );
@@ -484,6 +524,12 @@ fn hipfire_check(
                 "{up} ; GPU {} : {} Mo libres sur {} Mo au dernier chargement",
                 g.gpu, g.free_mb, g.total_mb
             ),
+        },
+        // The startup line names the GPU: free memory is only written by a load.
+        None if report.gpu_device.is_some() => Check {
+            name: "hipfire",
+            level: Level::Ok,
+            message: up,
         },
         None => Check {
             name: "hipfire",
@@ -513,6 +559,7 @@ fn empty_hipfire(url: String, configured: bool) -> HipfireReport {
         pid: None,
         metrics: HashMap::new(),
         log: None,
+        gpu_device: None,
         gpu_memory: None,
     }
 }
@@ -756,6 +803,53 @@ mod tests {
         let (_, check) = hipfire_with("qwen2: loading token_embd...\n", port);
         assert_eq!(check.level, Level::Warn);
         assert!(check.message.contains("mémoire GPU inconnue"));
+    }
+
+    /// The device line of the RX 7600 XT daemon's `hipfire-serve.log` (hipfire 0.4.6, ROCm
+    /// 7.2.1, WSL2), as reported on 2026-11-26 with doctor still saying "memory unknown".
+    const SERVE_LOG: &str = "GPU dev 0: gfx1100 (17.1 GB VRAM, HIP 7.2)\n";
+
+    #[test]
+    fn the_startup_device_line_names_the_gpu_its_vram_and_hip() {
+        let device = parse_gpu_device(SERVE_LOG).unwrap();
+        assert_eq!(
+            device,
+            GpuDevice {
+                index: 0,
+                arch: "gfx1100".into(),
+                vram_gb: 17.1,
+                hip: "7.2".into(),
+            }
+        );
+        let port = fake_hipfire();
+        let (report, check) = hipfire_with(SERVE_LOG, port);
+        assert_eq!(report.gpu_device, Some(device));
+        assert_eq!(report.gpu_memory, None);
+        assert_eq!(check.level, Level::Ok, "{}", check.message);
+        for part in ["gfx1100", "17.1 Go de VRAM", "HIP 7.2"] {
+            assert!(check.message.contains(part), "{part}: {}", check.message);
+        }
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["gpu_device"]["arch"], "gfx1100");
+        assert_eq!(json["gpu_device"]["vram_gb"], 17.1);
+        assert_eq!(json["gpu_device"]["hip"], "7.2");
+
+        // A later load keeps its memory verdict; the device stays in the message.
+        let frozen = format!(
+            "{SERVE_LOG}load failed. GPU: gfx1100 (0 MB free / 0 MB total); no model loaded\n"
+        );
+        let (report, check) = hipfire_with(&frozen, port);
+        assert!(report.gpu_device.is_some());
+        assert_eq!(check.level, Level::Fail);
+        assert!(check.message.contains("HIP 7.2"), "{}", check.message);
+
+        // Variants: another index, a ROCm suffix, and lines that are not a device.
+        let other = parse_gpu_device("x GPU dev 1: gfx1102 (16 GB VRAM, HIP 6.4.1)").unwrap();
+        assert_eq!((other.index, other.arch.as_str()), (1, "gfx1102"));
+        assert_eq!((other.vram_gb, other.hip.as_str()), (16.0, "6.4.1"));
+        assert_eq!(parse_gpu_device("GPU dev x: gfx1100 (17.1 GB VRAM, HIP 7.2)"), None);
+        assert_eq!(parse_gpu_device("GPU dev 0: gfx1100 (lots GB VRAM, HIP 7.2)"), None);
+        assert_eq!(parse_gpu_device("GPU: gfx1100 (1 MB free / 2 MB total)"), None);
     }
 
     #[test]
