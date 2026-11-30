@@ -7,6 +7,7 @@ pub mod kernel;
 
 pub mod app;
 pub mod arch;
+pub mod audit;
 pub mod backend;
 pub mod bench;
 pub mod checkpoint;

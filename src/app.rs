@@ -407,6 +407,9 @@ fn command_name(command: &Commands) -> &'static str {
             BackendCommand::Detect { .. } => "backend detect",
             BackendCommand::Show => "backend show",
         },
+        Commands::Keygen(_) => "keygen",
+        Commands::Sign(_) => "sign",
+        Commands::VerifyAttestation(_) => "verify-attestation",
         Commands::Pipeline(args) => match args.command {
             crate::cli::PipelineCommand::Plan(_) => "pipeline plan",
             crate::cli::PipelineCommand::Run(_) => "pipeline run",
@@ -491,6 +494,9 @@ fn dispatch(command: &Commands, deps: &AppDeps, io: &mut Io) -> Outcome {
         Commands::Pipeline(args) => pipeline_cli(&args.command, deps),
         Commands::Graph(args) => crate::graph::core_graph(args, deps, &mut CliSink::new(io)),
         Commands::Backend(args) => backend_cli(&args.command, io),
+        Commands::Keygen(args) => crate::audit::core_keygen(args, &io.ui),
+        Commands::Sign(args) => crate::audit::core_sign(args, &io.ui),
+        Commands::VerifyAttestation(args) => crate::audit::core_verify(args, &io.ui),
         // Routed by run_with before dispatch: they have no envelope.
         Commands::Schema(_) | Commands::Mcp(_) | Commands::Tui(_) => Err(Outcome::fail(
             exit::INTERNAL,

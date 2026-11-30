@@ -30,6 +30,10 @@ candle-core = { version = "0.11.1", default-features = false }
 candle-nn = { version = "0.11.1", default-features = false }
 clap = { version = "4.6.7", features = ["derive", "env"] }
 ctrlc = "3.5.2"
+# Signing of `surgeon sign` (src/audit): pure Rust, no C build step.
+ed25519-dalek = "3.0.0"
+# Seed of `surgeon keygen` (already in the graph through safetensors).
+getrandom = "0.4"
 half = { version = "2.7.1", features = ["std"] }
 memmap2 = "0.9.12"
 miniz_oxide = "0.8"

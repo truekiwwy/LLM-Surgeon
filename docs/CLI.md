@@ -1373,4 +1373,72 @@ outputs:
   graph-demo\edges.csv
 ```
 
+<a id="cmd-keygen"></a>
+### `surgeon keygen`
+
+Creates an Ed25519 key pair for `surgeon sign`. `surgeon-signing.key` is the secret (a hex seed, mode 0600 on Unix; on Windows it is protected only by the ACL of the user profile) and `surgeon-signing.pub` is the public key to give to whoever verifies. It never overwrites an existing key.
+
+```text
+surgeon keygen [OPTIONS] --out <OUT>
+```
+
+| Option | Default | Role |
+| --- | --- | --- |
+| `--out` | required | Folder that receives `surgeon-signing.key` and `surgeon-signing.pub`. |
+
+`data`: `secret_key` (path), `public_key` (path), `public_key_hex`. Error kind `keygen_failed`, exit code 1 (for example when a key already exists).
+
+<a id="cmd-sign"></a>
+### `surgeon sign`
+
+Writes a signed attestation of a weight intervention. It records:
+
+- the Merkle root of the model before and after. One leaf per tensor (name, dtype, shape, SHA-256 of the stored bytes), one leaf per weight-file header, one leaf per other top-level file. Hidden files and the backups of `apply` (`*.bak-*`) are left out. GGUF tensors include their alignment padding;
+- the SHA-256 of the patch file, and the version and SHA-256 of the `surgeon` binary;
+- with `--job`, the backend, the seeds, the dataset SHA-256 values and the full results of the pipeline job (intervals, McNemar p, verdict `GO`, `NO_GO` or `INCONCLUSIVE`). The job must contain `promoted/patch.json` with the same `operations` as `--patch`, otherwise the command refuses.
+
+Files written in `--out`: `attestation.json` (deterministic), `attestation.sig` (Ed25519 over the exact bytes of `attestation.json`, pure Rust with ed25519-dalek) and `report.html` (self-contained, no script or external resource, `@media print` rules for a PDF export; its SHA-256 is inside the signed `attestation.json`). An existing attestation is never overwritten.
+
+The signature attests the integrity and the technical provenance of the intervention, not a legal certification; every signed document says so.
+
+```text
+surgeon sign [OPTIONS] --key <KEY> --before <BEFORE> --after <AFTER> --patch <PATCH> --out <OUT>
+```
+
+| Option | Default | Role |
+| --- | --- | --- |
+| `--key` | required | Secret key written by `surgeon keygen`. |
+| `--before` | required | The model before the intervention (SafeTensors file or folder, or GGUF). |
+| `--after` | required | The patched model. |
+| `--patch` | required | The patch that was applied (`patch.json`). |
+| `--job` | none | Pipeline job whose measurements are attested; its promoted patch must be `--patch`. |
+| `--out` | required | Folder for `attestation.json`, `attestation.sig` and `report.html`. |
+
+`data`: `out`, `files` (the three file names), `merkle_root_before`, `merkle_root_after`, `patch_sha256`, `verdict` (`null` without `--job`, otherwise `GO`, `NO_GO` or `INCONCLUSIVE`). Error kind `sign_failed`, exit code 1.
+
+<a id="cmd-verify-attestation"></a>
+### `surgeon verify-attestation`
+
+Checks an attestation written by `surgeon sign`. It fails closed: any mismatch is an error. Checks, in order of the output: the signer must equal the trusted `--public-key`, the signature is verified strictly, the digest of `report.html` must match the one inside the attestation, the Merkle root of `--model` must match the attested model after, and, when given, the Merkle root of `--before` and the SHA-256 of `--patch` must match too. Get the public key from a channel you trust, not from the attestation folder.
+
+```text
+surgeon verify-attestation [OPTIONS] --attestation <ATTESTATION> --public-key <PUBLIC_KEY> --model <MODEL>
+```
+
+| Option | Default | Role |
+| --- | --- | --- |
+| `--attestation` | required | Folder written by `surgeon sign`. |
+| `--public-key` | required | The signer's public key (`surgeon-signing.pub`), from a trusted channel. |
+| `--model` | required | The patched model to check. |
+| `--before` | none | The original model, checked too when given. |
+| `--patch` | none | The patch file, checked too when given. |
+
+`data`: `valid` (`true`), `checks` (what passed), `signer_public_key`, `merkle_root_after`, `notice` (the statement that the signature is not a legal certification). Error kind `attestation_invalid`, exit code 1.
+
+```bash
+surgeon keygen --out keys
+surgeon sign --key keys/surgeon-signing.key --before models/base --after models/patched --patch job/promoted/patch.json --job job --out attestation
+surgeon verify-attestation --attestation attestation --public-key keys/surgeon-signing.pub --model models/patched
+```
+
 `crates/surgeon-gui` is also the **LLM Surgery Studio**, laid out like an IDE whose editor is an AI agent. A session starts in one of two kinds: **Advance**, where the agent inspects the whole model, builds the surgery graph and ranks the problems it finds by itself, or **Scalping**, where the user names a symptom (excessive refusals, repetitions, hallucinations, language, reasoning) and the agent goes straight to the tensors involved. The agent (Anthropic, OpenAI or any OpenAI-compatible endpoint, or the Claude Code / Codex CLI the user is signed in to) runs the engine's MCP tools as jobs of a persistent project (the source model hashed and never written, working copies, runs, an append-only ledger), every write is an approval card computed by the code, and every figure it claims is checked against the ledger ([AGENTS.md](AGENTS.md), [STUDIO.md](STUDIO.md)). The 3D view shows the graph, a run replayed over it and the tensor the agent points at. Details in [crates/surgeon-gui/README.md](../crates/surgeon-gui/README.md).

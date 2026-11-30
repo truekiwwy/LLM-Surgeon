@@ -193,7 +193,9 @@ use weight_surgeon::cli::Cli;
 /// Empty since the references were rewritten for the steering extensions (`o_proj` and
 /// `embed_tokens` patch targets, `bench refusal`, `bench eval --backend`): they now
 /// include `plugins`, the former entry, and `graph` (`surgeon graph`, `schema --kind graph`).
-const ADDITIVE_SUBCOMMANDS: [&str; 0] = [];
+/// Since then: `keygen`, `sign` and `verify-attestation` (signed attestations, src/audit),
+/// new commands that change no existing one.
+const ADDITIVE_SUBCOMMANDS: [&str; 3] = ["keygen", "sign", "verify-attestation"];
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

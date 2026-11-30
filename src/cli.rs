@@ -106,6 +106,61 @@ pub enum Commands {
     Graph(crate::graph::GraphArgs),
     /// Inference backends of this machine: detection, recommendation, user configuration.
     Backend(BackendCmdArgs),
+    /// Create an Ed25519 key pair for `surgeon sign`.
+    Keygen(KeygenArgs),
+    /// Sign an attestation of a weight intervention (Merkle roots, patch, measurements) and
+    /// write its printable report.html.
+    Sign(SignArgs),
+    /// Check a signed attestation against a model, offline; fails on any altered byte.
+    VerifyAttestation(VerifyAttestationArgs),
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct KeygenArgs {
+    /// Folder for surgeon-signing.key (secret) and surgeon-signing.pub; never overwritten.
+    #[arg(long)]
+    pub out: PathBuf,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct SignArgs {
+    /// Secret key written by `surgeon keygen`.
+    #[arg(long)]
+    pub key: PathBuf,
+    /// The model before the intervention (SafeTensors file or folder, or GGUF).
+    #[arg(long)]
+    pub before: PathBuf,
+    /// The patched model.
+    #[arg(long)]
+    pub after: PathBuf,
+    /// The patch that was applied (patch.json).
+    #[arg(long)]
+    pub patch: PathBuf,
+    /// Pipeline job whose measurements to attest; its promoted patch must be --patch.
+    #[arg(long)]
+    pub job: Option<PathBuf>,
+    /// Folder for attestation.json, attestation.sig and report.html; never overwritten.
+    #[arg(long)]
+    pub out: PathBuf,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct VerifyAttestationArgs {
+    /// Folder written by `surgeon sign`.
+    #[arg(long)]
+    pub attestation: PathBuf,
+    /// The signer's public key (surgeon-signing.pub), from a trusted channel.
+    #[arg(long)]
+    pub public_key: PathBuf,
+    /// The patched model to check.
+    #[arg(long)]
+    pub model: PathBuf,
+    /// The original model, checked too when given.
+    #[arg(long)]
+    pub before: Option<PathBuf>,
+    /// The patch file, checked too when given.
+    #[arg(long)]
+    pub patch: Option<PathBuf>,
 }
 
 /// `surgeon backend`: which engine runs the generations (`native`, `llama-server`,
