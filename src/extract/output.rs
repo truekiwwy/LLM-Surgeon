@@ -34,13 +34,18 @@ pub fn check_output(out: &Path, overwrite: bool) -> Result<()> {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("safetensors"));
     if !is_safetensors {
-        return Err(ExtractError::InvalidArgument(format!(
+        return Err(ExtractError::InvalidArgument(tr!(
+            "{}: the .safetensors extension is required",
             "{} : l'extension .safetensors est requise",
             out.display()
         )));
     }
     ensure_parent(out).map_err(|e| {
-        ExtractError::InvalidArgument(format!("dossier de sortie de {} : {e}", out.display()))
+        ExtractError::InvalidArgument(tr!(
+            "output folder of {}: {e}",
+            "dossier de sortie de {} : {e}",
+            out.display()
+        ))
     })?;
     if out.exists() && !overwrite {
         return Err(ExtractError::OutputExists(out.to_path_buf()));
@@ -85,7 +90,8 @@ pub fn encode_shaped(
     let mut data: Vec<u8> = Vec::new();
     for (name, values, rows) in tensors {
         if *rows > 0 && !values.len().is_multiple_of(*rows) {
-            return Err(ExtractError::Compute(format!(
+            return Err(ExtractError::Compute(tr!(
+                "tensor {name}: {} values do not make {rows} rows",
                 "tenseur {name} : {} valeurs ne font pas {rows} lignes",
                 values.len()
             )));
@@ -106,14 +112,21 @@ pub fn encode_shaped(
     bytes.extend_from_slice(header.as_bytes());
     bytes.extend_from_slice(&data);
 
-    let parsed = safetensors::SafeTensors::deserialize(&bytes)
-        .map_err(|e| ExtractError::Compute(format!("fichier produit illisible : {e}")))?;
+    let parsed = safetensors::SafeTensors::deserialize(&bytes).map_err(|e| {
+        ExtractError::Compute(tr!(
+            "unreadable output file: {e}",
+            "fichier produit illisible : {e}"
+        ))
+    })?;
     for (name, values, rows) in tensors {
         let view = parsed
             .tensor(name)
             .map_err(|e| ExtractError::Compute(e.to_string()))?;
         if view.shape() != shape_of(values, *rows) || view.dtype() != safetensors::Dtype::F32 {
-            return Err(ExtractError::Compute(format!("tenseur {name} incohérent")));
+            return Err(ExtractError::Compute(tr!(
+                "inconsistent tensor {name}",
+                "tenseur {name} incohérent"
+            )));
         }
     }
     Ok(bytes)

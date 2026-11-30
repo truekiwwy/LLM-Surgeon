@@ -101,13 +101,15 @@ pub fn is_report_file(path: &Path) -> bool {
 pub fn read_report(path: &Path) -> Result<GraphReport> {
     let bytes = std::fs::read(path).map_err(|e| GraphError::io(path, &e))?;
     let report: GraphReport = serde_json::from_slice(&bytes).map_err(|e| {
-        GraphError::Usage(format!(
+        GraphError::Usage(tr!(
+            "--baseline {}: unreadable graph.json ({e})",
             "--baseline {} : graph.json illisible ({e})",
             path.display()
         ))
     })?;
     if report.schema_version != SCHEMA_VERSION {
-        return Err(GraphError::Usage(format!(
+        return Err(GraphError::Usage(tr!(
+            "--baseline {}: schema_version {} (expected {SCHEMA_VERSION})",
             "--baseline {} : schema_version {} (attendu {SCHEMA_VERSION})",
             path.display(),
             report.schema_version
@@ -301,7 +303,12 @@ fn parameter_warnings(baseline: &GraphReport, model: &GraphReport) -> Vec<String
     pairs
         .into_iter()
         .filter(|(_, b, m)| b != m)
-        .map(|(name, b, m)| format!("paramètre {name} différent : référence {b}, modèle {m}"))
+        .map(|(name, b, m)| {
+            tr!(
+                "parameter {name} differs: baseline {b}, model {m}",
+                "paramètre {name} différent : référence {b}, modèle {m}"
+            )
+        })
         .collect()
 }
 

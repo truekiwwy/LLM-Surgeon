@@ -1286,7 +1286,7 @@ fn safetensors_apply_reports_io_and_honours_surgeon_kernel() {
     assert!(env["data"]["io"]["kernel"]["warning"]
         .as_str()
         .unwrap()
-        .contains("inconnu"));
+        .contains("unknown"));
     assert!(std::fs::read(&model).unwrap() == scalar);
     // GGUF-only options are refused without --gguf.
     let mut bad = args.to_vec();

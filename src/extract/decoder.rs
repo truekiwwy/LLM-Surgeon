@@ -509,7 +509,8 @@ impl HookedDecoder {
         with_head: bool,
     ) -> Result<Self> {
         if up_to_layer >= cfg.num_hidden_layers {
-            return Err(ExtractError::InvalidArgument(format!(
+            return Err(ExtractError::InvalidArgument(tr!(
+                "layer {up_to_layer} out of bounds: num_hidden_layers = {}",
                 "couche {up_to_layer} hors bornes : num_hidden_layers = {}",
                 cfg.num_hidden_layers
             )));
@@ -592,7 +593,11 @@ impl HookedDecoder {
     pub fn forward_hooked(&self, input_ids: &Tensor, hook: &mut LayerHook) -> Result<Tensor> {
         let (_b, seq_len) = input_ids.dims2()?;
         let mask = match seq_len {
-            0 => return Err(ExtractError::InvalidArgument("séquence vide".into())),
+            0 => {
+                return Err(ExtractError::InvalidArgument(
+                    crate::i18n::pick("empty sequence", "séquence vide").into(),
+                ))
+            }
             1 => None,
             n => Some(self.causal_mask(n)?),
         };
@@ -616,9 +621,11 @@ impl HookedDecoder {
         })?;
         match site {
             Site::ResidPost => Ok(resid),
-            Site::MlpOut => {
-                mlp_last.ok_or_else(|| ExtractError::Compute("couche cible absente".into()))
-            }
+            Site::MlpOut => mlp_last.ok_or_else(|| {
+                ExtractError::Compute(
+                    crate::i18n::pick("target layer missing", "couche cible absente").into(),
+                )
+            }),
         }
     }
 
@@ -626,7 +633,13 @@ impl HookedDecoder {
     /// every layer, final norm, `lm_head`. Needs [`Self::from_tensors_full`].
     pub fn forward_logits(&self, input_ids: &Tensor) -> Result<Tensor> {
         let head = self.head.as_ref().ok_or_else(|| {
-            ExtractError::Compute("modèle chargé sans norme finale ni lm_head".into())
+            ExtractError::Compute(
+                crate::i18n::pick(
+                    "model loaded without a final norm or lm_head",
+                    "modèle chargé sans norme finale ni lm_head",
+                )
+                .into(),
+            )
         })?;
         let hidden = self.forward_hooked(input_ids, &mut |_, _, t| Ok(t))?;
         let logits = hidden.apply(&head.norm)?.apply(&head.lm_head)?;
@@ -674,12 +687,17 @@ impl HookedDecoder {
         let (batch, q_len) = input_ids.dims2()?;
         if batch != 1 || q_len == 0 {
             return Err(ExtractError::InvalidArgument(
-                "forward_cached : un lot de une séquence non vide attendu".into(),
+                crate::i18n::pick(
+                    "forward_cached: a batch of one non-empty sequence expected",
+                    "forward_cached : un lot de une séquence non vide attendu",
+                )
+                .into(),
             ));
         }
         if cache.layers.len() != self.layers.len() || n_layers == 0 || n_layers > self.layers.len()
         {
-            return Err(ExtractError::InvalidArgument(format!(
+            return Err(ExtractError::InvalidArgument(tr!(
+                "forward_cached: {n_layers} layer(s) requested, cache of {} out of {}",
                 "forward_cached : {n_layers} couche(s) demandée(s), cache de {} sur {}",
                 cache.layers.len(),
                 self.layers.len()
@@ -720,10 +738,17 @@ impl HookedDecoder {
         caches: &mut [&mut KvCache],
     ) -> Result<Vec<Vec<f32>>> {
         let head = self.head.as_ref().ok_or_else(|| {
-            ExtractError::Compute("modèle chargé sans norme finale ni lm_head".into())
+            ExtractError::Compute(
+                crate::i18n::pick(
+                    "model loaded without a final norm or lm_head",
+                    "modèle chargé sans norme finale ni lm_head",
+                )
+                .into(),
+            )
         })?;
         if ids.is_empty() || ids.len() != caches.len() {
-            return Err(ExtractError::InvalidArgument(format!(
+            return Err(ExtractError::InvalidArgument(tr!(
+                "forward_batch_step: {} tokens for {} caches",
                 "forward_batch_step : {} tokens pour {} caches",
                 ids.len(),
                 caches.len()
@@ -731,7 +756,11 @@ impl HookedDecoder {
         }
         if caches.iter().any(|c| c.layers.len() != self.layers.len()) {
             return Err(ExtractError::InvalidArgument(
-                "forward_batch_step : cache d'un autre modèle".into(),
+                crate::i18n::pick(
+                    "forward_batch_step: cache of another model",
+                    "forward_batch_step : cache d'un autre modèle",
+                )
+                .into(),
             ));
         }
         let mut steps = Vec::with_capacity(ids.len());
@@ -758,7 +787,13 @@ impl HookedDecoder {
 
     pub fn logits_last(&self, hidden: &Tensor) -> Result<Vec<f32>> {
         let head = self.head.as_ref().ok_or_else(|| {
-            ExtractError::Compute("modèle chargé sans norme finale ni lm_head".into())
+            ExtractError::Compute(
+                crate::i18n::pick(
+                    "model loaded without a final norm or lm_head",
+                    "modèle chargé sans norme finale ni lm_head",
+                )
+                .into(),
+            )
         })?;
         let (_, seq, _) = hidden.dims3()?;
         let last = hidden.narrow(1, seq - 1, 1)?;

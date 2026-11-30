@@ -238,12 +238,12 @@ impl Exactness {
             _ => match (self, other) {
                 (Exactness::Approximate { reason: a }, Exactness::Approximate { reason: b }) => {
                     Exactness::Approximate {
-                        reason: format!("{a} ; {b}"),
+                        reason: tr!("{a}; {b}", "{a} ; {b}"),
                     }
                 }
                 (Exactness::Unsupported { reason: a }, Exactness::Unsupported { reason: b }) => {
                     Exactness::Unsupported {
-                        reason: format!("{a} ; {b}"),
+                        reason: tr!("{a}; {b}", "{a} ; {b}"),
                     }
                 }
                 (same, _) => same,
@@ -321,7 +321,8 @@ impl ArchSpec {
         let mut out = Exactness::Exact;
         if !self.unprojected_writers.is_empty() {
             out = out.and(Exactness::Unsupported {
-                reason: format!(
+                reason: tr!(
+                    "residual-stream writers that cannot be projected: {}",
                     "écrivains du flux résiduel non projetables : {}",
                     self.unprojected_writers.join(", ")
                 ),
@@ -338,7 +339,9 @@ impl ArchSpec {
         .collect();
         if !missing.is_empty() {
             out = out.and(Exactness::Unsupported {
-                reason: format!(
+                reason: tr!(
+                    "writer role(s) without a pattern: {} (the direction is not removed from \
+                     every writer)",
                     "rôle(s) écrivain(s) sans motif : {} (la direction n'est pas retirée de \
                      tous les écrivains)",
                     missing.join(", ")
@@ -347,10 +350,15 @@ impl ArchSpec {
         }
         if self.post_sublayer_norm {
             out = out.and(Exactness::Approximate {
-                reason: "une norme apprise est appliquée à la sortie de chaque sous-couche \
+                reason: crate::i18n::pick(
+                    "a learned norm is applied to the output of each sublayer before it is \
+                 added to the stream: its element-wise scale does not commute with the \
+                 projection and brings back part of the direction",
+                    "une norme apprise est appliquée à la sortie de chaque sous-couche \
                          avant l'ajout au flux : son échelle élément par élément ne commute pas \
-                         avec la projection et réintroduit une partie de la direction"
-                    .into(),
+                         avec la projection et réintroduit une partie de la direction",
+                )
+                .into(),
             });
         }
         out
@@ -362,7 +370,8 @@ impl ArchSpec {
         match writer_biases {
             [] => self.exactness(),
             biases => self.exactness().and(Exactness::Approximate {
-                reason: format!(
+                reason: tr!(
+                    "writer biases not projected ({} tensor(s), for example {})",
                     "biais d'écrivains non projetés ({} tenseur(s), par exemple {})",
                     biases.len(),
                     biases[0]
@@ -376,7 +385,7 @@ impl ArchSpec {
     pub fn validate(&self) -> Result<(), ArchError> {
         let mut issues = Vec::new();
         if self.id.trim().is_empty() {
-            issues.push("id vide".to_owned());
+            issues.push(crate::i18n::pick("empty id", "id vide").to_owned());
         }
         for (format, names) in [("safetensors", &self.safetensors), ("gguf", &self.gguf)] {
             for (role, pattern) in names.iter() {
@@ -384,14 +393,16 @@ impl ArchSpec {
                 let name = pattern.name();
                 let segments: Vec<&str> = name.split('.').collect();
                 if name.is_empty() || segments.iter().any(|s| s.is_empty()) {
-                    issues.push(format!(
+                    issues.push(tr!(
+                        "{at}: pattern \"{name}\" empty or with an empty segment",
                         "{at} : motif « {name} » vide ou avec un segment vide"
                     ));
                     continue;
                 }
                 for s in &segments {
                     if s.contains(['{', '}']) && !matches!(*s, "{layer}" | "{expert}") {
-                        issues.push(format!(
+                        issues.push(tr!(
+                            "{at}: \"{s}\" in \"{name}\" (only {{layer}} and {{expert}})",
                             "{at} : « {s} » dans « {name} » (seuls {{layer}} et {{expert}})"
                         ));
                     }
@@ -406,7 +417,10 @@ impl ArchSpec {
                     (_, Layout::OutIn) => has("{layer}"),
                 };
                 if !fits {
-                    issues.push(format!(
+                    issues.push(tr!(
+                        "{at}: \"{name}\" ({layout:?}): embed is `rows` without {{layer}}, the \
+                         other roles have {{layer}}; `experts_out_in` only for mlp_out, \
+                         without {{expert}}",
                         "{at} : « {name} » ({layout:?}) : embed est `rows` sans {{layer}}, les \
                          autres rôles ont {{layer}} ; `experts_out_in` seulement pour mlp_out, \
                          sans {{expert}}"
@@ -438,9 +452,13 @@ fn json_role(role: Role) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ArchError {
-    #[error("spécification d'architecture invalide : {}", .0.join(" ; "))]
+    #[error("{}", tr!("invalid architecture specification: {}", "spécification d'architecture invalide : {}", .0.join(crate::i18n::pick(
+        "; \
+     ",
+        " ; ",
+    ))))]
     InvalidSpec(Vec<String>),
-    #[error("{path} : {message}")]
+    #[error("{}", tr!("{path}: {message}", "{path} : {message}"))]
     Read { path: String, message: String },
 }
 
@@ -662,7 +680,10 @@ impl Report {
             Source::ConfigArchitectures => "config.json architectures",
             Source::Gguf => "general.architecture",
             Source::ArchSpecFile => "--arch-spec",
-            Source::Default => "non détectée : nommage Llama/Qwen supposé",
+            Source::Default => crate::i18n::pick(
+                "not detected: Llama/Qwen naming assumed",
+                "non détectée : nommage Llama/Qwen supposé",
+            ),
         };
         let roles: Vec<String> = self
             .roles
@@ -674,7 +695,7 @@ impl Report {
             self.id,
             self.exactness.label(),
             match roles.is_empty() {
-                true => "aucun rôle résolu".to_owned(),
+                true => crate::i18n::pick("no role resolved", "aucun rôle résolu").to_owned(),
                 false => roles.join(", "),
             }
         );
@@ -702,21 +723,26 @@ pub fn gate(report: &Report, project_out: bool, accept: bool) -> Result<Option<S
         Exactness::Exact => Ok(None),
         Exactness::Unsupported { reason } => Err(Refusal {
             kind: "unsupported_architecture",
-            message: format!(
+            message: tr!(
+                "project_out refused on the {} architecture: {reason}",
                 "project_out refusé sur l'architecture {} : {reason}",
                 report.id
             ),
         }),
         Exactness::Approximate { reason } if !accept => Err(Refusal {
             kind: "approximate_ablation",
-            message: format!(
+            message: tr!(
+                "project_out on the {} architecture is only approximate: {reason}. Run again \
+                 with --accept-approximate (accept_approximate over MCP) to accept it, then \
+                 measure the result",
                 "project_out sur l'architecture {} n'est qu'approximatif : {reason}. Relancez \
                  avec --accept-approximate (accept_approximate en MCP) pour l'accepter, puis \
                  mesurez le résultat",
                 report.id
             ),
         }),
-        Exactness::Approximate { reason } => Ok(Some(format!(
+        Exactness::Approximate { reason } => Ok(Some(tr!(
+            "approximate ablation accepted (--accept-approximate) on {}: {reason}",
             "ablation approximative acceptée (--accept-approximate) sur {} : {reason}",
             report.id
         ))),
@@ -765,7 +791,7 @@ mod tests {
         let biased = spec.exactness_with_biases(&["model.layers.0.self_attn.o_proj.bias".into()]);
         assert_eq!(biased.label(), "approximate");
         spec.post_sublayer_norm = true;
-        assert!(spec.exactness().reason().unwrap().contains("norme apprise"));
+        assert!(spec.exactness().reason().unwrap().contains("learned norm"));
         spec.unprojected_writers = vec!["wpe".into()];
         assert_eq!(spec.exactness().label(), "unsupported");
     }

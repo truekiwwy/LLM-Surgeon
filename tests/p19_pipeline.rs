@@ -689,7 +689,7 @@ fn hipfire_on_the_working_copies_fails_before_the_test_set_is_touched() {
     assert_eq!(refused["error"]["kind"], "invalid_input");
     let message = refused["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains("copie de travail") && message.contains("--allow-stale-hipfire"),
+        message.contains("working copy") && message.contains("--allow-stale-hipfire"),
         "{message}"
     );
     let state = ws.read("job/state.json");
@@ -711,7 +711,7 @@ fn hipfire_on_the_working_copies_fails_before_the_test_set_is_touched() {
     let (code, run) = ws.run("job-2", &["--allow-stale-hipfire"]);
     assert_ne!(code, 0, "{run}");
     let message = run["error"]["message"].as_str().unwrap();
-    assert!(!message.contains("copie de travail"), "{message}");
+    assert!(!message.contains("working copy"), "{message}");
     assert_eq!(
         ws.read("job-2/job.json")["options"]["allow_stale_hipfire"],
         true
@@ -1169,7 +1169,7 @@ fn the_binary_pillars_run_on_the_configured_backend_and_the_job_is_bound_to_it()
     assert_eq!(code, 2, "{v}");
     let message = v["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains("--hipfire-url") && message.contains("mistralrs ou native"),
+        message.contains("--hipfire-url") && message.contains("mistralrs or native"),
         "{message}"
     );
 }

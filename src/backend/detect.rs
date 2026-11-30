@@ -196,28 +196,61 @@ pub fn recommend(
     hipfire_up: bool,
     found: BackendConfig,
 ) -> (BackendConfig, String) {
-    let missing = "pas encore prêt : la mesure échouera avec son diagnostic (surgeon doctor) \
-                   plutôt que de passer sur le CPU";
+    let missing = crate::i18n::pick(
+        "not ready yet: the measure will fail with its diagnosis (surgeon doctor) \
+     rather than fall back to the CPU",
+        "pas encore prêt : la mesure échouera avec son diagnostic (surgeon doctor) \
+                   plutôt que de passer sur le CPU",
+    );
     use super::mistralrs::{EMBEDDED, EMBEDDED_GPU};
     let mistral = match mistralrs {
-        _ if EMBEDDED_GPU => "mistral.rs intégré à surgeon (GPU)".to_owned(),
+        _ if EMBEDDED_GPU => crate::i18n::pick(
+            "mistral.rs built into surgeon (GPU)",
+            "mistral.rs intégré à surgeon (GPU)",
+        )
+        .to_owned(),
         Some(bin) => format!("mistral.rs ({})", bin.display()),
-        None if EMBEDDED => "mistral.rs intégré à surgeon (CPU)".to_owned(),
-        None => format!("mistral.rs introuvable, {missing}"),
+        None if EMBEDDED => crate::i18n::pick(
+            "mistral.rs built into surgeon (CPU)",
+            "mistral.rs intégré à surgeon (CPU)",
+        )
+        .to_owned(),
+        None => tr!(
+            "mistral.rs not found, {missing}",
+            "mistral.rs introuvable, {missing}"
+        ),
     };
     let (backend, reason) = match (gpu_engine(vendor), hipfire_up) {
-        (Backend::Hipfire, true) => (Backend::Hipfire, "GPU AMD : démon hipfire en écoute".into()),
+        (Backend::Hipfire, true) => (
+            Backend::Hipfire,
+            crate::i18n::pick(
+                "AMD GPU: hipfire daemon listening",
+                "GPU AMD : démon hipfire en écoute",
+            )
+            .into(),
+        ),
         (Backend::Hipfire, false) => (
             Backend::Hipfire,
-            format!("GPU AMD : démon hipfire {missing}"),
+            tr!(
+                "AMD GPU: hipfire daemon {missing}",
+                "GPU AMD : démon hipfire {missing}"
+            ),
         ),
-        (Backend::MistralRs, _) => (Backend::MistralRs, format!("GPU {vendor:?} : {mistral}")),
-        _ if mistralrs.is_some() || EMBEDDED => {
-            (Backend::MistralRs, format!("aucun GPU : {mistral}"))
-        }
+        (Backend::MistralRs, _) => (
+            Backend::MistralRs,
+            tr!("GPU {vendor:?}: {mistral}", "GPU {vendor:?} : {mistral}"),
+        ),
+        _ if mistralrs.is_some() || EMBEDDED => (
+            Backend::MistralRs,
+            tr!("no GPU: {mistral}", "aucun GPU : {mistral}"),
+        ),
         _ => (
             Backend::Native,
-            "aucun GPU : moteur natif (CPU, Rust)".into(),
+            crate::i18n::pick(
+                "no GPU: native engine (CPU, Rust)",
+                "aucun GPU : moteur natif (CPU, Rust)",
+            )
+            .into(),
         ),
     };
     let config = BackendConfig {
@@ -292,7 +325,7 @@ mod tests {
             vendor(["Intel(R) UHD Graphics", "NVIDIA GeForce RTX 4070"]),
             Vendor::Nvidia
         );
-        assert_eq!(vendor(["Apple Silicon (mémoire unifiée)"]), Vendor::Apple);
+        assert_eq!(vendor(["Apple Silicon (unified memory)"]), Vendor::Apple);
         assert_eq!(vendor(["Intel(R) UHD Graphics"]), Vendor::Cpu);
         assert_eq!(vendor([]), Vendor::Cpu);
     }

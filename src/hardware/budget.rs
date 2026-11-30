@@ -97,7 +97,8 @@ pub(crate) fn evaluate_with_size(
             if free >= need {
                 Verdict::FitsInVram
             } else {
-                insufficient(format!(
+                insufficient(tr!(
+                    "unified memory: needs {}, available {}",
                     "mémoire unifiée : besoin de {}, disponible {}",
                     gib(need),
                     gib(free)
@@ -107,21 +108,29 @@ pub(crate) fn evaluate_with_size(
         Some(gpu) if gpu.free_vram_bytes >= required_vram => Verdict::FitsInVram,
         _ => {
             let gpu_part = match &best_gpu {
-                Some(gpu) => format!(
+                Some(gpu) => tr!(
+                    "VRAM: needs {}, {} free out of {}",
                     "VRAM : besoin de {}, {} libres sur {}",
                     gib(required_vram),
                     gib(gpu.free_vram_bytes),
                     gpu.name
                 ),
-                None => "aucun GPU détecté".to_owned(),
+                None => crate::i18n::pick("no GPU detected", "aucun GPU détecté").to_owned(),
             };
             if !policy.allow_cpu_fallback {
-                insufficient(format!("{gpu_part} ; repli CPU désactivé"))
+                insufficient(tr!(
+                    "{gpu_part}; CPU fallback disabled",
+                    "{gpu_part} ; repli CPU désactivé"
+                ))
             } else if ram.available_bytes >= required_ram {
-                warnings.push(format!("{gpu_part} ; chargement en RAM (CPU), plus lent"));
+                warnings.push(tr!(
+                    "{gpu_part}; loading in RAM (CPU), slower",
+                    "{gpu_part} ; chargement en RAM (CPU), plus lent"
+                ));
                 Verdict::FitsInRamOnly
             } else {
-                insufficient(format!(
+                insufficient(tr!(
+                    "{gpu_part}; RAM: needs {} (margin included), available {}",
                     "{gpu_part} ; RAM : besoin de {} (marge incluse), disponible {}",
                     gib(required_ram),
                     gib(ram.available_bytes)

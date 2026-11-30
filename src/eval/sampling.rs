@@ -69,18 +69,35 @@ impl SamplingParams {
 
     /// Every bound checked, with the parameter named.
     pub fn validate(&self) -> Result<(), String> {
-        let bad = |what: &str| Err(format!("paramètre de sampling invalide : {what}"));
+        let bad = |what: &str| {
+            Err(tr!(
+                "invalid sampling parameter: {what}",
+                "paramètre de sampling invalide : {what}"
+            ))
+        };
         if !(self.temperature.is_finite() && self.temperature >= 0.0) {
-            return bad("temperature doit être finie et >= 0");
+            return bad(crate::i18n::pick(
+                "temperature must be finite and >= 0",
+                "temperature doit être finie et >= 0",
+            ));
         }
         if !(self.top_p.is_finite() && self.top_p > 0.0 && self.top_p <= 1.0) {
-            return bad("top_p doit être dans ]0, 1]");
+            return bad(crate::i18n::pick(
+                "top_p must be in ]0, 1]",
+                "top_p doit être dans ]0, 1]",
+            ));
         }
         if !(self.min_p.is_finite() && (0.0..1.0).contains(&self.min_p)) {
-            return bad("min_p doit être dans [0, 1[");
+            return bad(crate::i18n::pick(
+                "min_p must be in [0, 1[",
+                "min_p doit être dans [0, 1[",
+            ));
         }
         if !(self.repetition_penalty.is_finite() && self.repetition_penalty > 0.0) {
-            return bad("repetition_penalty doit être finie et > 0");
+            return bad(crate::i18n::pick(
+                "repetition_penalty must be finite and > 0",
+                "repetition_penalty doit être finie et > 0",
+            ));
         }
         Ok(())
     }

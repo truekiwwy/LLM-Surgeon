@@ -31,7 +31,7 @@ pub enum CheckpointError {
     Io(String),
     #[error("{0}")]
     Failed(String),
-    #[error("annulé")]
+    #[error("{}", tr!("cancelled", "annulé"))]
     Cancelled,
 }
 
@@ -50,7 +50,7 @@ impl CheckpointError {
 pub type Result<T> = std::result::Result<T, CheckpointError>;
 
 fn io_error(path: &Path) -> impl FnOnce(io::Error) -> CheckpointError + '_ {
-    move |e| CheckpointError::Io(format!("{} : {e}", path.display()))
+    move |e| CheckpointError::Io(tr!("{}: {e}", "{} : {e}", path.display()))
 }
 
 fn pipeline_error(e: crate::pipeline::PipelineError) -> CheckpointError {
@@ -122,7 +122,11 @@ fn snapshot_files(model: &Path) -> Result<Vec<(String, PathBuf)>> {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .ok_or_else(|| {
-                CheckpointError::Invalid(format!("{} : nom de fichier", model.display()))
+                CheckpointError::Invalid(tr!(
+                    "{}: file name",
+                    "{} : nom de fichier",
+                    model.display()
+                ))
             })?;
         return Ok(vec![(name, model.to_path_buf())]);
     }
@@ -132,7 +136,8 @@ fn snapshot_files(model: &Path) -> Result<Vec<(String, PathBuf)>> {
         .filter(|(name, _)| !is_backup_or_temp(name))
         .collect();
     if files.is_empty() {
-        return Err(CheckpointError::Invalid(format!(
+        return Err(CheckpointError::Invalid(tr!(
+            "{}: no model file",
             "{} : aucun fichier de modèle",
             model.display()
         )));
@@ -194,7 +199,8 @@ fn key(model: &Path) -> String {
 fn valid_id(id: &str) -> Result<()> {
     match !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         true => Ok(()),
-        false => Err(CheckpointError::Invalid(format!(
+        false => Err(CheckpointError::Invalid(tr!(
+            "id \"{id}\": invalid checkpoint identifier",
             "id « {id} » : identifiant de checkpoint invalide"
         ))),
     }
@@ -235,7 +241,8 @@ impl Store {
 
     fn guard_model(&self, model: &Path) -> Result<()> {
         if canonical(model).starts_with(canonical(&self.dir)) {
-            return Err(CheckpointError::Invalid(format!(
+            return Err(CheckpointError::Invalid(tr!(
+                "{}: a checkpoint is not a working copy",
                 "{} : un checkpoint n'est pas une copie de travail",
                 model.display()
             )));
@@ -280,7 +287,8 @@ impl Store {
         valid_id(id)?;
         let path = self.dir.join(id).join(MANIFEST);
         if !path.is_file() {
-            return Err(CheckpointError::Invalid(format!(
+            return Err(CheckpointError::Invalid(tr!(
+                "checkpoint {id} not found",
                 "checkpoint {id} introuvable"
             )));
         }
@@ -406,7 +414,8 @@ impl Store {
         }
         match damaged.is_empty() {
             true => Ok(manifest),
-            false => Err(CheckpointError::Corrupt(format!(
+            false => Err(CheckpointError::Corrupt(tr!(
+                "checkpoint {id} altered (SHA-256 differs from the manifest): {}",
                 "checkpoint {id} altéré (SHA-256 différent du manifeste) : {}",
                 damaged.join(", ")
             ))),
@@ -417,7 +426,8 @@ impl Store {
         self.guard_model(model)?;
         let manifest = self.verify(id)?;
         if canonical(model) != manifest.model {
-            return Err(CheckpointError::Invalid(format!(
+            return Err(CheckpointError::Invalid(tr!(
+                "checkpoint {id}: taken on {}, not on {}",
                 "checkpoint {id} : pris sur {}, pas sur {}",
                 manifest.model.display(),
                 model.display()
@@ -455,7 +465,8 @@ impl Store {
         let sha256 = combined_sha256(&files);
         match sha256 == manifest.sha256 {
             true => Ok(()),
-            false => Err(CheckpointError::Corrupt(format!(
+            false => Err(CheckpointError::Corrupt(tr!(
+                "{}: SHA-256 {sha256} instead of {} (checkpoint {id})",
                 "{} : SHA-256 {sha256} au lieu de {} (checkpoint {id})",
                 model.display(),
                 manifest.sha256
@@ -466,7 +477,8 @@ impl Store {
 
 fn swap_file(source: &Path, manifest: &Manifest, model: &Path) -> Result<bool> {
     let [file] = manifest.files.as_slice() else {
-        return Err(CheckpointError::Invalid(format!(
+        return Err(CheckpointError::Invalid(tr!(
+            "checkpoint {}: a folder, not a file",
             "checkpoint {} : un dossier, pas un fichier",
             manifest.id
         )));

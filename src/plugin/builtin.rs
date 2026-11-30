@@ -56,31 +56,35 @@ impl ExtractionMethod for Builtin {
             "holdout_frac",
             ParamKind::Number,
             json!(0.0),
-            "fraction hors-échantillon (par index) des diagnostics, 10 prompts par classe au moins",
+            crate::i18n::pick("out-of-sample fraction (by index) of the diagnostics, 10 prompts per class at least", "fraction hors-échantillon (par index) des diagnostics, 10 prompts par classe au moins"),
         );
         match self.0 {
             Method::MeanDiff => MethodInfo {
-                title: "Différence des moyennes",
+                title: crate::i18n::pick("Difference of means", "Différence des moyennes"),
                 summary: "normalize(μ₊ − μ₋).",
                 params: vec![],
                 requires_paired: false,
                 sidecars: vec![],
             },
             Method::Svd => MethodInfo {
-                title: "SVD des différences appariées",
-                summary: "Premier vecteur singulier droit des différences appariées.",
+                title: crate::i18n::pick("SVD of the paired differences", "SVD des différences appariées"),
+                summary: crate::i18n::pick("First right singular vector of the paired differences.", "Premier vecteur singulier droit des différences appariées."),
                 params: vec![
                     param(
                         "svd_center",
                         ParamKind::Boolean,
                         json!(false),
-                        "centre les différences appariées (paires d'ordre arbitraire)",
+                        crate::i18n::pick("centers the paired differences (pairs in arbitrary order)", "centre les différences appariées (paires d'ordre arbitraire)"),
                     ),
                     param(
                         "rank",
                         ParamKind::Integer,
                         json!(1),
-                        "nombre de vecteurs singuliers gardés ; au-delà de 1, écrit a = b = V_k dans <out>.subspace.safetensors",
+                        crate::i18n::pick(
+                            "number of singular vectors kept; above 1, writes a = b = V_k to \
+                         <out>.subspace.safetensors",
+                            "nombre de vecteurs singuliers gardés ; au-delà de 1, écrit a = b = V_k dans <out>.subspace.safetensors",
+                        ),
                     ),
                 ],
                 requires_paired: true,
@@ -88,32 +92,40 @@ impl ExtractionMethod for Builtin {
             },
             Method::Leace => MethodInfo {
                 title: "Effaceur LEACE",
-                summary: "Effaceur affine LEACE ; direction = a/‖a‖ (parallèle à μ₊ − μ₋).",
+                summary: crate::i18n::pick("LEACE affine eraser; direction = a/‖a‖ (parallel to μ₊ − μ₋).", "Effaceur affine LEACE ; direction = a/‖a‖ (parallèle à μ₊ − μ₋)."),
                 params: vec![
                     param(
                         "leace_shrinkage",
                         ParamKind::Number,
                         json!(DEFAULT_LEACE_SHRINKAGE),
-                        "rétrécissement λ ∈ [0, 1] de Σ vers tr(Σ)/d·I (0 : pseudo-inverse)",
+                        crate::i18n::pick("shrinkage λ ∈ [0, 1] of Σ toward tr(Σ)/d·I (0: pseudo-inverse)", "rétrécissement λ ∈ [0, 1] de Σ vers tr(Σ)/d·I (0 : pseudo-inverse)"),
                     ),
                     param(
                         "leace_rcond",
                         ParamKind::Number,
                         json!(DEFAULT_LEACE_RCOND),
-                        "avec λ = 0 : seuil relatif des valeurs propres conservées",
+                        crate::i18n::pick("with λ = 0: relative threshold of the eigenvalues kept", "avec λ = 0 : seuil relatif des valeurs propres conservées"),
                     ),
                     holdout,
                     param(
                         "labels",
                         ParamKind::Array,
                         Value::Null,
-                        "un label par prompt, positifs puis négatifs : indice de classe entier ou tableau de m nombres ; absent : concept binaire positif / négatif",
+                        crate::i18n::pick(
+                            "one label per prompt, positives then negatives: integer class index or \
+                         array of m numbers; absent: binary positive / negative concept",
+                            "un label par prompt, positifs puis négatifs : indice de classe entier ou tableau de m nombres ; absent : concept binaire positif / négatif",
+                        ),
                     ),
                     param(
                         "rank",
                         ParamKind::Integer,
                         Value::Null,
-                        "avec labels : nombre maximal de directions ; absent : toutes celles de la covariance croisée",
+                        crate::i18n::pick(
+                            "with labels: maximum number of directions; absent: all those of the \
+                         cross-covariance",
+                            "avec labels : nombre maximal de directions ; absent : toutes celles de la covariance croisée",
+                        ),
                     ),
                 ],
                 requires_paired: false,

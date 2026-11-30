@@ -134,15 +134,23 @@ impl FromStr for EdgeMode {
             .or_else(|| text.strip_prefix("topk="))
             .or_else(|| text.strip_prefix("top-k:"))
         {
-            let k = rest
-                .parse::<usize>()
-                .map_err(|_| format!("--edges : nombre invalide « {rest} »"))?;
+            let k = rest.parse::<usize>().map_err(|_| {
+                tr!(
+                    "--edges: invalid number \"{rest}\"",
+                    "--edges : nombre invalide « {rest} »"
+                )
+            })?;
             if k == 0 {
-                return Err("--edges : topk:N exige N >= 1".into());
+                return Err(crate::i18n::pick(
+                    "--edges: topk:N needs N >= 1",
+                    "--edges : topk:N exige N >= 1",
+                )
+                .into());
             }
             return Ok(Self::TopK(k));
         }
-        Err(format!(
+        Err(tr!(
+            "--edges: invalid value \"{text}\" (adjacent, all, topk:N)",
             "--edges : valeur « {text} » invalide (adjacent, all, topk:N)"
         ))
     }
@@ -342,50 +350,83 @@ impl GraphArgs {
     /// The effective rope of the command, checked before touching the model.
     fn check(&self) -> Result<Settings> {
         if self.rank == 0 {
-            return Err(GraphError::Usage("--rank doit être >= 1".into()));
+            return Err(GraphError::Usage(
+                crate::i18n::pick("--rank must be >= 1", "--rank doit être >= 1").into(),
+            ));
         }
         if self.rank + self.oversample > MAX_N {
-            return Err(GraphError::Usage(format!(
+            return Err(GraphError::Usage(tr!(
+                "--rank + --oversample = {} exceeds {MAX_N}",
                 "--rank + --oversample = {} dépasse {MAX_N}",
                 self.rank + self.oversample
             )));
         }
         if self.power_iters > 64 {
-            return Err(GraphError::Usage("--power-iters doit être <= 64".into()));
+            return Err(GraphError::Usage(
+                crate::i18n::pick(
+                    "--power-iters must be <= 64",
+                    "--power-iters doit être <= 64",
+                )
+                .into(),
+            ));
         }
         if !self.min_alignment.is_finite() {
-            return Err(GraphError::Usage("--min-alignment doit être fini".into()));
+            return Err(GraphError::Usage(
+                crate::i18n::pick(
+                    "--min-alignment must be finite",
+                    "--min-alignment doit être fini",
+                )
+                .into(),
+            ));
         }
         if !self.kurtosis_threshold.is_finite() || self.kurtosis_threshold <= 0.0 {
             return Err(GraphError::Usage(
-                "--kurtosis-threshold doit être un nombre fini > 0".into(),
+                crate::i18n::pick(
+                    "--kurtosis-threshold must be a finite number > 0",
+                    "--kurtosis-threshold doit être un nombre fini > 0",
+                )
+                .into(),
             ));
         }
         if self.max_nodes == Some(0) {
-            return Err(GraphError::Usage("--max-nodes doit être >= 1".into()));
+            return Err(GraphError::Usage(
+                crate::i18n::pick("--max-nodes must be >= 1", "--max-nodes doit être >= 1").into(),
+            ));
         }
         if self.jobs > 1024 {
-            return Err(GraphError::Usage("--jobs doit être <= 1024".into()));
+            return Err(GraphError::Usage(
+                crate::i18n::pick("--jobs must be <= 1024", "--jobs doit être <= 1024").into(),
+            ));
         }
         if self.resume && self.cache_dir.is_none() {
             return Err(GraphError::Usage("--resume exige --cache-dir".into()));
         }
         if self.no_cache && self.cache_dir.is_some() {
             return Err(GraphError::Usage(
-                "--no-cache et --cache-dir sont incompatibles".into(),
+                crate::i18n::pick(
+                    "--no-cache and --cache-dir are incompatible",
+                    "--no-cache et --cache-dir sont incompatibles",
+                )
+                .into(),
             ));
         }
         if self.estimate && self.baseline.is_some() {
             return Err(GraphError::Usage(
-                "--estimate ne couvre pas --baseline".into(),
+                crate::i18n::pick(
+                    "--estimate does not cover --baseline",
+                    "--estimate ne couvre pas --baseline",
+                )
+                .into(),
             ));
         }
         if self.format.is_empty() {
-            return Err(GraphError::Usage("--format est vide".into()));
+            return Err(GraphError::Usage(
+                crate::i18n::pick("--format is empty", "--format est vide").into(),
+            ));
         }
         let layers = match &self.layers {
             Some(text) => LayerSelection::from_str(text)
-                .map_err(|e| GraphError::Usage(format!("--layers : {e}")))?,
+                .map_err(|e| GraphError::Usage(tr!("--layers: {e}", "--layers : {e}")))?,
             None => LayerSelection::All,
         };
         let roles: Vec<GraphRole> = match self.matrices.is_empty() {
@@ -544,7 +585,14 @@ pub fn core_graph_with(
     max_seconds: Option<f64>,
 ) -> CoreResult {
     if max_seconds.is_some_and(|seconds| !seconds.is_finite() || seconds <= 0.0) {
-        return Err(GraphError::Usage("max_seconds doit être un nombre fini > 0".into()).into());
+        return Err(GraphError::Usage(
+            crate::i18n::pick(
+                "max_seconds must be a finite number > 0",
+                "max_seconds doit être un nombre fini > 0",
+            )
+            .into(),
+        )
+        .into());
     }
     let started = Instant::now();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -666,7 +714,13 @@ fn build_report(
     peer: Peer<'_>,
 ) -> Result<Built> {
     if model.tensors.is_empty() {
-        return Err(GraphError::Model("aucune matrice du flux résiduel".into()));
+        return Err(GraphError::Model(
+            crate::i18n::pick(
+                "no residual-stream matrix",
+                "aucune matrice du flux résiduel",
+            )
+            .into(),
+        ));
     }
 
     let vector = match &settings.vector {
@@ -684,7 +738,11 @@ fn build_report(
         .collect();
     if nodes.is_empty() {
         return Err(GraphError::Usage(
-            "aucune matrice ne survit à --layers/--matrices".into(),
+            crate::i18n::pick(
+                "no matrix survives --layers/--matrices",
+                "aucune matrice ne survit à --layers/--matrices",
+            )
+            .into(),
         ));
     }
     if let Some(max) = args.max_nodes {
@@ -739,7 +797,9 @@ fn build_report(
             rayon::ThreadPoolBuilder::new()
                 .num_threads(threads)
                 .build()
-                .map_err(|e| GraphError::Compute(format!("--jobs {threads} : {e}")))?,
+                .map_err(|e| {
+                    GraphError::Compute(tr!("--jobs {threads}: {e}", "--jobs {threads} : {e}"))
+                })?,
         ),
     };
     let ids: Vec<String> = nodes
@@ -845,9 +905,13 @@ fn build_report(
     let mut identical = BTreeMap::new();
     let mut computed: Vec<(NodeReport, Basis, Vec<f32>)> = Vec::with_capacity(nodes.len());
     for (index, tensor) in nodes.iter().enumerate() {
-        let analysis = analyses[index]
-            .take()
-            .ok_or_else(|| GraphError::Compute(format!("{} : nœud non analysé", ids[index])))?;
+        let analysis = analyses[index].take().ok_or_else(|| {
+            GraphError::Compute(tr!(
+                "{}: node not analyzed",
+                "{} : nœud non analysé",
+                ids[index]
+            ))
+        })?;
         if same[index] == Some(true) {
             identical.insert(ids[index].clone(), analysis.clone());
         }
@@ -1025,7 +1089,7 @@ fn unique_weight_bytes<'a>(nodes: impl Iterator<Item = &'a NodeReport>) -> u64 {
     for node in nodes {
         let name = node
             .tensor
-            .strip_suffix(" (tête liée)")
+            .strip_suffix(crate::i18n::pick(" (tied head)", " (tête liée)"))
             .unwrap_or(&node.tensor);
         if seen.insert(name.to_owned()) {
             total += node.weight_bytes;
@@ -1260,9 +1324,14 @@ fn estimate(args: &GraphArgs, settings: &Settings, model: &ModelData) -> CoreRes
         })
         .collect();
     if nodes.is_empty() {
-        return Err(
-            GraphError::Usage("aucune matrice ne survit à --layers/--matrices".into()).into(),
-        );
+        return Err(GraphError::Usage(
+            crate::i18n::pick(
+                "no matrix survives --layers/--matrices",
+                "aucune matrice ne survit à --layers/--matrices",
+            )
+            .into(),
+        )
+        .into());
     }
     let svd_passes = 3 + 2 * args.power_iters;
     let passes = 1 + svd_passes;
@@ -1318,7 +1387,8 @@ fn estimate(args: &GraphArgs, settings: &Settings, model: &ModelData) -> CoreRes
             "the SVD dominates: rank + oversample columns, power iterations",
         ],
     });
-    let human = format!(
+    let human = tr!(
+        "surgeon graph --estimate · {} matrices · {} passes · {:.3} GiB read · ~{:.1} s",
         "surgeon graph --estimate · {} matrices · {} passes · {:.3} Gio lus · ~{:.1} s",
         nodes.len(),
         passes,

@@ -1102,8 +1102,8 @@ fn backups(dir: &Path) -> usize {
 #[test]
 fn approximate_architectures_need_explicit_acceptance() {
     for (config, bias, reason) in [
-        (r#"{"model_type":"gemma2"}"#, false, "norme apprise"),
-        (r#"{"model_type":"qwen2"}"#, true, "biais"),
+        (r#"{"model_type":"gemma2"}"#, false, "learned norm"),
+        (r#"{"model_type":"qwen2"}"#, true, "biases"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let model = dense_model(dir.path(), config, bias);
@@ -1141,7 +1141,7 @@ fn approximate_architectures_need_explicit_acceptance() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|w| w.as_str().unwrap().contains("approximative")));
+            .any(|w| w.as_str().unwrap().contains("approximate ablation")));
         assert_ne!(std::fs::read(&model).unwrap(), original);
     }
     // A shift (steering) is not an ablation: no gate on a Gemma 2.

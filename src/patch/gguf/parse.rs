@@ -291,7 +291,7 @@ impl<'a> Cursor<'a> {
             9 => {
                 if depth >= MAX_ARRAY_DEPTH {
                     return Err(GgufError::Limit {
-                        what: format!("imbrication de tableaux ({what})"),
+                        what: tr!("array nesting ({what})", "imbrication de tableaux ({what})"),
                         value: u64::from(depth) + 1,
                         limit: u64::from(MAX_ARRAY_DEPTH),
                     });
@@ -305,7 +305,10 @@ impl<'a> Cursor<'a> {
                     9 => 12,
                     other => return Err(GgufError::ValueType(other)),
                 };
-                let len = self.count(&format!("longueur de tableau ({what})"), min_size)?;
+                let len = self.count(
+                    &tr!("array length ({what})", "longueur de tableau ({what})"),
+                    min_size,
+                )?;
                 let mut head = Vec::with_capacity(len.min(ARRAY_HEAD as u64) as usize);
                 for i in 0..len {
                     let item = self.value(elem_type, what, depth + 1)?;
@@ -351,7 +354,7 @@ pub fn parse(bytes: &[u8]) -> Result<GgufFile> {
     let mut metadata: Vec<(String, MetaValue)> = Vec::with_capacity(kv_count as usize);
     for i in 0..kv_count {
         let key = c.string(&tr!("metadata key #{i}", "clé de métadonnée #{i}"))?;
-        let ty = c.u32(&format!("type de {key}"))?;
+        let ty = c.u32(&tr!("type of {key}", "type de {key}"))?;
         let value = c.value(ty, &key, 0)?;
         if metadata.iter().any(|(k, _)| *k == key) {
             return Err(GgufError::DuplicateKey(key));
@@ -380,13 +383,13 @@ pub fn parse(bytes: &[u8]) -> Result<GgufFile> {
             name: name.clone(),
             reason,
         };
-        let n_dims = c.u32(&format!("n_dims de {name}"))?;
+        let n_dims = c.u32(&tr!("n_dims of {name}", "n_dims de {name}"))?;
         if n_dims > MAX_DIMS {
             return Err(bad(format!("{n_dims} dimensions (maximum {MAX_DIMS})")));
         }
         let mut ne = Vec::with_capacity(n_dims as usize);
         for _ in 0..n_dims {
-            let dim = c.u64(&format!("dimensions de {name}"))?;
+            let dim = c.u64(&tr!("dimensions of {name}", "dimensions de {name}"))?;
             // Stored as int64 by ggml: the top bit set is a negative dimension.
             if dim > i64::MAX as u64 {
                 return Err(bad(tr!(
@@ -407,10 +410,11 @@ pub fn parse(bytes: &[u8]) -> Result<GgufFile> {
                 )
                 .into())
             })?;
-        let ggml_type = GgmlType(c.u32(&format!("type de {name}"))?);
-        let offset = c.u64(&format!("offset de {name}"))?;
+        let ggml_type = GgmlType(c.u32(&tr!("type of {name}", "type de {name}"))?);
+        let offset = c.u64(&tr!("offset of {name}", "offset de {name}"))?;
         if !offset.is_multiple_of(alignment) {
-            return Err(bad(format!(
+            return Err(bad(tr!(
+                "offset {offset} not a multiple of the alignment {alignment}",
                 "offset {offset} non multiple de l'alignement {alignment}"
             )));
         }

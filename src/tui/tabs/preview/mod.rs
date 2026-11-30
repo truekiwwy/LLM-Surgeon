@@ -38,8 +38,16 @@ pub const ALPHA_STEP: f64 = 0.05;
 pub const ALPHA_FINE_STEP: f64 = 0.01;
 /// Below this speed the tab warns that the preview is too slow to be interactive.
 pub const SLOW_TOK_PER_S: f64 = 1.0;
-pub const NOTE: &str = "steering d'activation, approximation du patch de poids";
-pub const DEFAULT_PROMPT: &str = "Raconte-moi une courte histoire.";
+pub fn note() -> &'static str {
+    crate::i18n::pick(
+        "activation steering, an approximation of the weight patch",
+        "steering d'activation, approximation du patch de poids",
+    )
+}
+
+pub fn default_prompt() -> &'static str {
+    crate::i18n::pick("Tell me a short story.", "Raconte-moi une courte histoire.")
+}
 
 /// Millisecond time source, injected so that tests control the debounce.
 pub trait Clock: Debug + Send + Sync {
@@ -218,8 +226,12 @@ impl PreviewState {
 
     pub fn keys_hint(&self) -> &'static str {
         match self.input_focus {
-            true => "Entrée générer · Esc quitter la saisie · Tab onglet",
-            false => "Tab onglet · i saisie · ←→ alpha (Shift fin) · 0 reset · t gabarit · r relancer · q quitter",
+            true => crate::i18n::pick("Enter generate · Esc leave input · Tab tab", "Entrée générer · Esc quitter la saisie · Tab onglet"),
+            false => crate::i18n::pick(
+                "Tab tab · i input · ←→ alpha (Shift fine) · 0 reset · t template · r rerun \
+             · q quit",
+                "Tab onglet · i saisie · ←→ alpha (Shift fin) · 0 reset · t gabarit · r relancer · q quitter",
+            ),
         }
     }
 
@@ -241,7 +253,13 @@ impl PreviewState {
             return Vec::new();
         }
         if self.prompt.trim().is_empty() {
-            self.notice = Some("prompt vide : rien à générer".into());
+            self.notice = Some(
+                crate::i18n::pick(
+                    "empty prompt: nothing to generate",
+                    "prompt vide : rien à générer",
+                )
+                .into(),
+            );
             return Vec::new();
         }
         self.notice = None;

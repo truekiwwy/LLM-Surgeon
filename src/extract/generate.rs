@@ -174,10 +174,18 @@ impl Drawer {
     /// Greedy at T = 0 (the largest logit, the smallest index on ties), else one draw.
     fn next(&mut self, logits: &[f32]) -> Result<u32> {
         if logits.is_empty() {
-            return Err(ExtractError::Compute("logits vides".into()));
+            return Err(ExtractError::Compute(
+                crate::i18n::pick("empty logits", "logits vides").into(),
+            ));
         }
-        let id = sampling::sample(logits, &self.params, &self.history, &mut self.rng)
-            .ok_or_else(|| ExtractError::Compute("logits non finis (NaN/Inf)".into()))?;
+        let id = sampling::sample(logits, &self.params, &self.history, &mut self.rng).ok_or_else(
+            || {
+                ExtractError::Compute(
+                    crate::i18n::pick("non-finite logits (NaN/Inf)", "logits non finis (NaN/Inf)")
+                        .into(),
+                )
+            },
+        )?;
         self.history.push(id);
         Ok(id)
     }
@@ -459,7 +467,11 @@ impl DecoderState {
         match mean.is_finite() {
             true => Ok(mean),
             false => Err(ExtractError::Compute(
-                "activation non finie (NaN/Inf)".into(),
+                crate::i18n::pick(
+                    "non-finite activation (NaN/Inf)",
+                    "activation non finie (NaN/Inf)",
+                )
+                .into(),
             )),
         }
     }
@@ -467,7 +479,8 @@ impl DecoderState {
     fn check_layer(&self, layer: usize) -> Result<()> {
         match layer < self.cfg.num_hidden_layers {
             true => Ok(()),
-            false => Err(ExtractError::InvalidArgument(format!(
+            false => Err(ExtractError::InvalidArgument(tr!(
+                "layer {layer} out of bounds: num_hidden_layers = {}",
                 "couche {layer} hors bornes : num_hidden_layers = {}",
                 self.cfg.num_hidden_layers
             ))),
@@ -476,10 +489,13 @@ impl DecoderState {
 
     fn check_ids(&self, ids: &[u32]) -> Result<()> {
         if ids.is_empty() {
-            return Err(ExtractError::InvalidArgument("prompt vide".into()));
+            return Err(ExtractError::InvalidArgument(
+                crate::i18n::pick("empty prompt", "prompt vide").into(),
+            ));
         }
         match ids.iter().find(|&&id| id as usize >= self.cfg.vocab_size) {
-            Some(id) => Err(ExtractError::InvalidArgument(format!(
+            Some(id) => Err(ExtractError::InvalidArgument(tr!(
+                "token id {id} outside the vocabulary ({} entries)",
                 "id de token {id} hors du vocabulaire ({} entrées)",
                 self.cfg.vocab_size
             ))),
@@ -490,7 +506,8 @@ impl DecoderState {
     fn check_steering(&self, steering: &Steering) -> Result<()> {
         self.check_layer(steering.layer)?;
         if steering.direction.len() != self.cfg.hidden_size {
-            return Err(ExtractError::InvalidArgument(format!(
+            return Err(ExtractError::InvalidArgument(tr!(
+                "direction of {} values, hidden_size = {}",
                 "direction de {} valeurs, hidden_size = {}",
                 steering.direction.len(),
                 self.cfg.hidden_size
@@ -504,7 +521,11 @@ impl DecoderState {
         match finite {
             true => Ok(()),
             false => Err(ExtractError::InvalidArgument(
-                "alpha et direction doivent être finis".into(),
+                crate::i18n::pick(
+                    "alpha and direction must be finite",
+                    "alpha et direction doivent être finis",
+                )
+                .into(),
             )),
         }
     }
@@ -552,13 +573,21 @@ impl DecoderState {
         } = layout;
         if batch_size == 0 || workers == 0 {
             return Err(ExtractError::InvalidArgument(
-                "--batch-size et --jobs doivent être >= 1".into(),
+                crate::i18n::pick(
+                    "--batch-size and --jobs must be >= 1",
+                    "--batch-size et --jobs doivent être >= 1",
+                )
+                .into(),
             ));
         }
         for job in jobs {
             if job.request.steering.is_some() {
                 return Err(ExtractError::InvalidArgument(
-                    "le décodage par lots ne prend pas de steering".into(),
+                    crate::i18n::pick(
+                        "batched decoding takes no steering",
+                        "le décodage par lots ne prend pas de steering",
+                    )
+                    .into(),
                 ));
             }
             self.check_ids(&job.request.prompt_ids)?;
@@ -692,7 +721,8 @@ impl TokenSource for DecoderState {
 }
 
 fn unsupported(model_type: &str) -> ExtractError {
-    ExtractError::InvalidArgument(format!(
+    ExtractError::InvalidArgument(tr!(
+        "architecture \"{model_type}\" not supported by native generation: model_type {} only",
         "architecture « {model_type} » non supportée par la génération native : model_type {} \
          seulement",
         SUPPORTED_MODEL_TYPES.join(", ")
@@ -706,8 +736,9 @@ pub fn eos_ids_from_dir(dir: &Path, tokenizer: &Tokenizer) -> Result<Vec<u32>> {
     let mut ids = Vec::new();
     for file in ["config.json", "generation_config.json"] {
         let path = dir.join(file);
-        let invalid =
-            |e: &dyn std::fmt::Display| ExtractError::Config(format!("{} : {e}", path.display()));
+        let invalid = |e: &dyn std::fmt::Display| {
+            ExtractError::Config(tr!("{}: {e}", "{} : {e}", path.display()))
+        };
         let raw = match std::fs::read_to_string(&path) {
             Ok(raw) => raw,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
@@ -716,9 +747,12 @@ pub fn eos_ids_from_dir(dir: &Path, tokenizer: &Tokenizer) -> Result<Vec<u32>> {
         let json: serde_json::Value = serde_json::from_str(&raw).map_err(|e| invalid(&e))?;
         match json.get("eos_token_id") {
             None | Some(serde_json::Value::Null) => {}
-            Some(value) => {
-                ids.extend(parse_eos(value).ok_or_else(|| invalid(&"eos_token_id invalide"))?)
-            }
+            Some(value) => ids.extend(parse_eos(value).ok_or_else(|| {
+                invalid(&crate::i18n::pick(
+                    "invalid eos_token_id",
+                    "eos_token_id invalide",
+                ))
+            })?),
         }
     }
     ids.extend(

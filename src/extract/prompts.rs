@@ -264,7 +264,8 @@ pub fn load_prompt_texts(path: &Path) -> std::result::Result<Vec<String>, String
     if let Some(set) = crate::bench::builtin::prompts(path) {
         return check_texts(set?);
     }
-    let raw = std::fs::read_to_string(path).map_err(|e| format!("{} : {e}", path.display()))?;
+    let raw =
+        std::fs::read_to_string(path).map_err(|e| tr!("{}: {e}", "{} : {e}", path.display()))?;
     let content = raw.trim_start_matches('\u{feff}').trim();
     if content.starts_with('[') {
         if let Ok(texts) = serde_json::from_str::<Vec<String>>(content) {
@@ -278,10 +279,10 @@ pub fn load_prompt_texts(path: &Path) -> std::result::Result<Vec<String>, String
 /// At least one prompt, none empty.
 pub fn check_texts(texts: Vec<String>) -> std::result::Result<Vec<String>, String> {
     if texts.is_empty() {
-        return Err("aucun prompt".into());
+        return Err(crate::i18n::pick("no prompt", "aucun prompt").into());
     }
     match texts.iter().position(|t| t.trim().is_empty()) {
-        Some(i) => Err(format!("prompt {i} vide")),
+        Some(i) => Err(tr!("empty prompt {i}", "prompt {i} vide")),
         None => Ok(texts),
     }
 }
@@ -289,7 +290,7 @@ pub fn check_texts(texts: Vec<String>) -> std::result::Result<Vec<String>, Strin
 pub fn load_tokenizer(model_dir: &Path) -> Result<Tokenizer> {
     let path = model_dir.join("tokenizer.json");
     Tokenizer::from_file(&path)
-        .map_err(|e| ExtractError::Tokenizer(format!("{} : {e}", path.display())))
+        .map_err(|e| ExtractError::Tokenizer(tr!("{}: {e}", "{} : {e}", path.display())))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -334,11 +335,11 @@ mod tests {
         let (_d, p) = write("un\n\ndeux\n");
         assert_eq!(load_prompt_texts(&p).unwrap(), ["un", "deux"]);
         let (_d, p) = write("");
-        assert!(load_prompt_texts(&p).unwrap_err().contains("aucun prompt"));
+        assert!(load_prompt_texts(&p).unwrap_err().contains("no prompt"));
         let (_d, p) = write(r#"["un", "#);
-        assert!(load_prompt_texts(&p).unwrap_err().contains("JSON invalide"));
+        assert!(load_prompt_texts(&p).unwrap_err().contains("invalid JSON"));
         let (_d, p) = write(r#"["un", "  "]"#);
-        assert!(load_prompt_texts(&p).unwrap_err().contains("vide"));
+        assert!(load_prompt_texts(&p).unwrap_err().contains("empty"));
     }
 
     fn word_tokenizer() -> Tokenizer {

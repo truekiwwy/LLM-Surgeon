@@ -113,7 +113,7 @@ pub(super) fn definitions() -> Vec<Value> {
         ),
         "inputSchema": serde_json::to_value(schema).unwrap_or(Value::Null),
         "annotations": {
-            "title": "Composition de directions",
+            "title": crate::i18n::pick("Direction composition", "Composition de directions"),
             "readOnlyHint": false,
             "destructiveHint": false,
             "idempotentHint": true,

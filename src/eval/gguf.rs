@@ -88,16 +88,20 @@ fn export_with_path(
     let quant = cfg.quant.as_deref().map(normalize_quant).transpose()?;
     let outtype = cfg.intermediate_type.to_ascii_lowercase();
     if !OUTTYPES.contains(&outtype.as_str()) {
-        return Err(EvalError::InvalidConfig(format!(
+        return Err(EvalError::InvalidConfig(tr!(
+            "intermediate_type \"{}\" (expected f16, bf16 or f32)",
             "intermediate_type « {} » (attendu f16, bf16 ou f32)",
             cfg.intermediate_type
         )));
     }
     if cfg.python_bin.trim().is_empty() {
-        return Err(EvalError::InvalidConfig("python_bin vide".into()));
+        return Err(EvalError::InvalidConfig(
+            crate::i18n::pick("empty python_bin", "python_bin vide").into(),
+        ));
     }
     if !cfg.model_dir.is_dir() {
-        return Err(EvalError::InvalidConfig(format!(
+        return Err(EvalError::InvalidConfig(tr!(
+            "model folder not found: {}",
             "dossier du modèle introuvable : {}",
             cfg.model_dir.display()
         )));
@@ -108,7 +112,8 @@ fn export_with_path(
         None => Path::new("."),
     };
     if !out_dir.is_dir() || cfg.output_gguf.file_name().is_none() {
-        return Err(EvalError::InvalidConfig(format!(
+        return Err(EvalError::InvalidConfig(tr!(
+            "invalid output: {} (the parent folder must exist)",
             "sortie invalide : {} (le dossier parent doit exister)",
             cfg.output_gguf.display()
         )));
@@ -119,7 +124,8 @@ fn export_with_path(
         .find(|p| p.is_file())
         .ok_or_else(|| EvalError::BinaryNotFound {
             name: CONVERTERS[0].into(),
-            hint: format!(
+            hint: tr!(
+                "neither {} nor {} in {}: --llama-cpp-dir must point to the root of llama.cpp",
                 "ni {} ni {} dans {} : --llama-cpp-dir doit pointer vers la racine de llama.cpp",
                 CONVERTERS[0],
                 CONVERTERS[1],
@@ -131,7 +137,9 @@ fn export_with_path(
             find_binary(&QUANTIZERS, std::slice::from_ref(&cfg.llama_cpp_dir), path_var).ok_or_else(
                 || EvalError::BinaryNotFound {
                     name: QUANTIZERS[0].into(),
-                    hint: format!(
+                    hint: tr!(
+                        "build llama.cpp (cmake --build build) in {} or add llama-quantize to \
+                         the PATH",
                         "compilez llama.cpp (cmake --build build) dans {} ou ajoutez llama-quantize au PATH",
                         cfg.llama_cpp_dir.display()
                     ),
@@ -184,7 +192,11 @@ fn export_with_path(
         }
         _ => std::fs::rename(&intermediate, &cfg.output_gguf).map_err(|e| EvalError::Io {
             path: intermediate.clone(),
-            message: format!("déplacement vers {} : {e}", cfg.output_gguf.display()),
+            message: tr!(
+                "moving to {}: {e}",
+                "déplacement vers {} : {e}",
+                cfg.output_gguf.display()
+            ),
         })?,
     }
 
@@ -208,9 +220,13 @@ fn normalize_quant(quant: &str) -> Result<String> {
 
 /// `CommandRunner` takes strings: refuse non-UTF-8 paths rather than mangle them.
 fn utf8(path: &Path) -> Result<String> {
-    path.to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| EvalError::InvalidConfig(format!("chemin non UTF-8 : {}", path.display())))
+    path.to_str().map(str::to_owned).ok_or_else(|| {
+        EvalError::InvalidConfig(tr!(
+            "non UTF-8 path: {}",
+            "chemin non UTF-8 : {}",
+            path.display()
+        ))
+    })
 }
 
 fn run_step(
@@ -239,8 +255,12 @@ fn run_step(
 }
 
 /// Message of the error returned when a conversion is needed without llama.cpp.
-pub const LLAMA_DIR_REQUIRED: &str =
-    "--llama-cpp-dir (ou LLAMA_CPP_DIR) requis pour convertir en GGUF";
+pub fn llama_dir_required() -> &'static str {
+    crate::i18n::pick(
+        "--llama-cpp-dir (or LLAMA_CPP_DIR) required to convert to GGUF",
+        "--llama-cpp-dir (ou LLAMA_CPP_DIR) requis pour convertir en GGUF",
+    )
+}
 
 /// A GGUF llama.cpp can read: the model itself, or a temporary f16 conversion that is
 /// deleted when this value drops (errors and panics included).
@@ -302,7 +322,7 @@ pub fn model_dir(model: &Path) -> PathBuf {
 /// holding `convert_hf_to_gguf.py` that script converts; otherwise a Qwen2, Llama, Mistral,
 /// Gemma, Gemma 2 or Phi-3 model goes through the pure Rust converter (a binaries-only build
 /// such as the Vulkan release, no python), and any other model is refused with
-/// [`LLAMA_DIR_REQUIRED`].
+/// [`llama_dir_required`].
 pub fn ensure_gguf(
     model: &Path,
     llama_cpp_dir: Option<&Path>,
@@ -334,7 +354,7 @@ pub fn ensure_gguf_as(
         return Ok(file);
     }
     let llama_cpp_dir =
-        llama_cpp_dir.ok_or_else(|| EvalError::InvalidConfig(LLAMA_DIR_REQUIRED.into()))?;
+        llama_cpp_dir.ok_or_else(|| EvalError::InvalidConfig(llama_dir_required().into()))?;
     let cfg = GgufExportConfig {
         llama_cpp_dir: llama_cpp_dir.to_path_buf(),
         model_dir,
@@ -360,12 +380,15 @@ fn verify_gguf(path: &Path) -> Result<u64> {
     let mut file = std::fs::File::open(path).map_err(|e| invalid(&format!("absent ({e})")))?;
     let size = file.metadata().map_err(|e| invalid(&e.to_string()))?.len();
     if size == 0 {
-        return Err(invalid("fichier vide"));
+        return Err(invalid(crate::i18n::pick("empty file", "fichier vide")));
     }
     let mut magic = [0u8; 4];
     match file.read_exact(&mut magic) {
         Ok(()) if &magic == GGUF_MAGIC => Ok(size),
-        _ => Err(invalid("signature GGUF absente")),
+        _ => Err(invalid(crate::i18n::pick(
+            "GGUF signature missing",
+            "signature GGUF absente",
+        ))),
     }
 }
 
@@ -556,7 +579,7 @@ mod tests {
     #[test]
     fn final_file_must_be_non_empty_gguf() {
         for (content, reason) in [
-            (&b""[..], "vide"),
+            (&b""[..], "empty"),
             (b"PK\x03\x04zip", "signature"),
             (b"GG", "signature"),
         ] {

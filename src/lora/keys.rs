@@ -73,7 +73,10 @@ pub fn pair_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> Result<Vec<KeyP
     let mut problems = Vec::new();
     for key in keys {
         let Some((target, side)) = parse_key(key) else {
-            problems.push(format!("{key} : clé non reconnue (ni lora_A ni lora_B)"));
+            problems.push(tr!(
+                "{key}: unrecognized key (neither lora_A nor lora_B)",
+                "{key} : clé non reconnue (ni lora_A ni lora_B)"
+            ));
             continue;
         };
         let slot = slots.entry(target).or_default();
@@ -82,7 +85,10 @@ pub fn pair_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> Result<Vec<KeyP
             Side::B => &mut slot.1,
         };
         match place {
-            Some(first) => problems.push(format!("{key} : doublon de {first}")),
+            Some(first) => problems.push(tr!(
+                "{key}: duplicate of {first}",
+                "{key} : doublon de {first}"
+            )),
             None => *place = Some(key.to_owned()),
         }
     }
@@ -90,8 +96,8 @@ pub fn pair_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> Result<Vec<KeyP
     for (target, slot) in slots {
         match slot {
             (Some(a), Some(b)) => pairs.push(KeyPair { target, a, b }),
-            (Some(a), None) => problems.push(format!("{a} : lora_B absent")),
-            (None, Some(b)) => problems.push(format!("{b} : lora_A absent")),
+            (Some(a), None) => problems.push(tr!("{a}: lora_B missing", "{a} : lora_B absent")),
+            (None, Some(b)) => problems.push(tr!("{b}: lora_A missing", "{b} : lora_A absent")),
             (None, None) => {}
         }
     }

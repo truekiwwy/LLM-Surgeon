@@ -66,9 +66,11 @@ pub fn resolve_layers(selection: &LayerSelection, num_layers: usize) -> Result<V
     };
     match layers.last() {
         None => Err(ExtractError::InvalidArgument(
-            "aucune couche sélectionnée".into(),
+            crate::i18n::pick("no layer selected", "aucune couche sélectionnée").into(),
         )),
-        Some(&last) if last >= num_layers => Err(ExtractError::InvalidArgument(format!(
+        Some(&last) if last >= num_layers => Err(ExtractError::InvalidArgument(tr!(
+            "layer {last} out of bounds: the model has num_hidden_layers = {num_layers} (layers \
+             0 to {})",
             "couche {last} hors bornes : le modèle a num_hidden_layers = {num_layers} (couches 0 à {})",
             num_layers.saturating_sub(1)
         ))),
@@ -127,7 +129,9 @@ fn fit_layers(
         let ctx = ExtractContext { layer, ..*ctx };
         let out = method.extract(&ctx, &ActivationSet { pos, neg }, cancel)?;
         if !out.sidecars.is_empty() {
-            return Err(ExtractError::InvalidArgument(format!(
+            return Err(ExtractError::InvalidArgument(tr!(
+                "{} writes side files: a layer sweep keeps a single direction per layer (rank 1, \
+                 without leace)",
                 "{} écrit des fichiers annexes : un balayage de couches garde une seule \
                  direction par couche (rank 1, sans leace)",
                 method.id()
@@ -202,7 +206,11 @@ fn sweep(
         .is_some_and(|f| f > 0.0)
     {
         warnings.push(
-            "holdout_frac ignoré : le balayage mesure chaque couche sur tous les prompts".into(),
+            crate::i18n::pick(
+                "holdout_frac ignored: the sweep measures each layer on all the prompts",
+                "holdout_frac ignoré : le balayage mesure chaque couche sur tous les prompts",
+            )
+            .into(),
         );
     }
     let ctx = ExtractContext {
@@ -215,8 +223,11 @@ fn sweep(
     let (fits, method_warnings) = fit_layers(&ctx, &layers, &pos, &neg, method, cancel)?;
     warnings.extend(method_warnings);
     let scores: Vec<LayerSeparation> = fits.iter().map(|f| f.score.clone()).collect();
-    let best = best_layer_index(&scores)
-        .ok_or_else(|| ExtractError::InvalidArgument("aucune couche sélectionnée".into()))?;
+    let best = best_layer_index(&scores).ok_or_else(|| {
+        ExtractError::InvalidArgument(
+            crate::i18n::pick("no layer selected", "aucune couche sélectionnée").into(),
+        )
+    })?;
     let best_fit = &fits[best];
     let best_layer = best_fit.score.layer;
     if observer.on_event(ExtractEvent::Writing).is_break() {

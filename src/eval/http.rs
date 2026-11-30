@@ -11,18 +11,18 @@ use std::time::Duration;
 /// What can go wrong talking to the server.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum HttpError {
-    #[error("connexion à {addr} impossible : {message}")]
+    #[error("{}", tr!("cannot connect to {addr}: {message}", "connexion à {addr} impossible : {message}"))]
     Connect { addr: SocketAddr, message: String },
-    #[error("délai dépassé en attendant le serveur")]
+    #[error("{}", tr!("timed out waiting for the server", "délai dépassé en attendant le serveur"))]
     Timeout,
-    #[error("réponse HTTP invalide : {0}")]
+    #[error("{}", tr!("invalid HTTP response: {0}", "réponse HTTP invalide : {0}", .0))]
     Protocol(String),
-    #[error("le serveur a répondu {status} : {body}")]
+    #[error("{}", tr!("the server answered {status}: {body}", "le serveur a répondu {status} : {body}"))]
     Status { status: u16, body: String },
     /// The peer closed or reset the connection: a server still starting, or dying.
-    #[error("connexion coupée par le serveur : {0}")]
+    #[error("{}", tr!("connection reset by the server: {0}", "connexion coupée par le serveur : {0}", .0))]
     Reset(String),
-    #[error("E/S : {0}")]
+    #[error("{}", tr!("I/O: {0}", "E/S : {0}", .0))]
     Io(String),
 }
 
@@ -59,8 +59,9 @@ impl Body {
             self.reader.read_line(&mut size).map_err(io)?;
             let size = size.trim();
             let size = size.split(';').next().unwrap_or_default();
-            let n = usize::from_str_radix(size, 16)
-                .map_err(|_| HttpError::Protocol(format!("taille de bloc « {size} »")))?;
+            let n = usize::from_str_radix(size, 16).map_err(|_| {
+                HttpError::Protocol(tr!("chunk size \"{size}\"", "taille de bloc « {size} »"))
+            })?;
             if n == 0 {
                 self.done = true;
                 return Ok(None);
@@ -74,7 +75,11 @@ impl Body {
             self.done = true;
             return match self.left {
                 Some(n) if n > 0 => Err(HttpError::Protocol(
-                    "connexion fermée en cours de corps".into(),
+                    crate::i18n::pick(
+                        "connection closed in the middle of the body",
+                        "connexion fermée en cours de corps",
+                    )
+                    .into(),
                 )),
                 _ => Ok(None),
             };
@@ -164,30 +169,47 @@ pub fn request(
     let mut reader = BufReader::new(stream);
     let mut status_line = String::new();
     if reader.read_line(&mut status_line).map_err(io)? == 0 {
-        return Err(HttpError::Reset("fermée avant la réponse".into()));
+        return Err(HttpError::Reset(
+            crate::i18n::pick("closed before the response", "fermée avant la réponse").into(),
+        ));
     }
     let status: u16 = status_line
         .split_whitespace()
         .nth(1)
         .and_then(|s| s.parse().ok())
-        .ok_or_else(|| HttpError::Protocol(format!("ligne d'état « {} »", status_line.trim())))?;
+        .ok_or_else(|| {
+            HttpError::Protocol(tr!(
+                "status line \"{}\"",
+                "ligne d'état « {} »",
+                status_line.trim()
+            ))
+        })?;
     let (mut length, mut chunked) = (None, false);
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).map_err(io)? == 0 {
-            return Err(HttpError::Protocol("en-têtes tronqués".into()));
+            return Err(HttpError::Protocol(
+                crate::i18n::pick("truncated headers", "en-têtes tronqués").into(),
+            ));
         }
         let line = line.trim_end();
         if line.is_empty() {
             break;
         }
         let Some((name, value)) = line.split_once(':') else {
-            return Err(HttpError::Protocol(format!("en-tête « {line} »")));
+            return Err(HttpError::Protocol(tr!(
+                "header \"{line}\"",
+                "en-tête « {line} »"
+            )));
         };
         match name.trim().to_ascii_lowercase().as_str() {
             "content-length" => {
                 length = Some(value.trim().parse().map_err(|_| {
-                    HttpError::Protocol(format!("Content-Length « {} »", value.trim()))
+                    HttpError::Protocol(tr!(
+                        "Content-Length \"{}\"",
+                        "Content-Length « {} »",
+                        value.trim()
+                    ))
                 })?)
             }
             "transfer-encoding" => chunked = value.to_ascii_lowercase().contains("chunked"),

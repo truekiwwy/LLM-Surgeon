@@ -194,9 +194,9 @@ pub fn inspect(
             ui::dim(
                 ui,
                 &match (patchable, &reason) {
-                    (true, None) => "oui".to_owned(),
-                    (true, Some(r)) => format!("oui ({r})"),
-                    (false, r) => format!("non ({})", r.as_deref().unwrap_or_default()),
+                    (true, None) => crate::i18n::pick("yes", "oui").to_owned(),
+                    (true, Some(r)) => tr!("yes ({r})", "oui ({r})"),
+                    (false, r) => tr!("no ({})", "non ({})", r.as_deref().unwrap_or_default()),
                 },
             ),
         ]);

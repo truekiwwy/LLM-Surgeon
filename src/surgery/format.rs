@@ -36,52 +36,52 @@ const TARGET_DTYPES: [&str; 3] = ["BF16", "F16", "F32"];
 pub enum FormatError {
     #[error("{0}")]
     Invalid(String),
-    #[error("pas encore implémenté")]
+    #[error("{}", tr!("not implemented yet", "pas encore implémenté"))]
     NotImplemented,
-    #[error("magie absente ou incorrecte (attendu \"SURG\")")]
+    #[error("{}", tr!("magic missing or wrong (expected \"SURG\")", "magie absente ou incorrecte (attendu \"SURG\")"))]
     BadMagic,
-    #[error("version {found} non supportée (ce lecteur gère la version {supported})")]
+    #[error("{}", tr!("unsupported version {found} (this reader handles version {supported})", "version {found} non supportée (ce lecteur gère la version {supported})"))]
     UnsupportedVersion { found: u16, supported: u16 },
-    #[error("flags ou champ réservé non nuls (flags={flags}, reserved={reserved})")]
+    #[error("{}", tr!("non-zero flags or reserved field (flags={flags}, reserved={reserved})", "flags ou champ réservé non nuls (flags={flags}, reserved={reserved})"))]
     UnsupportedFlags { flags: u16, reserved: u32 },
-    #[error("fichier tronqué : {0}")]
+    #[error("{}", tr!("truncated file: {0}", "fichier tronqué : {0}", .0))]
     Truncated(String),
-    #[error("header_len incohérent : déclaré {declared}, disponible {available}")]
+    #[error("{}", tr!("inconsistent header_len: declared {declared}, available {available}", "header_len incohérent : déclaré {declared}, disponible {available}"))]
     HeaderLenMismatch { declared: u64, available: u64 },
-    #[error("en-tête invalide : {0}")]
+    #[error("{}", tr!("invalid header: {0}", "en-tête invalide : {0}", .0))]
     InvalidHeader(String),
-    #[error("{tensor}/{blob} : blob hors du fichier ({detail})")]
+    #[error("{}", tr!("{tensor}/{blob}: blob outside the file ({detail})", "{tensor}/{blob} : blob hors du fichier ({detail})"))]
     OffsetOutOfBounds {
         tensor: String,
         blob: &'static str,
         detail: String,
     },
-    #[error("blobs qui se chevauchent : {first} et {second}")]
+    #[error("{}", tr!("overlapping blobs: {first} and {second}", "blobs qui se chevauchent : {first} et {second}"))]
     BlobOverlap { first: String, second: String },
-    #[error("{tensor}/{blob} : raw_len déclaré {declared}, attendu {expected}")]
+    #[error("{}", tr!("{tensor}/{blob}: declared raw_len {declared}, expected {expected}", "{tensor}/{blob} : raw_len déclaré {declared}, attendu {expected}"))]
     RawLenMismatch {
         tensor: String,
         blob: &'static str,
         declared: u64,
         expected: u64,
     },
-    #[error("{tensor}/{blob} : décompression au-delà de la taille déclarée ({limit} octets)")]
+    #[error("{}", tr!("{tensor}/{blob}: decompression beyond the declared size ({limit} bytes)", "{tensor}/{blob} : décompression au-delà de la taille déclarée ({limit} octets)"))]
     DecompressionBomb {
         tensor: String,
         blob: &'static str,
         limit: u64,
     },
-    #[error("{tensor}/{blob} : décompression impossible ({reason})")]
+    #[error("{}", tr!("{tensor}/{blob}: cannot decompress ({reason})", "{tensor}/{blob} : décompression impossible ({reason})"))]
     DecompressionFailed {
         tensor: String,
         blob: &'static str,
         reason: String,
     },
-    #[error("{tensor}/{blob} : SHA-256 du blob incorrect")]
+    #[error("{}", tr!("{tensor}/{blob}: wrong blob SHA-256", "{tensor}/{blob} : SHA-256 du blob incorrect"))]
     BlobHashMismatch { tensor: String, blob: &'static str },
-    #[error("SHA-256 global incorrect : fichier altéré")]
+    #[error("{}", tr!("wrong global SHA-256: altered file", "SHA-256 global incorrect : fichier altéré"))]
     GlobalHashMismatch,
-    #[error("{tensor}/{blob} : valeur non finie dans les données")]
+    #[error("{}", tr!("{tensor}/{blob}: non-finite value in the data", "{tensor}/{blob} : valeur non finie dans les données"))]
     NonFiniteValue { tensor: String, blob: &'static str },
 }
 
@@ -309,45 +309,67 @@ impl TensorEntry {
     pub fn validate_fields(&self, header_rank: usize) -> Result<(), FormatError> {
         let name = &self.name;
         if name.is_empty() || name.len() > MAX_NAME_LEN || name.chars().any(char::is_control) {
-            return Err(invalid(format!(
+            return Err(invalid(tr!(
+                "invalid tensor name ({} bytes)",
                 "nom de tenseur invalide ({} octets)",
                 name.len()
             )));
         }
         if self.shape.is_empty() || self.shape.len() > MAX_DIMS || self.shape.contains(&0) {
-            return Err(invalid(format!("{name} : forme invalide {:?}", self.shape)));
+            return Err(invalid(tr!(
+                "{name}: invalid shape {:?}",
+                "{name} : forme invalide {:?}",
+                self.shape
+            )));
         }
         if self.numel().is_none() {
-            return Err(invalid(format!("{name} : forme trop grande")));
+            return Err(invalid(tr!(
+                "{name}: shape too large",
+                "{name} : forme trop grande"
+            )));
         }
         if !TARGET_DTYPES.contains(&self.target_dtype.as_str()) {
-            return Err(invalid(format!(
+            return Err(invalid(tr!(
+                "{name}: unknown target_dtype {:?}",
                 "{name} : target_dtype inconnu {:?}",
                 self.target_dtype
             )));
         }
         if !is_hex_sha256(&self.base_sha256) {
-            return Err(invalid(format!("{name} : base_sha256 invalide")));
+            return Err(invalid(tr!(
+                "{name}: invalid base_sha256",
+                "{name} : base_sha256 invalide"
+            )));
         }
         for (label, v) in [("rel_error", self.rel_error), ("energy", self.energy)] {
             if !v.is_finite() || v < 0.0 {
-                return Err(invalid(format!("{name} : {label} invalide ({v})")));
+                return Err(invalid(tr!(
+                    "{name}: invalid {label} ({v})",
+                    "{name} : {label} invalide ({v})"
+                )));
             }
         }
         match self.kind {
             TensorKind::Lowrank => {
                 if self.shape.len() != 2 {
-                    return Err(invalid(format!("{name} : lowrank exige une forme 2D")));
+                    return Err(invalid(tr!(
+                        "{name}: lowrank needs a 2D shape",
+                        "{name} : lowrank exige une forme 2D"
+                    )));
                 }
                 if self.rank == 0 || self.rank > header_rank {
-                    return Err(invalid(format!(
+                    return Err(invalid(tr!(
+                        "{name}: rank {} outside 1..={header_rank}",
                         "{name} : rang {} hors de 1..={header_rank}",
                         self.rank
                     )));
                 }
             }
             TensorKind::FullDelta if self.rank != 0 => {
-                return Err(invalid(format!("{name} : full_delta exige rank = 0")));
+                return Err(invalid(tr!(
+                    "{name}: full_delta needs rank = 0",
+                    "{name} : full_delta exige rank = 0"
+                )));
             }
             TensorKind::FullDelta => {}
         }
@@ -366,12 +388,20 @@ impl TensorEntry {
         };
         let present = self.blob_list();
         if present.len() != required.len() || present.iter().any(|(r, _)| !required.contains(r)) {
-            return Err(invalid(format!("{} : jeu de blobs incohérent", self.name)));
+            return Err(invalid(tr!(
+                "{}: inconsistent set of blobs",
+                "{} : jeu de blobs incohérent",
+                self.name
+            )));
         }
         for (role, blob) in present {
-            let expected = self
-                .expected_raw_len(role, dtype)
-                .ok_or_else(|| invalid(format!("{} : taille de blob en débordement", self.name)))?;
+            let expected = self.expected_raw_len(role, dtype).ok_or_else(|| {
+                invalid(tr!(
+                    "{}: blob size overflow",
+                    "{} : taille de blob en débordement",
+                    self.name
+                ))
+            })?;
             if blob.raw_len != expected {
                 return Err(FormatError::RawLenMismatch {
                     tensor: self.name.clone(),
@@ -380,12 +410,22 @@ impl TensorEntry {
                     expected,
                 });
             }
-            let ctx = |msg: &str| invalid(format!("{}/{} : {msg}", self.name, role.as_str()));
+            let ctx = |msg: &str| {
+                invalid(tr!(
+                    "{}/{}: {msg}",
+                    "{}/{} : {msg}",
+                    self.name,
+                    role.as_str()
+                ))
+            };
             if expected > MAX_BLOB_RAW_LEN {
-                return Err(ctx("blob plus grand que la limite de 2 GiB"));
+                return Err(ctx(crate::i18n::pick(
+                    "blob larger than the 2 GiB limit",
+                    "blob plus grand que la limite de 2 GiB",
+                )));
             }
             if !is_hex_sha256(&blob.sha256) {
-                return Err(ctx("sha256 invalide"));
+                return Err(ctx(crate::i18n::pick("invalid sha256", "sha256 invalide")));
             }
             let plausible = match compression.algo {
                 CompressionAlgo::None => blob.comp_len == blob.raw_len,
@@ -395,7 +435,10 @@ impl TensorEntry {
                 }
             };
             if !plausible {
-                return Err(ctx("comp_len incohérent avec raw_len"));
+                return Err(ctx(crate::i18n::pick(
+                    "comp_len inconsistent with raw_len",
+                    "comp_len incohérent avec raw_len",
+                )));
             }
         }
         Ok(())
@@ -413,7 +456,8 @@ impl SurgeryHeader {
             });
         }
         if self.rank == 0 || self.rank > MAX_RANK {
-            return Err(invalid(format!(
+            return Err(invalid(tr!(
+                "rank {} outside 1..={MAX_RANK}",
                 "rank {} hors de 1..={MAX_RANK}",
                 self.rank
             )));
@@ -423,7 +467,8 @@ impl SurgeryHeader {
             CompressionAlgo::Deflate => self.compression.level <= MAX_DEFLATE_LEVEL,
         };
         if !level_ok {
-            return Err(invalid(format!(
+            return Err(invalid(tr!(
+                "invalid compression level {}",
                 "niveau de compression {} invalide",
                 self.compression.level
             )));
@@ -432,7 +477,11 @@ impl SurgeryHeader {
         for t in &self.tensors {
             t.validate_fields(self.rank)?;
             if !seen.insert(t.name.as_str()) {
-                return Err(invalid(format!("tenseur en double : {}", t.name)));
+                return Err(invalid(tr!(
+                    "duplicate tensor: {}",
+                    "tenseur en double : {}",
+                    t.name
+                )));
             }
             t.validate_blobs(self.factor_dtype, self.compression)?;
         }

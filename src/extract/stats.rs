@@ -68,7 +68,11 @@ fn check_sets(pos: &[Vec<f64>], neg: &[Vec<f64>]) -> Result<usize> {
     if pos.is_empty() || neg.is_empty() || pos.iter().chain(neg).any(|v| v.len() != dim) || dim == 0
     {
         return Err(ExtractError::Compute(
-            "ensembles d'activations vides ou de tailles différentes".into(),
+            crate::i18n::pick(
+                "empty activation sets or of different sizes",
+                "ensembles d'activations vides ou de tailles différentes",
+            )
+            .into(),
         ));
     }
     Ok(dim)
@@ -99,7 +103,8 @@ pub fn mean_diff_direction(pos: &[Vec<f64>], neg: &[Vec<f64>]) -> Result<Vec<f64
 pub fn separation_along(pos: &[Vec<f64>], neg: &[Vec<f64>], unit: &[f64]) -> Result<Separation> {
     let dim = check_sets(pos, neg)?;
     if unit.len() != dim {
-        return Err(ExtractError::Compute(format!(
+        return Err(ExtractError::Compute(tr!(
+            "direction of size {} for activations of size {dim}",
             "direction de taille {} pour des activations de taille {dim}",
             unit.len()
         )));

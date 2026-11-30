@@ -235,7 +235,8 @@ impl ModelData {
                 .unwrap_or_default();
             match extension.as_str() {
                 "safetensors" | "json" => Self::open_safe(&canonical, fast_hash),
-                _ => Err(GraphError::Model(format!(
+                _ => Err(GraphError::Model(tr!(
+                    "{}: unrecognized format (expected .safetensors, a sharded folder or .gguf)",
                     "{} : format non reconnu (attendu .safetensors, dossier shardé ou .gguf)",
                     canonical.display()
                 ))),
@@ -325,7 +326,11 @@ impl ModelData {
             })
             .ok_or_else(|| {
                 GraphError::Model(
-                    "aucun tenseur d'embedding ni de sortie d'attention reconnu".into(),
+                    crate::i18n::pick(
+                        "no embedding or attention output tensor recognized",
+                        "aucun tenseur d'embedding ni de sortie d'attention reconnu",
+                    )
+                    .into(),
                 )
             })?;
 
@@ -342,7 +347,11 @@ impl ModelData {
             if unsupported_storage(raw) {
                 skipped.push(SkippedTensor {
                     name: raw.name.clone(),
-                    reason: "dtype non pris en charge (matrix metrics need f32/f16/bf16/f64 or a patchable GGUF block)".into(),
+                    reason: crate::i18n::pick(
+                        "dtype not supported (matrix metrics need f32/f16/bf16/f64 or a \
+                     patchable GGUF block)",
+                        "dtype non pris en charge (matrix metrics need f32/f16/bf16/f64 or a patchable GGUF block)",
+                    ).into(),
                 });
                 continue;
             }
@@ -351,8 +360,11 @@ impl ModelData {
                 RawRole::Router => {
                     skipped.push(SkippedTensor {
                         name: raw.name.clone(),
-                        reason: "routeur MoE : hors du graphe (aucune direction résiduelle lue)"
-                            .into(),
+                        reason: crate::i18n::pick(
+                            "MoE router: outside the graph (no residual direction read)",
+                            "routeur MoE : hors du graphe (aucune direction résiduelle lue)",
+                        )
+                        .into(),
                     });
                     continue;
                 }
@@ -400,7 +412,11 @@ impl ModelData {
                     } else {
                         skipped.push(SkippedTensor {
                             name: raw.name.clone(),
-                            reason: format!("{} dimensions : matrice 2D attendue", raw.shape.len()),
+                            reason: tr!(
+                                "{} dimensions: 2D matrix expected",
+                                "{} dimensions : matrice 2D attendue",
+                                raw.shape.len()
+                            ),
                         });
                     }
                 }
@@ -414,12 +430,16 @@ impl ModelData {
         if let Some(index) = embed_index.filter(|_| tied_lm_head) {
             let mut tied = tensors[index].clone();
             tied.role = super::GraphRole::LmHead;
-            tied.name = format!("{} (tête liée)", tied.name);
+            tied.name = tr!("{} (tied head)", "{} (tête liée)", tied.name);
             tensors.push(tied);
             warnings.push(
-                "lm_head.weight absent : tête liée aux embeddings, le nœud lm_head réutilise \
-                 la matrice d'embedding"
-                    .into(),
+                crate::i18n::pick(
+                    "lm_head.weight missing: head tied to the embeddings, the lm_head node reuses \
+                 the embedding matrix",
+                    "lm_head.weight absent : tête liée aux embeddings, le nœud lm_head réutilise \
+                 la matrice d'embedding",
+                )
+                .into(),
             );
         }
 
@@ -434,7 +454,11 @@ impl ModelData {
 
         if tensors.is_empty() {
             return Err(GraphError::Model(
-                "aucun écrivain ni lecteur du flux résiduel reconnu".into(),
+                crate::i18n::pick(
+                    "no residual-stream writer or reader recognized",
+                    "aucun écrivain ni lecteur du flux résiduel reconnu",
+                )
+                .into(),
             ));
         }
 
@@ -503,7 +527,8 @@ impl ModelData {
     /// Reads row `row` of `tensor` into `out` (length `n`), applying no transform.
     pub fn read_row(&self, tensor: &TensorRef, row: usize, out: &mut [f32]) -> Result<()> {
         if row >= tensor.m() || out.len() != tensor.n() {
-            return Err(GraphError::Compute(format!(
+            return Err(GraphError::Compute(tr!(
+                "{}: row {row} outside {}×{}",
                 "{} : ligne {row} hors de {}×{}",
                 tensor.name,
                 tensor.m(),
@@ -521,21 +546,46 @@ impl ModelData {
                 },
             ) => {
                 let model = shards.get(*shard).ok_or_else(|| {
-                    GraphError::Model(format!("{} : shard {shard} absent", tensor.name))
+                    GraphError::Model(tr!(
+                        "{}: shard {shard} missing",
+                        "{} : shard {shard} absent",
+                        tensor.name
+                    ))
                 })?;
                 let view = model.tensor(&raw_name(&tensor.name))?;
                 // `view.bytes` starts at this tensor's first byte: `start` is only metadata.
                 let offset = tensor
                     .row_offset
                     .checked_add(row.checked_mul(*row_stride).ok_or_else(|| {
-                        GraphError::Compute("offset de ligne hors limites".into())
+                        GraphError::Compute(
+                            crate::i18n::pick(
+                                "row offset out of bounds",
+                                "offset de ligne hors limites",
+                            )
+                            .into(),
+                        )
                     })?)
-                    .ok_or_else(|| GraphError::Compute("offset de ligne hors limites".into()))?;
-                let end = offset
-                    .checked_add(*row_stride)
-                    .ok_or_else(|| GraphError::Compute("fin de ligne hors limites".into()))?;
+                    .ok_or_else(|| {
+                        GraphError::Compute(
+                            crate::i18n::pick(
+                                "row offset out of bounds",
+                                "offset de ligne hors limites",
+                            )
+                            .into(),
+                        )
+                    })?;
+                let end = offset.checked_add(*row_stride).ok_or_else(|| {
+                    GraphError::Compute(
+                        crate::i18n::pick("row end out of bounds", "fin de ligne hors limites")
+                            .into(),
+                    )
+                })?;
                 let bytes = view.bytes.get(offset..end).ok_or_else(|| {
-                    GraphError::Model(format!("{} : ligne {row} hors du fichier", tensor.name))
+                    GraphError::Model(tr!(
+                        "{}: row {row} outside the file",
+                        "{} : ligne {row} hors du fichier",
+                        tensor.name
+                    ))
                 })?;
                 decode_safe_row(*dtype, bytes, out);
                 Ok(())
@@ -551,19 +601,42 @@ impl ModelData {
                 let offset = start
                     .checked_add(tensor.row_offset as u64)
                     .and_then(|o| o.checked_add((row * row_bytes) as u64))
-                    .ok_or_else(|| GraphError::Compute("offset GGUF hors limites".into()))?;
-                let offset = usize::try_from(offset)
-                    .map_err(|_| GraphError::Compute("offset GGUF hors limites".into()))?;
-                let end = offset
-                    .checked_add(*row_bytes)
-                    .ok_or_else(|| GraphError::Compute("fin de ligne GGUF hors limites".into()))?;
+                    .ok_or_else(|| {
+                        GraphError::Compute(
+                            crate::i18n::pick(
+                                "GGUF offset out of bounds",
+                                "offset GGUF hors limites",
+                            )
+                            .into(),
+                        )
+                    })?;
+                let offset = usize::try_from(offset).map_err(|_| {
+                    GraphError::Compute(
+                        crate::i18n::pick("GGUF offset out of bounds", "offset GGUF hors limites")
+                            .into(),
+                    )
+                })?;
+                let end = offset.checked_add(*row_bytes).ok_or_else(|| {
+                    GraphError::Compute(
+                        crate::i18n::pick(
+                            "GGUF row end out of bounds",
+                            "fin de ligne GGUF hors limites",
+                        )
+                        .into(),
+                    )
+                })?;
                 let bytes = map.get(offset..end).ok_or_else(|| {
-                    GraphError::Model(format!("{} : ligne {row} hors du fichier", tensor.name))
+                    GraphError::Model(tr!(
+                        "{}: row {row} outside the file",
+                        "{} : ligne {row} hors du fichier",
+                        tensor.name
+                    ))
                 })?;
                 dequantize_row(*codec, bytes, out);
                 Ok(())
             }
-            _ => Err(GraphError::Compute(format!(
+            _ => Err(GraphError::Compute(tr!(
+                "{}: storage incompatible with the format",
                 "{} : stockage incompatible avec le format",
                 tensor.name
             ))),
@@ -572,7 +645,13 @@ impl ModelData {
 
     /// The stored bytes of every row of `tensor`, undecoded.
     pub fn raw_bytes(&self, tensor: &TensorRef) -> Result<&[u8]> {
-        let out_of_file = || GraphError::Model(format!("{} : octets hors du fichier", tensor.name));
+        let out_of_file = || {
+            GraphError::Model(tr!(
+                "{}: bytes outside the file",
+                "{} : octets hors du fichier",
+                tensor.name
+            ))
+        };
         match (&self.store, &tensor.storage) {
             (
                 Store::Safe(shards),
@@ -581,7 +660,11 @@ impl ModelData {
                 },
             ) => {
                 let model = shards.get(*shard).ok_or_else(|| {
-                    GraphError::Model(format!("{} : shard {shard} absent", tensor.name))
+                    GraphError::Model(tr!(
+                        "{}: shard {shard} missing",
+                        "{} : shard {shard} absent",
+                        tensor.name
+                    ))
                 })?;
                 let view = model.tensor(&raw_name(&tensor.name))?;
                 let len = tensor
@@ -607,7 +690,8 @@ impl ModelData {
                 let end = start.checked_add(len).ok_or_else(out_of_file)?;
                 map.get(start..end).ok_or_else(out_of_file)
             }
-            _ => Err(GraphError::Compute(format!(
+            _ => Err(GraphError::Compute(tr!(
+                "{}: storage incompatible with the format",
                 "{} : stockage incompatible avec le format",
                 tensor.name
             ))),
@@ -650,7 +734,8 @@ fn push_ref(
         _ => shape[1],
     };
     if residual_dim != hidden {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "{}: residual dimension {residual_dim} ≠ hidden {hidden}, tensor ignored",
             "{} : dimension résiduelle {residual_dim} ≠ hidden {hidden}, tenseur ignoré",
             raw.name
         ));
@@ -848,7 +933,9 @@ fn layer_of(name: &str) -> Option<usize> {
 }
 
 fn raw_name(name: &str) -> String {
-    name.strip_suffix(" (tête liée)").unwrap_or(name).to_owned()
+    name.strip_suffix(crate::i18n::pick(" (tied head)", " (tête liée)"))
+        .unwrap_or(name)
+        .to_owned()
 }
 
 fn is_norm_name(name: &str) -> bool {
@@ -1027,7 +1114,11 @@ impl RowSource for NodeSource<'_> {
         let n = self.tensor.n();
         if n == 0 || !out.len().is_multiple_of(n) {
             return Err(crate::surgery::SurgeryError::Usage(
-                "graph : buffer de lignes incompatible".into(),
+                crate::i18n::pick(
+                    "graph: incompatible row buffer",
+                    "graph : buffer de lignes incompatible",
+                )
+                .into(),
             ));
         }
         let rows = (out.len() / n).min(self.tensor.m().saturating_sub(start));
@@ -1139,7 +1230,11 @@ impl RowSource for MemorySource {
     fn read_rows(&self, start: usize, out: &mut [f32]) -> crate::surgery::Result<usize> {
         if self.cols == 0 || !out.len().is_multiple_of(self.cols) {
             return Err(crate::surgery::SurgeryError::Usage(
-                "graph : buffer de lignes incompatible".into(),
+                crate::i18n::pick(
+                    "graph: incompatible row buffer",
+                    "graph : buffer de lignes incompatible",
+                )
+                .into(),
             ));
         }
         let rows = (out.len() / self.cols).min(self.rows.saturating_sub(start));

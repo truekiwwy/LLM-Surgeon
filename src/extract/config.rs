@@ -131,7 +131,7 @@ impl DecoderConfig {
 pub fn load_config(model_dir: &Path) -> Result<DecoderConfig> {
     let path = model_dir.join("config.json");
     let json = std::fs::read_to_string(&path)
-        .map_err(|e| ExtractError::Config(format!("{} : {e}", path.display())))?;
+        .map_err(|e| ExtractError::Config(tr!("{}: {e}", "{} : {e}", path.display())))?;
     parse_config(&json)
 }
 
@@ -149,8 +149,11 @@ fn parse_rope_scaling(value: Option<&serde_json::Value>) -> Result<Option<Llama3
         "default" => Ok(None),
         "llama3" => serde_json::from_value(value.clone())
             .map(Some)
-            .map_err(|e| ExtractError::Config(format!("rope_scaling llama3 : {e}"))),
-        other => Err(ExtractError::Config(format!(
+            .map_err(|e| {
+                ExtractError::Config(tr!("rope_scaling llama3: {e}", "rope_scaling llama3 : {e}"))
+            }),
+        other => Err(ExtractError::Config(tr!(
+            "unsupported rope_scaling \"{other}\" (only default and llama3)",
             "rope_scaling « {other} » non supporté (seuls default et llama3)"
         ))),
     }
@@ -168,34 +171,53 @@ pub fn parse_config(json: &str) -> Result<DecoderConfig> {
                 model_type: other.to_owned(),
             })
         }
-        None => return Err(ExtractError::Config("champ model_type manquant".into())),
+        None => {
+            return Err(ExtractError::Config(
+                crate::i18n::pick("model_type field missing", "champ model_type manquant").into(),
+            ))
+        }
     }
     let mut cfg: DecoderConfig =
         serde_json::from_value(value.clone()).map_err(|e| ExtractError::Config(e.to_string()))?;
     cfg.rope_llama3 = parse_rope_scaling(value.get("rope_scaling"))?;
     let invalid = |message: &str| Err(ExtractError::Config(message.to_owned()));
     if cfg.num_hidden_layers == 0 || cfg.hidden_size == 0 || cfg.vocab_size == 0 {
-        return invalid("num_hidden_layers, hidden_size et vocab_size doivent être > 0");
+        return invalid(crate::i18n::pick(
+            "num_hidden_layers, hidden_size and vocab_size must be > 0",
+            "num_hidden_layers, hidden_size et vocab_size doivent être > 0",
+        ));
     }
     if cfg.num_attention_heads == 0
         || (cfg.head_dim.is_none() && !cfg.hidden_size.is_multiple_of(cfg.num_attention_heads))
     {
-        return invalid("hidden_size doit être un multiple de num_attention_heads");
+        return invalid(crate::i18n::pick(
+            "hidden_size must be a multiple of num_attention_heads",
+            "hidden_size doit être un multiple de num_attention_heads",
+        ));
     }
     if cfg.num_key_value_heads == 0
         || !cfg
             .num_attention_heads
             .is_multiple_of(cfg.num_key_value_heads)
     {
-        return invalid("num_attention_heads doit être un multiple de num_key_value_heads");
+        return invalid(crate::i18n::pick(
+            "num_attention_heads must be a multiple of num_key_value_heads",
+            "num_attention_heads doit être un multiple de num_key_value_heads",
+        ));
     }
     if cfg.head_dim() == 0 || !cfg.head_dim().is_multiple_of(2) {
-        return invalid("la dimension de tête doit être paire (RoPE)");
+        return invalid(crate::i18n::pick(
+            "the head dimension must be even (RoPE)",
+            "la dimension de tête doit être paire (RoPE)",
+        ));
     }
     if !(cfg.rms_norm_eps.is_finite() && cfg.rms_norm_eps > 0.0)
         || !(cfg.rope_theta.is_finite() && cfg.rope_theta > 0.0)
     {
-        return invalid("rms_norm_eps et rope_theta doivent être finis et positifs");
+        return invalid(crate::i18n::pick(
+            "rms_norm_eps and rope_theta must be finite and positive",
+            "rms_norm_eps et rope_theta doivent être finis et positifs",
+        ));
     }
     if let Some(s) = cfg.rope_llama3 {
         let finite = [s.factor, s.low_freq_factor, s.high_freq_factor]
@@ -205,9 +227,10 @@ pub fn parse_config(json: &str) -> Result<DecoderConfig> {
             || s.high_freq_factor <= s.low_freq_factor
             || s.original_max_position_embeddings == 0
         {
-            return invalid(
+            return invalid(crate::i18n::pick(
+                "rope_scaling llama3: positive factors, high_freq_factor > low_freq_factor",
                 "rope_scaling llama3 : facteurs positifs, high_freq_factor > low_freq_factor",
-            );
+            ));
         }
     }
     Ok(cfg)

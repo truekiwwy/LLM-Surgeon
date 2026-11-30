@@ -41,11 +41,15 @@ pub fn locate(config: &BackendConfig) -> Option<PathBuf> {
 
 pub fn not_found(config: &BackendConfig) -> String {
     match &config.mistralrs_bin {
-        Some(bin) => format!(
+        Some(bin) => tr!(
+            "mistralrs_bin \"{}\": file not found. Otherwise: --backend llama-server or native.",
             "mistralrs_bin « {} » : fichier introuvable. Sinon : --backend llama-server ou native.",
             bin.display()
         ),
-        None => format!(
+        None => tr!(
+            "mistral.rs not found: give --mistralrs-bin or --mistralrs-dir (mistralrs_bin / \
+             mistralrs_dir in the configuration, or ${DIR_ENV}) or put mistralrs-server in the \
+             PATH. Otherwise: --backend llama-server or native.",
             "mistral.rs introuvable : donnez --mistralrs-bin ou --mistralrs-dir (mistralrs_bin \
              / mistralrs_dir dans la configuration, ou ${DIR_ENV}) ou mettez mistralrs-server \
              dans le PATH. Sinon : --backend llama-server ou native."
@@ -72,7 +76,8 @@ pub fn start(
         (false, false) => "plain",
     };
     if !listed(&top, sub) {
-        return Err(EvalError::InvalidConfig(format!(
+        return Err(EvalError::InvalidConfig(tr!(
+            "{}: neither `serve` nor `{sub}` in its --help (mistral.rs version not recognized)",
             "{} : ni `serve` ni `{sub}` dans son --help (version de mistral.rs non reconnue)",
             binary.display()
         )));
@@ -160,7 +165,10 @@ pub mod embedded {
     }
 
     fn failed(what: &str, e: impl std::fmt::Display) -> EvalError {
-        EvalError::InvalidConfig(format!("mistral.rs embarqué : {what} : {e}"))
+        EvalError::InvalidConfig(tr!(
+            "embedded mistral.rs: {what}: {e}",
+            "mistral.rs embarqué : {what} : {e}"
+        ))
     }
 
     impl EmbeddedGenerator {
@@ -169,12 +177,17 @@ pub mod embedded {
             if !model.is_dir() {
                 return Err(failed(
                     &model.display().to_string(),
-                    "dossier SafeTensors attendu (un GGUF passe par le binaire mistralrs-server)",
+                    crate::i18n::pick(
+                        "SafeTensors folder expected (a GGUF goes through the mistralrs-server \
+                     binary)",
+                        "dossier SafeTensors attendu (un GGUF passe par le binaire mistralrs-server)",
+                    ),
                 ));
             }
-            let path = std::path::absolute(model).map_err(|e| failed("chemin", e))?;
+            let path = std::path::absolute(model)
+                .map_err(|e| failed(crate::i18n::pick("path", "chemin"), e))?;
             let model = BlockingModel::from_builder(TextModelBuilder::new(path.to_string_lossy()))
-                .map_err(|e| failed("chargement", e))?;
+                .map_err(|e| failed(crate::i18n::pick("loading", "chargement"), e))?;
             Ok(Self { model })
         }
     }
@@ -212,17 +225,46 @@ pub mod embedded {
                 .map_err(|e| failed("moteur", e))?;
             sender
                 .blocking_send(Request::Normal(Box::new(request)))
-                .map_err(|e| failed("envoi", e))?;
+                .map_err(|e| failed(crate::i18n::pick("sending", "envoi"), e))?;
             let choice = match rx.blocking_recv() {
                 Some(Response::CompletionDone(done)) => done.choices.into_iter().next(),
                 Some(Response::InternalError(e) | Response::ValidationError(e)) => {
-                    return Err(failed("génération", e))
+                    return Err(failed(crate::i18n::pick("generation", "génération"), e))
                 }
-                Some(Response::CompletionModelError(e, _)) => return Err(failed("génération", e)),
-                Some(_) => return Err(failed("génération", "réponse inattendue")),
-                None => return Err(failed("génération", "canal fermé")),
+                Some(Response::CompletionModelError(e, _)) => {
+                    return Err(failed(crate::i18n::pick("generation", "génération"), e))
+                }
+                Some(_) => {
+                    return Err(failed(
+                        crate::i18n::pick("generation", "génération"),
+                        crate::i18n::pick(
+                            "unexpected \
+                 response",
+                            "réponse inattendue",
+                        ),
+                    ))
+                }
+                None => {
+                    return Err(failed(
+                        crate::i18n::pick("generation", "génération"),
+                        crate::i18n::pick(
+                            "channel \
+                 closed",
+                            "canal fermé",
+                        ),
+                    ))
+                }
             };
-            let choice = choice.ok_or_else(|| failed("génération", "aucun choix"))?;
+            let choice = choice.ok_or_else(|| {
+                failed(
+                    crate::i18n::pick("generation", "génération"),
+                    crate::i18n::pick(
+                        "no \
+             choice",
+                        "aucun choix",
+                    ),
+                )
+            })?;
             let stopped_early = on_chunk(&choice.text).is_break();
             Ok(GenerationOutcome {
                 truncated: choice.finish_reason == "length",
@@ -256,8 +298,12 @@ pub fn generator(
     if model.is_dir() && (EMBEDDED_GPU || binary.is_none()) {
         if !greedy {
             return Err(EvalError::InvalidConfig(
-                "mistral.rs embarqué : décodage glouton seulement (aucune graine dans son SDK), \
-                 retirez --temperature"
+                crate::i18n::pick(
+                    "embedded mistral.rs: greedy decoding only (no seed in its SDK), remove \
+                 --temperature",
+                    "mistral.rs embarqué : décodage glouton seulement (aucune graine dans son SDK), \
+                 retirez --temperature",
+                )
                     .into(),
             ));
         }

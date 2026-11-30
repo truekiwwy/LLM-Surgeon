@@ -188,7 +188,10 @@ impl WritableModel {
                     &self.path,
                     &std::io::Error::new(
                         std::io::ErrorKind::Interrupted,
-                        "interrompu entre deux blocs (tenseur possiblement partiel)",
+                        crate::i18n::pick(
+                            "interrupted between two blocks (tensor possibly partial)",
+                            "interrompu entre deux blocs (tenseur possiblement partiel)",
+                        ),
                     ),
                 ),
                 ChunkFailure::Work(e) => e,
@@ -302,7 +305,8 @@ pub fn load_direction_vector(path: &Path, tensor_name: Option<&str>) -> Result<V
                 (Some(name), _) => model.tensor(name)?,
                 (None, [only]) => model.tensor(&only.name)?,
                 (None, all) => {
-                    return Err(invalid(format!(
+                    return Err(invalid(tr!(
+                        "{} tensors in the file, say which one",
                         "{} tenseurs dans le fichier, précisez lequel",
                         all.len()
                     )))
@@ -311,13 +315,18 @@ pub fn load_direction_vector(path: &Path, tensor_name: Option<&str>) -> Result<V
             if view.info.shape.len() != 1 {
                 return Err(EngineError::InvalidShape {
                     shape: view.info.shape.clone(),
-                    reason: "vecteur 1D attendu".to_owned(),
+                    reason: crate::i18n::pick("1D vector expected", "vecteur 1D attendu")
+                        .to_owned(),
                 });
             }
             decode_f32(view.bytes, &view.info.dtype)
         }
         _ => Err(invalid(
-            "extension attendue : .safetensors ou .json".to_owned(),
+            crate::i18n::pick(
+                "expected extension: .safetensors or .json",
+                "extension attendue : .safetensors ou .json",
+            )
+            .to_owned(),
         )),
     }
 }

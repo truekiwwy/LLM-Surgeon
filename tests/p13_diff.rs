@@ -643,7 +643,7 @@ fn every_difference_between_the_checkpoints_is_listed() {
         "extra.weight",
         "0.self_attn.q_proj.weight",
         "0.mlp.up_proj.weight",
-        "4 écart",
+        "4 difference",
     ] {
         assert!(message.contains(needle), "{needle} missing from: {message}");
     }
@@ -1197,7 +1197,7 @@ fn cli_json_envelope_and_human_output() {
     // Human output carries the honesty note and the per-tensor errors.
     let (code, text, _) = run_cli(&deps(), false, &overwrite);
     assert_eq!(code, exit::OK);
-    for needle in ["APPROXIMATION", "erreur relative", "q_proj", "MiB"] {
+    for needle in ["APPROXIMATION", "relative error", "q_proj", "MiB"] {
         assert!(text.contains(needle), "{needle} missing from:\n{text}");
     }
 }

@@ -16,7 +16,10 @@ pub fn render_inspector(frame: &mut Frame, area: Rect, app: &App) {
     let theme = &app.theme;
     let Some(model) = &app.model else {
         let message = Line::styled(
-            "Aucun modèle : relancer avec --model <MODELS_DIR>/mon-modele",
+            crate::i18n::pick(
+                "No model: run again with --model <MODELS_DIR>/my-model",
+                "Aucun modèle : relancer avec --model <MODELS_DIR>/mon-modele",
+            ),
             theme.dim(),
         );
         frame.render_widget(
@@ -41,7 +44,10 @@ pub fn render_inspector(frame: &mut Frame, area: Rect, app: &App) {
     }
     if model.layers.is_empty() {
         let message = Line::styled(
-            "aucune couche MLP (model.layers.N.mlp.*_proj) dans ce fichier",
+            crate::i18n::pick(
+                "no MLP layer (model.layers.N.mlp.*_proj) in this file",
+                "aucune couche MLP (model.layers.N.mlp.*_proj) dans ce fichier",
+            ),
             theme.dim(),
         );
         frame.render_widget(
@@ -59,7 +65,10 @@ pub fn render_inspector(frame: &mut Frame, area: Rect, app: &App) {
             hist,
             app.log_scale,
             theme,
-            "Distribution des valeurs finies",
+            crate::i18n::pick(
+                "Distribution of the finite values",
+                "Distribution des valeurs finies",
+            ),
         ),
         _ => frame.render_widget(Block::bordered().border_style(theme.accent()), histogram),
     }
@@ -71,7 +80,7 @@ fn render_layers(frame: &mut Frame, area: Rect, app: &App) {
     let block = Block::bordered()
         .border_style(theme.accent())
         .title(Span::styled(
-            format!(" Couches ({}) ", model.layers.len()),
+            tr!(" Layers ({}) ", " Couches ({}) ", model.layers.len()),
             theme.strong(),
         ));
     let inner = block.inner(area);
@@ -142,38 +151,61 @@ fn render_metrics(frame: &mut Frame, area: Rect, app: &App) {
     let theme = &app.theme;
     let block = Block::bordered()
         .border_style(theme.accent())
-        .title(Span::styled(" Métriques ", theme.strong()));
+        .title(Span::styled(
+            crate::i18n::pick(" Metrics ", " Métriques "),
+            theme.strong(),
+        ));
     let Some(entry) = app.current_entry() else {
-        let message = Line::styled("projection absente pour cette couche", theme.dim());
+        let message = Line::styled(
+            crate::i18n::pick(
+                "projection missing for this layer",
+                "projection absente pour cette couche",
+            ),
+            theme.dim(),
+        );
         frame.render_widget(Paragraph::new(message).block(block), area);
         return;
     };
     let mut lines = vec![
-        kv(theme, "tenseur", entry.name.clone()),
+        kv(
+            theme,
+            crate::i18n::pick("tensor", "tenseur"),
+            entry.name.clone(),
+        ),
         kv(
             theme,
             "dtype · shape",
-            format!(
+            tr!(
+                "{} · {:?} · {} bytes",
                 "{} · {:?} · {} octets",
-                entry.dtype, entry.shape, entry.bytes
+                entry.dtype,
+                entry.shape,
+                entry.bytes
             ),
         ),
     ];
     match &app.computation {
         Computation::Running { .. } | Computation::Idle => {
             lines.push(Line::styled(
-                format!("{} calcul…", app.spinner()),
+                tr!("{} computing…", "{} calcul…", app.spinner()),
                 theme.strong(),
             ));
         }
         Computation::Done(Err(message)) => lines.push(Line::styled(
-            format!("erreur : {message}"),
+            tr!("error: {message}", "erreur : {message}"),
             theme.alert(true),
         )),
         Computation::Done(Ok(s)) if s.count == 0 => {
-            lines.push(kv(theme, "éléments finis", format!("0 / {}", s.elements)));
+            lines.push(kv(
+                theme,
+                crate::i18n::pick("finite elements", "éléments finis"),
+                format!("0 / {}", s.elements),
+            ));
             lines.push(Line::styled(
-                "aucune valeur finie (tenseur vide ou entièrement NaN/Inf)",
+                crate::i18n::pick(
+                    "no finite value (empty tensor or all NaN/Inf)",
+                    "aucune valeur finie (tenseur vide ou entièrement NaN/Inf)",
+                ),
                 theme.dim(),
             ));
         }
@@ -183,16 +215,24 @@ fn render_metrics(frame: &mut Frame, area: Rect, app: &App) {
                 "min · max",
                 format!("{:.6} · {:.6}", s.min, s.max),
             ));
-            lines.push(kv(theme, "moyenne", format!("{:.6e}", s.mean)));
             lines.push(kv(
                 theme,
-                "écart-type",
+                crate::i18n::pick("mean", "moyenne"),
+                format!("{:.6e}", s.mean),
+            ));
+            lines.push(kv(
+                theme,
+                crate::i18n::pick("std dev", "écart-type"),
                 format!("{:.6e} (population)", s.std),
             ));
             lines.push(kv(
                 theme,
-                "sparsité",
-                format!("{:.3} % de zéros exacts", s.sparsity() * 100.0),
+                crate::i18n::pick("sparsity", "sparsité"),
+                tr!(
+                    "{:.3} % exact zeros",
+                    "{:.3} % de zéros exacts",
+                    s.sparsity() * 100.0
+                ),
             ));
             lines.push(kv(
                 theme,
@@ -201,10 +241,14 @@ fn render_metrics(frame: &mut Frame, area: Rect, app: &App) {
             ));
             lines.push(kv(
                 theme,
-                "éléments finis",
+                crate::i18n::pick("finite elements", "éléments finis"),
                 format!("{} / {}", s.count, s.elements),
             ));
-            lines.push(kv(theme, "norme L2", format!("{:.6}", s.l2)));
+            lines.push(kv(
+                theme,
+                crate::i18n::pick("L2 norm", "norme L2"),
+                format!("{:.6}", s.l2),
+            ));
         }
     }
     frame.render_widget(Paragraph::new(lines).block(block), area);

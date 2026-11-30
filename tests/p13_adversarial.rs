@@ -2671,7 +2671,7 @@ fn merge_with_hostile_configs_is_a_typed_outcome_and_a_refusal_changes_nothing()
             // A supported file without an alpha is the documented usage error.
             (Some(true), Err(SurgeryError::Usage(msg))) => {
                 assert!(
-                    msg.contains("lora_alpha") || msg.contains("chelle"),
+                    msg.contains("lora_alpha") || msg.contains("scale"),
                     "{label}: {msg}"
                 )
             }
@@ -2773,7 +2773,7 @@ fn extract_with_a_rank_larger_than_every_dimension_is_clamped_and_merges_back() 
         "clamped to the smallest dimension of the selected tensors"
     );
     assert!(
-        report.warnings.iter().any(|w| w.contains("rang")),
+        report.warnings.iter().any(|w| w.contains("rank")),
         "{:?}",
         report.warnings
     );

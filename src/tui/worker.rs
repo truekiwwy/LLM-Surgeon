@@ -86,7 +86,12 @@ impl StatsProvider for ModelStatsProvider {
         bins: usize,
         cancel: &AtomicBool,
     ) -> Result<TensorStats, TuiError> {
-        let missing = || TuiError::Stats(format!("tenseur introuvable : {tensor_name}"));
+        let missing = || {
+            TuiError::Stats(tr!(
+                "tensor not found: {tensor_name}",
+                "tenseur introuvable : {tensor_name}"
+            ))
+        };
         let shard = self
             .shards
             .get(*self.owner.get(tensor_name).ok_or_else(missing)?)

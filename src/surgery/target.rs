@@ -40,7 +40,8 @@ pub fn ensure_not_input(out: &Path, inputs: &[&Path]) -> Result<()> {
     for input in inputs {
         for shard in resolve_shards(input)? {
             if resolved(&shard).is_ok_and(|s| s == out_abs) {
-                return Err(SurgeryError::Usage(format!(
+                return Err(SurgeryError::Usage(tr!(
+                    "--out {} is a file of the input checkpoint",
                     "--out {} est un fichier du checkpoint en entrée",
                     out.display()
                 )));

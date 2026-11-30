@@ -397,7 +397,11 @@ impl PreviewWorker {
                 if ran.is_err() {
                     let _ = outbox.send(Event::Error {
                         gen_id,
-                        message: "erreur interne pendant la génération".into(),
+                        message: crate::i18n::pick(
+                            "internal error during the generation",
+                            "erreur interne pendant la génération",
+                        )
+                        .into(),
                     });
                 }
             }

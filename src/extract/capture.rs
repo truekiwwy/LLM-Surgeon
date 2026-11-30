@@ -40,7 +40,8 @@ impl Pooling {
 pub fn pool(activation: &Tensor, pooling: Pooling, prompt: &str) -> Result<Vec<f64>> {
     let (_, seq, hidden) = activation.dims3()?;
     if seq == 0 {
-        return Err(ExtractError::Compute(format!(
+        return Err(ExtractError::Compute(tr!(
+            "empty activation for {prompt}",
             "activation vide pour {prompt}"
         )));
     }

@@ -31,9 +31,9 @@ use weight_surgeon::extract::{
 use weight_surgeon::hardware::{GpuInfo, HardwareProbe, MemoryInfo};
 use weight_surgeon::tui::tabs::preview::worker::{load_session, PreviewModel};
 use weight_surgeon::tui::tabs::preview::{
-    cli::generate_in_place, prepare, update as preview_update, Clock, Event, Loader, ModelStatus,
-    Pane, PaneStatus, PreviewConfig, PreviewEffect, PreviewMsg, PreviewState, PreviewWorker,
-    Request, Session, DEBOUNCE_MS, NOTE,
+    cli::generate_in_place, note, prepare, update as preview_update, Clock, Event, Loader,
+    ModelStatus, Pane, PaneStatus, PreviewConfig, PreviewEffect, PreviewMsg, PreviewState,
+    PreviewWorker, Request, Session, DEBOUNCE_MS,
 };
 use weight_surgeon::tui::terminal::run_loop_with;
 use weight_surgeon::tui::{
@@ -735,7 +735,7 @@ fn model_failure_is_a_message_in_the_tab_only() {
 fn tab_text_with_events(fx: &Fixture) -> String {
     let mut state = PreviewState::new(
         PreviewConfig {
-            prompt: "Raconte-moi une courte histoire.".into(),
+            prompt: "Tell me a short story.".into(),
             alpha: 0.5,
             alpha_range: (-2.0, 2.0),
             tokens: 30,
@@ -808,7 +808,7 @@ fn without_preview_the_tui_keeps_two_tabs() {
     let vector = VectorView::load(&fx.vector).unwrap();
     let app = App::new(None, Some(vector), plain(), (100, 32));
     let text = frame_text(&app);
-    assert!(text.contains("1 Inspecteur de poids") && text.contains("2 Steering vector"));
+    assert!(text.contains("1 Weight inspector") && text.contains("2 Steering vector"));
     assert!(!text.contains("3 Preview live"));
 }
 
@@ -855,10 +855,7 @@ fn preview_requires_model_and_vector() {
     ] {
         let (code, out, err) = run(&deps(GIB64), &args);
         assert_eq!(code, exit::INVALID_INPUT, "{args:?}");
-        assert!(
-            out.is_empty() && err.contains("--preview nécessite"),
-            "{err}"
-        );
+        assert!(out.is_empty() && err.contains("--preview needs"), "{err}");
     }
     let (code, _, err) = run(
         &deps(GIB64),
@@ -875,7 +872,7 @@ fn preview_requires_model_and_vector() {
         ],
     );
     assert_eq!(code, exit::INVALID_INPUT);
-    assert!(err.contains("hors de --alpha-range"), "{err}");
+    assert!(err.contains("outside --alpha-range"), "{err}");
 }
 
 fn snapshot_args<'a>(fx: &'a Fixture, extra: &[&'a str]) -> Vec<&'a str> {
@@ -916,8 +913,8 @@ fn snapshot_preview_is_deterministic_and_matches_the_engine() {
         "Baseline (alpha=0)",
         "Steered (alpha=+1.50)",
         "alpha = +1.50",
-        "couche 2 · gabarit chatml · 6 tokens max",
-        NOTE,
+        "layer 2 · template chatml · 6 tokens max",
+        note(),
     ] {
         assert!(out.contains(needle), "{needle} missing in\n{out}");
     }
@@ -977,8 +974,8 @@ fn snapshot_preview_without_enough_memory_says_so_and_keeps_tabs_one_and_two() {
     let fx = fixture();
     let (code, out, err) = run(&deps(1 << 20), &snapshot_args(&fx, &[]));
     assert_eq!(code, exit::OK, "{err}");
-    assert!(out.contains("Prévisualisation indisponible"), "{out}");
-    assert!(out.contains("ressources insuffisantes"), "{out}");
+    assert!(out.contains("Preview unavailable"), "{out}");
+    assert!(out.contains("insufficient resources"), "{out}");
     assert!(!out.contains("Baseline"), "no generation attempted");
 
     // The same options through `prepare`: no loader, and the inspector is untouched.
@@ -996,11 +993,11 @@ fn snapshot_preview_without_enough_memory_says_so_and_keeps_tabs_one_and_two() {
     app.preview = Some(launch.state);
     app.tab = Tab::Inspector;
     let inspector = frame_text(&app);
-    assert!(inspector.contains("Couches (4)"), "{inspector}");
+    assert!(inspector.contains("Layers (4)"), "{inspector}");
     handle_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
     handle_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
     assert_eq!(app.tab, Tab::Preview);
-    assert!(frame_text(&app).contains("Prévisualisation indisponible"));
+    assert!(frame_text(&app).contains("Preview unavailable"));
 }
 
 #[test]
@@ -1028,7 +1025,7 @@ fn out_of_range_layer_is_an_error_in_the_tab_not_a_crash() {
     let fx = fixture();
     let (code, out, err) = run(&deps(GIB64), &snapshot_args(&fx, &["--preview-layer", "9"]));
     assert_eq!(code, exit::OK, "{err}");
-    assert!(out.contains("erreur :") && out.contains("bornes"), "{out}");
+    assert!(out.contains("error:") && out.contains("bounds"), "{out}");
 }
 
 #[test]

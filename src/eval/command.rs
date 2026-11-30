@@ -273,7 +273,11 @@ pub(crate) fn spawn_error(program: &Path, e: std::io::Error) -> EvalError {
     if e.kind() == std::io::ErrorKind::NotFound {
         EvalError::BinaryNotFound {
             name: program.display().to_string(),
-            hint: "vérifiez le chemin, ou que le programme est dans le PATH".into(),
+            hint: crate::i18n::pick(
+                "check the path, or that the program is in the PATH",
+                "vérifiez le chemin, ou que le programme est dans le PATH",
+            )
+            .into(),
         }
     } else {
         EvalError::Spawn {

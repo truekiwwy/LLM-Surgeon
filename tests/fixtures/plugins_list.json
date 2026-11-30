@@ -15,7 +15,7 @@
             "requires_paired": false,
             "sidecars": [],
             "summary": "normalize(μ₊ − μ₋).",
-            "title": "Différence des moyennes"
+            "title": "Difference of means"
           },
           {
             "id": "svd",
@@ -25,21 +25,21 @@
                 "default": false,
                 "kind": "boolean",
                 "name": "svd_center",
-                "summary": "centre les différences appariées (paires d'ordre arbitraire)"
+                "summary": "centers the paired differences (pairs in arbitrary order)"
               },
               {
                 "default": 1,
                 "kind": "integer",
                 "name": "rank",
-                "summary": "nombre de vecteurs singuliers gardés ; au-delà de 1, écrit a = b = V_k dans <out>.subspace.safetensors"
+                "summary": "number of singular vectors kept; above 1, writes a = b = V_k to <out>.subspace.safetensors"
               }
             ],
             "requires_paired": true,
             "sidecars": [
               "subspace"
             ],
-            "summary": "Premier vecteur singulier droit des différences appariées.",
-            "title": "SVD des différences appariées"
+            "summary": "First right singular vector of the paired differences.",
+            "title": "SVD of the paired differences"
           },
           {
             "id": "leace",
@@ -49,38 +49,38 @@
                 "default": 0.1,
                 "kind": "number",
                 "name": "leace_shrinkage",
-                "summary": "rétrécissement λ ∈ [0, 1] de Σ vers tr(Σ)/d·I (0 : pseudo-inverse)"
+                "summary": "shrinkage λ ∈ [0, 1] of Σ toward tr(Σ)/d·I (0: pseudo-inverse)"
               },
               {
                 "default": 1e-10,
                 "kind": "number",
                 "name": "leace_rcond",
-                "summary": "avec λ = 0 : seuil relatif des valeurs propres conservées"
+                "summary": "with λ = 0: relative threshold of the eigenvalues kept"
               },
               {
                 "default": 0.0,
                 "kind": "number",
                 "name": "holdout_frac",
-                "summary": "fraction hors-échantillon (par index) des diagnostics, 10 prompts par classe au moins"
+                "summary": "out-of-sample fraction (by index) of the diagnostics, 10 prompts per class at least"
               },
               {
                 "default": null,
                 "kind": "array",
                 "name": "labels",
-                "summary": "un label par prompt, positifs puis négatifs : indice de classe entier ou tableau de m nombres ; absent : concept binaire positif / négatif"
+                "summary": "one label per prompt, positives then negatives: integer class index or array of m numbers; absent: binary positive / negative concept"
               },
               {
                 "default": null,
                 "kind": "integer",
                 "name": "rank",
-                "summary": "avec labels : nombre maximal de directions ; absent : toutes celles de la covariance croisée"
+                "summary": "with labels: maximum number of directions; absent: all those of the cross-covariance"
               }
             ],
             "requires_paired": false,
             "sidecars": [
               "leace"
             ],
-            "summary": "Effaceur affine LEACE ; direction = a/‖a‖ (parallèle à μ₊ − μ₋).",
+            "summary": "LEACE affine eraser; direction = a/‖a‖ (parallel to μ₊ − μ₋).",
             "title": "Effaceur LEACE"
           }
         ],

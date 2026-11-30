@@ -230,7 +230,7 @@ fn hipfire_without_binary_or_daemon_names_the_way_out() {
     let message = v["error"]["message"].as_str().unwrap();
     // Unless hipfire is on this machine's PATH: then its daemon is not running here.
     assert!(
-        message.contains("introuvable") || message.contains("hipfire serve"),
+        message.contains("not found") || message.contains("hipfire serve"),
         "{message}"
     );
     assert!(message.contains("--backend mistralrs"), "{message}");
@@ -244,10 +244,7 @@ fn hipfire_without_binary_or_daemon_names_the_way_out() {
         "http://10.0.0.2:11435",
     ]);
     assert_eq!(code, 2, "{v}");
-    assert!(v["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("boucle locale"));
+    assert!(v["error"]["message"].as_str().unwrap().contains("loopback"));
 }
 
 #[test]
@@ -260,7 +257,7 @@ fn a_broken_user_file_stops_the_generating_commands_only() {
     assert_eq!(v["error"]["kind"], "invalid_input");
     let message = v["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains("config.toml") && message.contains("ligne 1"),
+        message.contains("config.toml") && message.contains("line 1"),
         "{message}"
     );
     // A command that never generates does not read it.
@@ -513,7 +510,7 @@ fn the_cli_never_measures_a_working_copy_on_hipfire_unless_told_to() {
     let (code, v) = ws.eval(&[&["--model", "copy"][..], &hip].concat());
     assert_eq!(code, 2, "{v}");
     let message = v["error"]["message"].as_str().unwrap();
-    assert!(message.contains("copie de travail"), "{message}");
+    assert!(message.contains("working copy"), "{message}");
     assert_eq!(asked(&ws, "hip.jsonl"), 0, "refused before any question");
     // A working copy as the baseline is refused the same way, before the original runs.
     let baseline = ["--model", "qwen2-mini", "--baseline-model", "copy"];
@@ -595,7 +592,7 @@ fn a_requantized_copy_is_measured_by_alias_next_to_its_original() {
     assert_eq!(code, 2, "{v}");
     let message = v["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains(&format!("poids modifiés depuis l'alias {alias}")),
+        message.contains(&format!("weights changed since the alias {alias}")),
         "{message}"
     );
     assert_eq!(served_models(&ws, "hip.jsonl").len(), 4);
@@ -758,9 +755,9 @@ fn mcp_never_moves_a_working_copy_off_hipfire_to_the_cpu() {
     let result = &reply["result"]["structuredContent"];
     assert_eq!(result["ok"], false, "{reply}");
     let message = result["error"]["message"].as_str().unwrap();
-    assert!(message.contains("copie de travail"), "{message}");
+    assert!(message.contains("working copy"), "{message}");
     assert!(message.contains("surgeon doctor"), "{message}");
-    assert!(!stderr.contains("écarté"), "{stderr}");
+    assert!(!stderr.contains("dropped"), "{stderr}");
     assert_eq!(
         asked(&ws, "hip.jsonl"),
         0,
@@ -811,7 +808,7 @@ fn hipfire_runs_on_every_os_and_warns_on_a_chat_only_daemon() {
     // Sampling cannot be replayed without a seed: refused before any question.
     let sampled = ws.eval(&[&hip[..], &["--temperature", "0.7"]].concat());
     assert_eq!(sampled.0, 2, "{}", sampled.1);
-    assert!(sampled.1.to_string().contains("glouton"), "{}", sampled.1);
+    assert!(sampled.1.to_string().contains("greedy"), "{}", sampled.1);
     assert_eq!(ws.requests("hip.jsonl").len(), requests.len());
 
     // `backend show` says it, without failing.

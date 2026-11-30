@@ -101,12 +101,16 @@ pub fn fit(pos: &[Vec<f64>], neg: &[Vec<f64>], shrinkage: f64, rcond: f64) -> Re
     let n = pos.len() + neg.len();
     if pos.is_empty() || neg.is_empty() || d == 0 {
         return Err(ExtractError::Compute(
-            "ensembles d'activations vides".into(),
+            crate::i18n::pick("empty activation sets", "ensembles d'activations vides").into(),
         ));
     }
     if !(0.0..=1.0).contains(&shrinkage) || !(rcond > 0.0 && rcond < 1.0) {
         return Err(ExtractError::InvalidArgument(
-            "--leace-shrinkage doit être dans [0, 1] et --leace-rcond dans ]0, 1[".into(),
+            crate::i18n::pick(
+                "--leace-shrinkage must be in [0, 1] and --leace-rcond in ]0, 1[",
+                "--leace-shrinkage doit être dans [0, 1] et --leace-rcond dans ]0, 1[",
+            )
+            .into(),
         ));
     }
     let all = || pos.iter().chain(neg);
@@ -295,14 +299,19 @@ pub fn fit_multi(
     let (n, d) = (x.len(), x.first().map_or(0, |r| r.len()));
     let m = z.first().map_or(0, |r| r.len());
     if n < 2 || d == 0 || m == 0 || z.len() != n || z.iter().any(|r| r.len() != m) {
-        return Err(ExtractError::Compute(format!(
+        return Err(ExtractError::Compute(tr!(
+            "inconsistent labels: {n} activations, {} label rows of size {m}",
             "labels incohérents : {n} activations, {} lignes de labels de taille {m}",
             z.len()
         )));
     }
     if !(0.0..=1.0).contains(&shrinkage) || !(rcond > 0.0 && rcond < 1.0) {
         return Err(ExtractError::InvalidArgument(
-            "--leace-shrinkage doit être dans [0, 1] et --leace-rcond dans ]0, 1[".into(),
+            crate::i18n::pick(
+                "--leace-shrinkage must be in [0, 1] and --leace-rcond in ]0, 1[",
+                "--leace-shrinkage doit être dans [0, 1] et --leace-rcond dans ]0, 1[",
+            )
+            .into(),
         ));
     }
     let mut mean = vec![0.0; d];

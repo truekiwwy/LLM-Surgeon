@@ -150,7 +150,8 @@ pub fn from_progress(event: &ProgressEvent) -> Vec<SurgeonEvent> {
     use SurgeonEvent as S;
     let one = |e: S| vec![e];
     match event {
-        P::ApplyStart { patch, operations } => one(S::info(format!(
+        P::ApplyStart { patch, operations } => one(S::info(tr!(
+            "patch {}: {operations} operation(s)",
             "patch {} : {operations} opération(s)",
             patch.display()
         ))),
@@ -158,7 +159,8 @@ pub fn from_progress(event: &ProgressEvent) -> Vec<SurgeonEvent> {
             message: message.clone(),
         }),
         P::Info(message) => one(S::info(message.clone())),
-        P::DryRun { op_id, tensors, .. } => one(S::info(format!(
+        P::DryRun { op_id, tensors, .. } => one(S::info(tr!(
+            "dry run {op_id}: {} tensor(s) targeted",
             "dry-run {op_id} : {} tenseur(s) visé(s)",
             tensors.len()
         ))),
@@ -189,17 +191,26 @@ pub fn from_progress(event: &ProgressEvent) -> Vec<SurgeonEvent> {
         } => S::metric(Some(op_id), "max_delta", f64::from(*max_delta))
             .into_iter()
             .collect(),
-        P::Commit { seconds } => one(S::info(format!("écriture validée en {seconds:.1} s"))),
+        P::Commit { seconds } => one(S::info(tr!(
+            "write committed in {seconds:.1} s",
+            "écriture validée en {seconds:.1} s"
+        ))),
         P::Rollback(outcome) => one(S::Warning {
             message: match outcome {
-                RollbackOutcome::Restored => "rollback : modèle restauré".into(),
-                RollbackOutcome::Failed { backups } => format!(
+                RollbackOutcome::Restored => {
+                    crate::i18n::pick("rollback: model restored", "rollback : modèle restauré")
+                        .into()
+                }
+                RollbackOutcome::Failed { backups } => tr!(
+                    "rollback failed: {} backup(s) to restore by hand",
                     "rollback échoué : {} sauvegarde(s) à restaurer à la main",
                     backups.len()
                 ),
-                RollbackOutcome::NoBackup => {
-                    "rollback impossible : aucune sauvegarde, modèle partiellement modifié".into()
-                }
+                RollbackOutcome::NoBackup => crate::i18n::pick(
+                    "rollback impossible: no backup, model partly modified",
+                    "rollback impossible : aucune sauvegarde, modèle partiellement modifié",
+                )
+                .into(),
             },
         }),
         P::EvalPrompt { id, done, total } => {
@@ -207,7 +218,8 @@ pub fn from_progress(event: &ProgressEvent) -> Vec<SurgeonEvent> {
         }
         P::ExtractStart {
             model, layer, site, ..
-        } => one(S::info(format!(
+        } => one(S::info(tr!(
+            "extraction {}: layer {layer}, site {site}",
             "extraction {} : couche {layer}, site {site}",
             model.display()
         ))),
@@ -217,7 +229,9 @@ pub fn from_progress(event: &ProgressEvent) -> Vec<SurgeonEvent> {
             Some(*total),
             &format!("prompt_{}", set.as_str()),
         )),
-        P::ExtractWriting => one(S::info("écriture du vecteur".into())),
+        P::ExtractWriting => one(S::info(
+            crate::i18n::pick("writing the vector", "écriture du vecteur").into(),
+        )),
         P::BenchDumpPrompt { done, total } => one(S::progress(*done, Some(*total), "prompt")),
         P::BenchLogitsBlock { done, total } => one(S::progress(*done, Some(*total), "block")),
         P::BenchPplChunk { done, total } => one(S::progress(*done, *total, "chunk")),
@@ -225,7 +239,9 @@ pub fn from_progress(event: &ProgressEvent) -> Vec<SurgeonEvent> {
         P::BenchRefusalPrompt { done, total } => one(S::progress(*done, Some(*total), "prompt")),
         P::BenchJudgeVerdict { done, total } => one(S::progress(*done, Some(*total), "verdict")),
         P::AutotuneForward { done, total } => one(S::progress(*done, Some(*total), "forward")),
-        P::AutotuneSolve => one(S::info("régression ridge".into())),
+        P::AutotuneSolve => one(S::info(
+            crate::i18n::pick("ridge regression", "régression ridge").into(),
+        )),
         P::TraceForward { done, total } => one(S::progress(*done, Some(*total), "forward")),
         P::AutotuneScale {
             scale,
@@ -252,7 +268,8 @@ pub fn from_progress(event: &ProgressEvent) -> Vec<SurgeonEvent> {
         .collect(),
         P::GraphStart {
             model, matrices, ..
-        } => one(S::info(format!(
+        } => one(S::info(tr!(
+            "graph {}: {matrices} matrix(es)",
             "graphe {} : {matrices} matrice(s)",
             model.display()
         ))),
@@ -266,7 +283,10 @@ pub fn from_progress(event: &ProgressEvent) -> Vec<SurgeonEvent> {
         .into_iter()
         .flatten()
         .collect(),
-        P::GraphWrite { files } => one(S::info(format!("{files} fichier(s) écrit(s)"))),
+        P::GraphWrite { files } => one(S::info(tr!(
+            "{files} file(s) written",
+            "{files} fichier(s) écrit(s)"
+        ))),
         P::GraphDone { seconds, .. } => S::metric(None, "seconds", *seconds).into_iter().collect(),
         P::Surgery(ev) => match crate::surgery::events::counter(ev) {
             Some((unit, name, done, total)) => {
@@ -366,7 +386,8 @@ impl ProgressSink for EventWriter {
 pub fn parse_line(line: &str) -> Result<EventLine, String> {
     let parsed: EventLine = serde_json::from_str(line).map_err(|e| e.to_string())?;
     if parsed.v > EVENTS_VERSION {
-        return Err(format!(
+        return Err(tr!(
+            "event protocol v{}: this version reads up to v{EVENTS_VERSION}",
             "protocole d'événements v{} : cette version lit jusqu'à v{EVENTS_VERSION}",
             parsed.v
         ));

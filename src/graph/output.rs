@@ -162,7 +162,7 @@ pub fn schema() -> Value {
 
 pub fn render_json(report: &GraphReport) -> Result<String> {
     let mut text = serde_json::to_string_pretty(report)
-        .map_err(|e| GraphError::Compute(format!("graph.json : {e}")))?;
+        .map_err(|e| GraphError::Compute(tr!("graph.json: {e}", "graph.json : {e}")))?;
     text.push('\n');
     Ok(text)
 }
@@ -925,13 +925,17 @@ pub fn write_outputs(
             if !overwrite {
                 return Err(GraphError::Io {
                     path: target.display().to_string(),
-                    message: "existe déjà (utiliser --overwrite)".into(),
+                    message: crate::i18n::pick(
+                        "already exists (use --overwrite)",
+                        "existe déjà (utiliser --overwrite)",
+                    )
+                    .into(),
                 });
             }
             if target.is_dir() {
                 return Err(GraphError::Io {
                     path: target.display().to_string(),
-                    message: "est un dossier".into(),
+                    message: crate::i18n::pick("is a folder", "est un dossier").into(),
                 });
             }
         }
@@ -956,11 +960,12 @@ fn prepare_dir(dir: &Path) -> Result<()> {
     match dir.symlink_metadata() {
         Ok(meta) if meta.file_type().is_symlink() => Err(GraphError::Io {
             path: dir.display().to_string(),
-            message: "dossier symbolique refusé".into(),
+            message: crate::i18n::pick("symbolic folder refused", "dossier symbolique refusé")
+                .into(),
         }),
         Ok(meta) if !meta.is_dir() => Err(GraphError::Io {
             path: dir.display().to_string(),
-            message: "n'est pas un dossier".into(),
+            message: crate::i18n::pick("is not a folder", "n'est pas un dossier").into(),
         }),
         Ok(_) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -974,7 +979,7 @@ fn refuse_symlink(path: &Path) -> Result<()> {
     match path.symlink_metadata() {
         Ok(meta) if meta.file_type().is_symlink() => Err(GraphError::Io {
             path: path.display().to_string(),
-            message: "lien symbolique refusé".into(),
+            message: crate::i18n::pick("symbolic link refused", "lien symbolique refusé").into(),
         }),
         Ok(_) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),

@@ -190,9 +190,9 @@ fn trace_pair(
         return Ok(trace);
     }
     for (&layer, row) in layers.iter().zip(&saved) {
-        let row = row
-            .as_ref()
-            .ok_or_else(|| ExtractError::Compute(format!("couche {layer} absente")))?;
+        let row = row.as_ref().ok_or_else(|| {
+            ExtractError::Compute(tr!("layer {layer} missing", "couche {layer} absente"))
+        })?;
         let hidden = model.forward_hooked(&corrupted_ids, &mut |l, at, t| match l == layer
             && at == point
         {
@@ -234,7 +234,8 @@ fn validate(req: &TraceRequest) -> Result<()> {
         })?;
     }
     if req.clean_prompts.len() != req.corrupted_prompts.len() {
-        return Err(ExtractError::InvalidArgument(format!(
+        return Err(ExtractError::InvalidArgument(tr!(
+            "unpaired prompts: {} clean, {} corrupted; the counts must match, paired by index",
             "prompts non appariés : {} propres, {} corrompus ; il en faut autant, appariés par index",
             req.clean_prompts.len(),
             req.corrupted_prompts.len()
@@ -242,17 +243,20 @@ fn validate(req: &TraceRequest) -> Result<()> {
     }
     if req.max_tokens == 0 {
         return Err(ExtractError::InvalidArgument(
-            "max_tokens doit être >= 1".into(),
+            crate::i18n::pick("max_tokens must be >= 1", "max_tokens doit être >= 1").into(),
         ));
     }
     if !(req.window_threshold > 0.0 && req.window_threshold <= 1.0) {
-        return Err(ExtractError::InvalidArgument(format!(
+        return Err(ExtractError::InvalidArgument(tr!(
+            "window_threshold must be in ]0, 1], got {}",
             "window_threshold doit être dans ]0, 1], reçu {}",
             req.window_threshold
         )));
     }
     if req.target.as_deref().is_some_and(str::is_empty) {
-        return Err(ExtractError::InvalidArgument("target vide".into()));
+        return Err(ExtractError::InvalidArgument(
+            crate::i18n::pick("empty target", "target vide").into(),
+        ));
     }
     Ok(())
 }
@@ -295,7 +299,10 @@ fn trace(
                 .encode(text.as_str(), false)
                 .map_err(|e| ExtractError::Tokenizer(e.to_string()))?;
             let first = encoding.get_ids().first().copied().ok_or_else(|| {
-                ExtractError::InvalidArgument(format!("target « {text} » : aucun token"))
+                ExtractError::InvalidArgument(tr!(
+                    "target \"{text}\": no token",
+                    "target « {text} » : aucun token"
+                ))
             })?;
             Some(first as usize)
         }
@@ -319,7 +326,9 @@ fn trace(
         let traced = trace_pair(model.as_ref(), c, x, &layers, point, target, &mut tick)?;
         let gap = traced.clean - traced.corrupted;
         if traced.patched.is_empty() {
-            warnings.push(format!(
+            warnings.push(tr!(
+                "pair {pair} ignored: the target log-prob is the same in clean and corrupted \
+                 (gap {gap:.2e})",
                 "paire {pair} ignorée : log-prob de la cible identique en propre et en corrompu (écart {gap:.2e})"
             ));
             continue;
@@ -337,19 +346,28 @@ fn trace(
     let used = restorations.len();
     if used == 0 {
         return Err(ExtractError::InvalidArgument(
-            "aucune paire ne change la cible entre prompt propre et corrompu : rien à tracer"
+            crate::i18n::pick(
+                "no pair changes the target between the clean and the corrupted prompt: nothing to \
+             trace",
+                "aucune paire ne change la cible entre prompt propre et corrompu : rien à tracer",
+            )
                 .into(),
         ));
     }
     if session.truncated > 0 {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "{} prompt(s) truncated to {} tokens",
             "{} prompt(s) tronqué(s) à {} tokens",
-            session.truncated, req.max_tokens
+            session.truncated,
+            req.max_tokens
         ));
     }
     let effects = effects(&layers, &restorations);
-    let window = causal_window(&effects, req.window_threshold)
-        .ok_or_else(|| ExtractError::InvalidArgument("aucune couche sélectionnée".into()))?;
+    let window = causal_window(&effects, req.window_threshold).ok_or_else(|| {
+        ExtractError::InvalidArgument(
+            crate::i18n::pick("no layer selected", "aucune couche sélectionnée").into(),
+        )
+    })?;
     let ranking = ranking(&effects);
     Ok(TraceReport {
         component: req.component,

@@ -19,7 +19,10 @@ pub fn render_steering(frame: &mut Frame, area: Rect, app: &App) {
     let theme = &app.theme;
     let Some(vector) = &app.vector else {
         let message = Line::styled(
-            "Aucun vecteur : relancer avec --vector direction.safetensors",
+            crate::i18n::pick(
+                "No vector: run again with --vector direction.safetensors",
+                "Aucun vecteur : relancer avec --vector direction.safetensors",
+            ),
             theme.dim(),
         );
         frame.render_widget(
@@ -51,7 +54,7 @@ pub fn render_steering(frame: &mut Frame, area: Rect, app: &App) {
         vector.stats.histogram.as_ref(),
         false,
         theme,
-        "Valeurs",
+        crate::i18n::pick("Values", "Valeurs"),
     );
     render_components(frame, components, app, vector);
     render_separation(frame, right, app, vector);
@@ -65,18 +68,18 @@ fn render_vector(frame: &mut Frame, area: Rect, app: &App, v: &VectorView) {
     let theme = &app.theme;
     let s = &v.stats;
     let norm_flag = match v.is_normalized() {
-        true => "normalisé ✓",
-        false => "non normalisé ⚠",
+        true => crate::i18n::pick("normalized ✓", "normalisé ✓"),
+        false => crate::i18n::pick("not normalized ⚠", "non normalisé ⚠"),
     };
     let mut lines = vec![
         kv(
             theme,
-            "taille",
+            crate::i18n::pick("size", "taille"),
             Span::styled(v.values.len().to_string(), theme.strong()),
         ),
         kv(
             theme,
-            "norme L2",
+            crate::i18n::pick("L2 norm", "norme L2"),
             Span::styled(format!("{:.3}  {norm_flag}", v.norm()), theme.strong()),
         ),
         kv(
@@ -86,7 +89,7 @@ fn render_vector(frame: &mut Frame, area: Rect, app: &App, v: &VectorView) {
         ),
         kv(
             theme,
-            "moyenne",
+            crate::i18n::pick("mean", "moyenne"),
             Span::styled(format!("{:.4e}", s.mean), theme.strong()),
         ),
     ];
@@ -98,11 +101,14 @@ fn render_vector(frame: &mut Frame, area: Rect, app: &App, v: &VectorView) {
                 theme.alert(true),
             ),
         };
-        lines.push(kv(theme, "modèle", compat));
+        lines.push(kv(theme, crate::i18n::pick("model", "modèle"), compat));
     }
     let block = Block::bordered()
         .border_style(theme.accent())
-        .title(Span::styled(" Vecteur ", theme.strong()));
+        .title(Span::styled(
+            crate::i18n::pick(" Vector ", " Vecteur "),
+            theme.strong(),
+        ));
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
@@ -184,7 +190,13 @@ fn render_components(frame: &mut Frame, area: Rect, app: &App, v: &VectorView) {
     let block = Block::bordered()
         .border_style(theme.accent())
         .title(Span::styled(
-            format!(" Composantes {}..{} (zoom ×{}) ", app.pan, end, app.zoom),
+            tr!(
+                " Components {}..{} (zoom ×{}) ",
+                " Composantes {}..{} (zoom ×{}) ",
+                app.pan,
+                end,
+                app.zoom
+            ),
             theme.strong(),
         ));
     let inner = block.inner(area);
@@ -227,7 +239,7 @@ fn render_separation(frame: &mut Frame, area: Rect, app: &App, v: &VectorView) {
         Some(d) => render_gauge(
             frame,
             g1,
-            "d′ (séparation)",
+            crate::i18n::pick("d′ (separation)", "d′ (séparation)"),
             d / D_PRIME_SCALE,
             format!("{d:.2}"),
             theme,
@@ -235,9 +247,9 @@ fn render_separation(frame: &mut Frame, area: Rect, app: &App, v: &VectorView) {
         None => render_gauge(
             frame,
             g1,
-            "d′ (séparation)",
+            crate::i18n::pick("d′ (separation)", "d′ (séparation)"),
             1.0,
-            "∞ ou inconnu".into(),
+            crate::i18n::pick("∞ or unknown", "∞ ou inconnu").into(),
             theme,
         ),
     }
@@ -245,7 +257,7 @@ fn render_separation(frame: &mut Frame, area: Rect, app: &App, v: &VectorView) {
         Some(a) => render_gauge(
             frame,
             g2,
-            "accuracy au seuil",
+            crate::i18n::pick("accuracy at the threshold", "accuracy au seuil"),
             a,
             format!("{:.0} %", a * 100.0),
             theme,
@@ -253,9 +265,9 @@ fn render_separation(frame: &mut Frame, area: Rect, app: &App, v: &VectorView) {
         None => render_gauge(
             frame,
             g2,
-            "accuracy au seuil",
+            crate::i18n::pick("accuracy at the threshold", "accuracy au seuil"),
             0.0,
-            "inconnue".into(),
+            crate::i18n::pick("unknown", "inconnue").into(),
             theme,
         ),
     }
@@ -286,7 +298,7 @@ fn render_separation(frame: &mut Frame, area: Rect, app: &App, v: &VectorView) {
         ),
         kv(
             theme,
-            "couche · site",
+            crate::i18n::pick("layer · site", "couche · site"),
             value(format!("{} · {}", meta("layer"), meta("site"))),
         ),
         kv(theme, "pooling", value(meta("pooling"))),
@@ -295,11 +307,18 @@ fn render_separation(frame: &mut Frame, area: Rect, app: &App, v: &VectorView) {
             "n_pos · n_neg",
             value(format!("{} · {}", meta("n_pos"), meta("n_neg"))),
         ),
-        kv(theme, "modèle source", value(meta("model"))),
+        kv(
+            theme,
+            crate::i18n::pick("source model", "modèle source"),
+            value(meta("model")),
+        ),
     ];
     let block = Block::bordered()
         .border_style(theme.accent())
-        .title(Span::styled(" Séparation ", theme.strong()));
+        .title(Span::styled(
+            crate::i18n::pick(" Separation ", " Séparation "),
+            theme.strong(),
+        ));
     frame.render_widget(Paragraph::new(lines).block(block), details);
 
     match &v.companion {
@@ -313,7 +332,10 @@ fn render_separation(frame: &mut Frame, area: Rect, app: &App, v: &VectorView) {
         ),
         CompanionState::Missing => {
             let message = Line::styled(
-                "projections indisponibles : relancer `surgeon extract` (v4.0+)",
+                crate::i18n::pick(
+                    "projections unavailable: run `surgeon extract` again (v4.0+)",
+                    "projections indisponibles : relancer `surgeon extract` (v4.0+)",
+                ),
                 theme.dim(),
             );
             let paragraph = Paragraph::new(message).wrap(Wrap { trim: true });
@@ -324,7 +346,10 @@ fn render_separation(frame: &mut Frame, area: Rect, app: &App, v: &VectorView) {
         }
         CompanionState::Invalid(why) => {
             let message = Line::styled(
-                format!("⚠ fichier compagnon ignoré : {why}"),
+                tr!(
+                    "⚠ companion file ignored: {why}",
+                    "⚠ fichier compagnon ignoré : {why}"
+                ),
                 theme.strong(),
             );
             let paragraph = Paragraph::new(message).wrap(Wrap { trim: true });

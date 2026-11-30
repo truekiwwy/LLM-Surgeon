@@ -74,13 +74,22 @@ impl MethodOptions {
     pub fn validate(&self) -> Result<()> {
         let bad = |m: &str| Err(ExtractError::InvalidArgument(m.to_owned()));
         if !(0.0..=1.0).contains(&self.leace_shrinkage) {
-            return bad("--leace-shrinkage doit être dans [0, 1] (0 : pseudo-inverse)");
+            return bad(crate::i18n::pick(
+                "--leace-shrinkage must be in [0, 1] (0: pseudo-inverse)",
+                "--leace-shrinkage doit être dans [0, 1] (0 : pseudo-inverse)",
+            ));
         }
         if !(self.leace_rcond > 0.0 && self.leace_rcond < 1.0) {
-            return bad("--leace-rcond doit être dans ]0, 1[");
+            return bad(crate::i18n::pick(
+                "--leace-rcond must be in ]0, 1[",
+                "--leace-rcond doit être dans ]0, 1[",
+            ));
         }
         if !(0.0..1.0).contains(&self.holdout_frac) {
-            return bad("--holdout-frac doit être dans [0, 1[");
+            return bad(crate::i18n::pick(
+                "--holdout-frac must be in [0, 1[",
+                "--holdout-frac doit être dans [0, 1[",
+            ));
         }
         Ok(())
     }
@@ -125,8 +134,9 @@ impl MethodOptions {
         }
         let p = match params {
             Value::Null => Params::default(),
-            other => Params::deserialize(other)
-                .map_err(|e| ExtractError::InvalidArgument(format!("paramètres : {e}")))?,
+            other => Params::deserialize(other).map_err(|e| {
+                ExtractError::InvalidArgument(tr!("parameters: {e}", "paramètres : {e}"))
+            })?,
         };
         Ok(Self {
             method,
@@ -215,7 +225,9 @@ pub fn compute(pos: &[Vec<f64>], neg: &[Vec<f64>], opts: &MethodOptions) -> Resu
     let holdout = match opts.holdout_frac > 0.0 {
         false => None,
         true if pos.len() < MIN_HOLDOUT_PER_CLASS || neg.len() < MIN_HOLDOUT_PER_CLASS => {
-            warnings.push(format!(
+            warnings.push(tr!(
+                "--holdout-frac ignored: at least {MIN_HOLDOUT_PER_CLASS} prompts per class \
+                 required",
                 "--holdout-frac ignoré : au moins {MIN_HOLDOUT_PER_CLASS} prompts par classe requis"
             ));
             None
@@ -227,7 +239,7 @@ pub fn compute(pos: &[Vec<f64>], neg: &[Vec<f64>], opts: &MethodOptions) -> Resu
     };
     match opts.method {
         Method::MeanDiff => Err(ExtractError::InvalidArgument(
-            "mean_diff passe par le chemin de prompt 8".into(),
+            "mean_diff goes through the rank-1 path".into(),
         )),
         Method::Svd => {
             let (v, diagnostics, more) = svd_direction(pos, neg, opts.svd_center)?;
@@ -254,7 +266,10 @@ pub fn compute(pos: &[Vec<f64>], neg: &[Vec<f64>], opts: &MethodOptions) -> Resu
             };
             let d = fit.mean.len();
             if pos.len() + neg.len() <= d {
-                warnings.push(format!(
+                warnings.push(tr!(
+                    "n = {} ≤ d = {d}: the cross-covariance vanishes in sample, but a linear \
+                     classifier may still separate; only holdout_cross_cov_ratio says whether \
+                     the erasure generalizes",
                     "n = {} ≤ d = {d} : la covariance croisée s'annule en échantillon, mais un \
                      classifieur linéaire peut encore séparer ; seul holdout_cross_cov_ratio \
                      dit si l'effacement généralise",
@@ -296,14 +311,20 @@ pub fn check_subspace(method: Method, sub: &SubspaceOptions) -> Result<()> {
     let bad = |m: &str| Err(ExtractError::InvalidArgument(m.to_owned()));
     let rank = sub.rank.unwrap_or(1);
     match (method, sub.labels.is_some()) {
-        (Method::MeanDiff, _) if !sub.is_default() => {
-            bad("mean_diff reste de rang 1 : --rank et --labels-file demandent svd ou leace")
-        }
-        (Method::Svd, true) => bad("--labels-file ne s'applique qu'à --method leace"),
-        (Method::Leace, false) if rank > 1 => bad(
+        (Method::MeanDiff, _) if !sub.is_default() => bad(crate::i18n::pick(
+            "mean_diff stays rank 1: --rank and --labels-file need svd or leace",
+            "mean_diff reste de rang 1 : --rank et --labels-file demandent svd ou leace",
+        )),
+        (Method::Svd, true) => bad(crate::i18n::pick(
+            "--labels-file only applies to --method leace",
+            "--labels-file ne s'applique qu'à --method leace",
+        )),
+        (Method::Leace, false) if rank > 1 => bad(crate::i18n::pick(
+            "leace without --labels-file erases a binary concept, a single direction: --rank > 1 \
+             needs --labels-file",
             "leace sans --labels-file efface un concept binaire, une seule direction : \
              --rank > 1 demande --labels-file",
-        ),
+        )),
         _ => Ok(()),
     }
 }
@@ -324,14 +345,19 @@ pub fn compute_subspace(
             let mut out = compute(pos, neg, opts)?;
             let (v, sigma) = svd_subspace(pos, neg, opts.svd_center, k)?;
             if v.len() < k {
-                out.warnings.push(format!(
+                out.warnings.push(tr!(
+                    "requested rank {k}, numerical rank of the differences {}: {} direction(s) \
+                     written",
                     "rang demandé {k}, rang numérique des différences {} : {} direction(s) écrite(s)",
                     v.len(),
                     v.len()
                 ));
             }
-            out.warnings
-                .extend(subspace::rank_warning(v.len(), pos.len(), "paires"));
+            out.warnings.extend(subspace::rank_warning(
+                v.len(),
+                pos.len(),
+                crate::i18n::pick("pairs", "paires"),
+            ));
             if let Some(MethodDiagnostics::Svd(diagnostics)) = &mut out.diagnostics {
                 diagnostics.subspace = Some(subspace::diagnostics(&v, &v, &sigma, pos, neg, None));
             }
@@ -365,7 +391,8 @@ fn leace_with_labels(
     opts.validate()?;
     let n = pos.len() + neg.len();
     if labels.len() != n {
-        return Err(ExtractError::InvalidArgument(format!(
+        return Err(ExtractError::InvalidArgument(tr!(
+            "labels: {} rows for {n} prompts (the positives then the negatives, in file order)",
             "labels : {} lignes pour {n} prompts (les positifs puis les négatifs, dans l'ordre \
              des fichiers)",
             labels.len()
@@ -395,7 +422,9 @@ fn leace_with_labels(
     let held_out = match opts.holdout_frac > 0.0 {
         false => None,
         true if pos.len() < MIN_HOLDOUT_PER_CLASS || neg.len() < MIN_HOLDOUT_PER_CLASS => {
-            warnings.push(format!(
+            warnings.push(tr!(
+                "--holdout-frac ignored: at least {MIN_HOLDOUT_PER_CLASS} prompts per class \
+                 required",
                 "--holdout-frac ignoré : au moins {MIN_HOLDOUT_PER_CLASS} prompts par classe requis"
             ));
             None
@@ -433,7 +462,10 @@ fn leace_with_labels(
 
     let d = fit.mean.len();
     if n <= d {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "n = {n} ≤ d = {d}: the cross-covariance vanishes in sample, but a linear classifier \
+             may still separate; only holdout_cross_cov_ratio says whether the erasure \
+             generalizes",
             "n = {n} ≤ d = {d} : la covariance croisée s'annule en échantillon, mais un \
              classifieur linéaire peut encore séparer ; seul holdout_cross_cov_ratio \
              dit si l'effacement généralise"
@@ -441,7 +473,9 @@ fn leace_with_labels(
     }
     let rank = fit.a.len();
     if let Some(asked) = max_rank.filter(|k| *k > rank) {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "requested rank {asked}, rank of the cross-covariance {rank}: {rank} direction(s) \
+             written",
             "rang demandé {asked}, rang de la covariance croisée {rank} : {rank} direction(s) écrite(s)"
         ));
     }
@@ -586,7 +620,7 @@ mod tests {
         assert!(out
             .warnings
             .iter()
-            .any(|w| w.contains("--holdout-frac ignoré")));
+            .any(|w| w.contains("--holdout-frac ignored")));
         let Some(MethodDiagnostics::Leace(d)) = out.diagnostics else {
             panic!()
         };
@@ -675,7 +709,7 @@ mod tests {
             3,
             "the deltas live on three axes"
         );
-        assert!(all.warnings.iter().any(|w| w.contains("rang demandé 9")));
+        assert!(all.warnings.iter().any(|w| w.contains("requested rank 9")));
     }
 
     #[test]
@@ -733,10 +767,7 @@ mod tests {
         assert_eq!(one.subspace.unwrap().a.len(), 1);
         let err = compute_subspace(&pos, &neg, &opts, &sub(None, Some(labels[..5].to_vec())))
             .unwrap_err();
-        assert!(
-            err.to_string().contains("5 lignes pour 40 prompts"),
-            "{err}"
-        );
+        assert!(err.to_string().contains("5 rows for 40 prompts"), "{err}");
     }
 
     #[test]
@@ -746,12 +777,12 @@ mod tests {
             (
                 Method::MeanDiff,
                 sub(Some(2), None),
-                "mean_diff reste de rang 1",
+                "mean_diff stays rank 1",
             ),
             (
                 Method::MeanDiff,
                 sub(None, labels.clone()),
-                "mean_diff reste de rang 1",
+                "mean_diff stays rank 1",
             ),
             (Method::Svd, sub(Some(2), labels.clone()), "--method leace"),
             (Method::Leace, sub(Some(2), None), "--labels-file"),

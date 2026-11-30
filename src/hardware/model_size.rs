@@ -87,7 +87,10 @@ fn shards_from_index(dir: &Path, index: &Path) -> Result<Vec<PathBuf>> {
         .into_iter()
         .map(|name| {
             if Path::new(&name).file_name() != Some(name.as_ref()) {
-                return Err(corrupt(format!("nom de shard invalide : {name}")));
+                return Err(corrupt(tr!(
+                    "invalid shard name: {name}",
+                    "nom de shard invalide : {name}"
+                )));
             }
             Ok(dir.join(name))
         })

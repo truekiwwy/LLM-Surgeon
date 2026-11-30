@@ -102,12 +102,20 @@ impl ShiftPlan {
             reason: reason.to_owned(),
         };
         let &[rows, cols] = shape else {
-            return Err(invalid_shape("tenseur 2D attendu"));
+            return Err(invalid_shape(crate::i18n::pick(
+                "2D tensor expected",
+                "tenseur 2D attendu",
+            )));
         };
         let expected = rows
             .checked_mul(cols)
             .and_then(|n| n.checked_mul(elem.size()))
-            .ok_or_else(|| invalid_shape("dépassement de capacité"))?;
+            .ok_or_else(|| {
+                invalid_shape(crate::i18n::pick(
+                    "capacity overflow",
+                    "dépassement de capacité",
+                ))
+            })?;
         if byte_len != expected {
             return Err(EngineError::ByteLengthMismatch {
                 expected,

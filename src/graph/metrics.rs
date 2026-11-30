@@ -870,7 +870,8 @@ pub fn participation_rank(s: &[f32]) -> f64 {
 pub fn check_vector(vector: &[f32], hidden: usize) -> Result<()> {
     match vector.len() == hidden {
         true => Ok(()),
-        false => Err(GraphError::Usage(format!(
+        false => Err(GraphError::Usage(tr!(
+            "--vector: {} values for hidden = {hidden}",
             "--vector : {} valeurs pour hidden = {hidden}",
             vector.len()
         ))),

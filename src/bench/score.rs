@@ -33,8 +33,8 @@ use super::report::{
 use super::sha256_file;
 use super::{code_eval, ifeval, markers};
 use crate::eval::{
-    ensure_gguf_as, truncate_chars, CommandRunner, EvalError, LoopDetector, LoopDetectorConfig,
-    LoopVerdict, TextGenerator, LLAMA_DIR_REQUIRED,
+    ensure_gguf_as, llama_dir_required, truncate_chars, CommandRunner, EvalError, LoopDetector,
+    LoopDetectorConfig, LoopVerdict, TextGenerator,
 };
 use crate::extract::{ChatTemplate, PromptFormat};
 
@@ -581,7 +581,7 @@ pub type MakeGenerator<'a> = dyn FnMut(&Path) -> Result<Box<dyn TextGenerator>> 
 
 fn gguf_error(e: EvalError) -> BenchError {
     match e {
-        EvalError::InvalidConfig(m) if m == LLAMA_DIR_REQUIRED => BenchError::InvalidArgument(m),
+        EvalError::InvalidConfig(m) if m == llama_dir_required() => BenchError::InvalidArgument(m),
         other => BenchError::Conversion(other.to_string()),
     }
 }

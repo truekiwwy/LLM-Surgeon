@@ -168,7 +168,9 @@ impl Arch {
             Some("gemma") => Ok(Self::Gemma),
             Some("gemma2") => Ok(Self::Gemma2),
             Some("phi3") => Ok(Self::Phi3),
-            _ => Err(invalid(format!(
+            _ => Err(invalid(tr!(
+                "native conversion: model_type {} not handled ({SUPPORTED}); pass \
+                 --llama-cpp-dir to a llama.cpp that has convert_hf_to_gguf.py",
                 "conversion native : model_type {} non géré ({SUPPORTED}) ; passez \
                  --llama-cpp-dir vers un llama.cpp qui contient convert_hf_to_gguf.py",
                 config["model_type"]
@@ -205,7 +207,10 @@ impl Heads {
     fn read(config: &Value) -> Result<Self> {
         let heads = config_u64(config, "num_attention_heads")?;
         if heads == 0 {
-            return Err(invalid("config.json : num_attention_heads vaut 0"));
+            return Err(invalid(crate::i18n::pick(
+                "config.json: num_attention_heads is 0",
+                "config.json : num_attention_heads vaut 0",
+            )));
         }
         let explicit = config["head_dim"].as_u64();
         Ok(Self {
@@ -261,13 +266,19 @@ fn invalid(msg: impl Into<String>) -> EvalError {
 
 fn read_json(path: &Path) -> Result<Value> {
     let text = std::fs::read_to_string(path).map_err(|e| io(path, e))?;
-    serde_json::from_str(&text).map_err(|e| invalid(format!("{} : {e}", path.display())))
+    serde_json::from_str(&text).map_err(|e| invalid(tr!("{}: {e}", "{} : {e}", path.display())))
 }
 
 /// llama.cpp name of a tensor; `None` for buffers that are not weights and for the Gemma
 /// head, always tied to the embedding.
 fn gguf_name(arch: Arch, hf: &str) -> Result<Option<String>> {
-    let unknown = || invalid(format!("tenseur {} inconnu : {hf}", arch.name()));
+    let unknown = || {
+        invalid(tr!(
+            "unknown tensor {}: {hf}",
+            "tenseur {} inconnu : {hf}",
+            arch.name()
+        ))
+    };
     match hf {
         "model.embed_tokens.weight" => return Ok(Some("token_embd.weight".into())),
         "model.norm.weight" => return Ok(Some("output_norm.weight".into())),
@@ -356,9 +367,12 @@ impl Meta {
 }
 
 fn config_u64(config: &Value, key: &str) -> Result<u64> {
-    config[key]
-        .as_u64()
-        .ok_or_else(|| invalid(format!("config.json : « {key} » absent ou invalide")))
+    config[key].as_u64().ok_or_else(|| {
+        invalid(tr!(
+            "config.json: \"{key}\" missing or invalid",
+            "config.json : « {key} » absent ou invalide"
+        ))
+    })
 }
 
 /// An id that is a number or a list of numbers (`eos_token_id` may be either).
@@ -372,8 +386,12 @@ fn vocabulary(tokenizer: &Value, n_vocab: usize) -> Result<(Vec<String>, Vec<i32
     let mut types = vec![TOKEN_UNUSED; n_vocab];
     let mut place = |id: Option<u64>, text: &str, kind: i32| -> Result<()> {
         let id = id.map(|i| i as usize).filter(|&i| i < n_vocab);
-        let id =
-            id.ok_or_else(|| invalid(format!("token « {text} » hors de vocab_size ({n_vocab})")))?;
+        let id = id.ok_or_else(|| {
+            invalid(tr!(
+                "token \"{text}\" outside vocab_size ({n_vocab})",
+                "token « {text} » hors de vocab_size ({n_vocab})"
+            ))
+        })?;
         tokens[id] = text.to_owned();
         types[id] = kind;
         Ok(())
@@ -383,7 +401,9 @@ fn vocabulary(tokenizer: &Value, n_vocab: usize) -> Result<(Vec<String>, Vec<i32
         .as_object()
         .filter(|_| kind == "BPE");
     let vocab = vocab.ok_or_else(|| {
-        invalid(format!(
+        invalid(tr!(
+            "tokenizer.json: only a BPE tokenizer (byte-level or SentencePiece) converts, not \
+             \"{kind}\"",
             "tokenizer.json : seul un tokenizer BPE (byte-level ou SentencePiece) se convertit, \
              pas « {kind} »"
         ))
@@ -405,9 +425,12 @@ fn vocabulary(tokenizer: &Value, n_vocab: usize) -> Result<(Vec<String>, Vec<i32
 
 /// Merge rules as "a b", whether the tokenizer stores strings or pairs.
 fn merges(tokenizer: &Value) -> Result<Vec<String>> {
-    let list = tokenizer["model"]["merges"]
-        .as_array()
-        .ok_or_else(|| invalid("tokenizer.json : model.merges absent"))?;
+    let list = tokenizer["model"]["merges"].as_array().ok_or_else(|| {
+        invalid(crate::i18n::pick(
+            "tokenizer.json: model.merges missing",
+            "tokenizer.json : model.merges absent",
+        ))
+    })?;
     list.iter()
         .map(|m| match (m.as_str(), m.as_array()) {
             (Some(s), _) => Ok(s.to_owned()),
@@ -416,7 +439,10 @@ fn merges(tokenizer: &Value) -> Result<Vec<String>> {
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>()
                 .join(" ")),
-            _ => Err(invalid("tokenizer.json : fusion BPE mal formée")),
+            _ => Err(invalid(crate::i18n::pick(
+                "tokenizer.json: malformed BPE merge",
+                "tokenizer.json : fusion BPE mal formée",
+            ))),
         })
         .collect()
 }
@@ -459,7 +485,9 @@ fn bpe_pre(arch: Arch, tokenizer: &Value) -> Result<&'static str> {
         .any(|p| p["pattern"]["Regex"].as_str() == Some(LLAMA3_SPLIT));
     match llama3 {
         true => Ok("llama-bpe"),
-        false => Err(invalid(format!(
+        false => Err(invalid(tr!(
+            "tokenizer.json: byte-level BPE whose pre-tokenization is not the Llama 3 one ({}); \
+             pass --llama-cpp-dir to a llama.cpp that has convert_hf_to_gguf.py",
             "tokenizer.json : BPE byte-level dont le pré-découpage n'est pas celui de Llama 3 \
              ({}) ; passez --llama-cpp-dir vers un llama.cpp qui contient convert_hf_to_gguf.py",
             arch.name()
@@ -518,14 +546,19 @@ fn rope_tensors(arch: Arch, config: &Value, heads: &Heads) -> Result<Vec<(String
             let factors = |key: &str| -> Result<Vec<f32>> {
                 let list = scaling[key].as_array().filter(|l| l.len() == half);
                 let list = list.ok_or_else(|| {
-                    invalid(format!(
+                    invalid(tr!(
+                        "config.json: rope_scaling.{key} missing or of a length other than \
+                         {half}",
                         "config.json : rope_scaling.{key} absent ou de longueur autre que {half}"
                     ))
                 })?;
                 list.iter()
                     .map(|v| {
                         v.as_f64().map(|v| v as f32).ok_or_else(|| {
-                            invalid(format!("config.json : rope_scaling.{key} non numérique"))
+                            invalid(tr!(
+                                "config.json: rope_scaling.{key} not numeric",
+                                "config.json : rope_scaling.{key} non numérique"
+                            ))
                         })
                     })
                     .collect()
@@ -535,7 +568,9 @@ fn rope_tensors(arch: Arch, config: &Value, heads: &Heads) -> Result<Vec<(String
                 ("rope_factors_short.weight".into(), factors("short_factor")?),
             ])
         }
-        (_, kind) => Err(invalid(format!(
+        (_, kind) => Err(invalid(tr!(
+            "native conversion: rope_scaling \"{kind}\" not handled for {}; pass --llama-cpp-dir \
+             to a llama.cpp that has convert_hf_to_gguf.py",
             "conversion native : rope_scaling « {kind} » non géré pour {} ; passez \
              --llama-cpp-dir vers un llama.cpp qui contient convert_hf_to_gguf.py",
             arch.name()
@@ -694,7 +729,8 @@ fn safetensors_files(dir: &Path) -> Result<Vec<PathBuf>> {
         .collect();
     files.sort();
     match files.is_empty() {
-        true => Err(invalid(format!(
+        true => Err(invalid(tr!(
+            "no .safetensors in {}",
             "aucun .safetensors dans {}",
             dir.display()
         ))),
@@ -710,9 +746,11 @@ fn plan<'a>(models: &'a [ReadOnlyModel], arch: Arch, heads: &Heads) -> Result<Ve
                 continue;
             };
             if info.dtype.size_of().is_none() {
-                return Err(invalid(format!(
+                return Err(invalid(tr!(
+                    "{}: dtype {} not handled",
                     "{} : dtype {} non géré",
-                    info.name, info.dtype
+                    info.name,
+                    info.dtype
                 )));
             }
             let permute_heads = match (arch, name.split('.').nth(2)) {
@@ -723,7 +761,8 @@ fn plan<'a>(models: &'a [ReadOnlyModel], arch: Arch, heads: &Heads) -> Result<Ve
             if let Some(n) = permute_heads {
                 let rows = info.shape.first().copied().unwrap_or(0);
                 if n == 0 || rows % n != 0 || (rows / n) % 2 != 0 {
-                    return Err(invalid(format!(
+                    return Err(invalid(tr!(
+                        "{}: {rows} rows do not split into {n} even heads",
                         "{} : {rows} lignes ne se répartissent pas en {n} têtes paires",
                         info.name
                     )));
@@ -796,13 +835,23 @@ fn write_tensor(out: &mut impl Write, t: &Planned) -> Result<()> {
                 buf.par_chunks_mut(codec.block_bytes())
                     .zip(values.par_chunks(codec.block_elems()))
                     .try_for_each(|(block, x)| quantize_block(codec, x, block))
-                    .map_err(|_| invalid(format!("{} : échelle hors de la plage f16", t.name)))?;
+                    .map_err(|_| {
+                        invalid(tr!(
+                            "{}: scale outside the f16 range",
+                            "{} : échelle hors de la plage f16",
+                            t.name
+                        ))
+                    })?;
             }
             None if t.ggml == GGML_F16 => {
                 for &x in &values {
                     let h = f16::from_f32(x);
                     if h.is_infinite() && x.is_finite() {
-                        return Err(invalid(format!("{} : {x} dépasse la plage f16", t.name)));
+                        return Err(invalid(tr!(
+                            "{}: {x} exceeds the f16 range",
+                            "{} : {x} dépasse la plage f16",
+                            t.name
+                        )));
                     }
                     buf.extend_from_slice(&h.to_le_bytes());
                 }
@@ -850,7 +899,9 @@ pub fn quantize_safetensors(
     let heads = Heads::read(&config)?;
     let models = safetensors_files(dir)?
         .iter()
-        .map(|p| ReadOnlyModel::open(p).map_err(|e| invalid(format!("{} : {e}", p.display()))))
+        .map(|p| {
+            ReadOnlyModel::open(p).map_err(|e| invalid(tr!("{}: {e}", "{} : {e}", p.display())))
+        })
         .collect::<Result<Vec<_>>>()?;
     let mut planned = plan(&models, arch, &heads)?;
     for (name, values) in rope_tensors(arch, &config, &heads)? {
@@ -903,7 +954,10 @@ pub fn quantize_safetensors(
     pad_to_alignment(&mut out, head.len() as u64).map_err(wrote)?;
     for (done, t) in planned.iter().enumerate() {
         if cancel.load(Ordering::SeqCst) {
-            return Err(invalid("conversion GGUF annulée"));
+            return Err(invalid(crate::i18n::pick(
+                "GGUF conversion cancelled",
+                "conversion GGUF annulée",
+            )));
         }
         write_tensor(&mut out, t)?;
         pad_to_alignment(&mut out, t.bytes()).map_err(wrote)?;
@@ -1545,7 +1599,7 @@ mod tests {
         });
         let mut falcon = base.clone();
         falcon["model_type"] = json!("falcon");
-        assert!(refused(falcon, byte_level(None)).contains("non géré"));
+        assert!(refused(falcon, byte_level(None)).contains("not handled"));
         // A byte-level BPE whose split is not Llama 3's (Mistral Nemo's Tekken, for one).
         assert!(refused(base.clone(), byte_level(Some("other"))).contains("Llama 3"));
         let mut yarn = base.clone();

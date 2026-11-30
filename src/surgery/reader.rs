@@ -48,7 +48,10 @@ impl SurgeryReader {
         let got = read_up_to(&mut file, &mut pre).map_err(io)?;
         if got < 4 {
             return Err(if MAGIC.starts_with(&pre[..got]) {
-                truncated(len, "moins de 4 octets")
+                truncated(
+                    len,
+                    crate::i18n::pick("less than 4 bytes", "moins de 4 octets"),
+                )
             } else {
                 FormatError::BadMagic.into()
             });
@@ -57,7 +60,13 @@ impl SurgeryReader {
             return Err(FormatError::BadMagic.into());
         }
         if len < PREAMBLE_LEN + FOOTER_LEN {
-            return Err(truncated(len, "plus court que le préambule et le pied"));
+            return Err(truncated(
+                len,
+                crate::i18n::pick(
+                    "shorter than the preamble and the footer",
+                    "plus court que le préambule et le pied",
+                ),
+            ));
         }
         let version = u16::from_le_bytes([pre[4], pre[5]]);
         if version != FORMAT_VERSION {
@@ -83,7 +92,8 @@ impl SurgeryReader {
             .into());
         }
         if header_len > MAX_HEADER_LEN {
-            return Err(FormatError::InvalidHeader(format!(
+            return Err(FormatError::InvalidHeader(tr!(
+                "header of {header_len} bytes, limit {MAX_HEADER_LEN}",
                 "en-tête de {header_len} octets, limite {MAX_HEADER_LEN}"
             ))
             .into());
@@ -162,16 +172,19 @@ impl SurgeryReader {
             .and_then(|&i| self.header.tensors.get(i))
             .filter(|own| *own == entry)
             .ok_or_else(|| {
-                SurgeryError::Usage(format!(
+                SurgeryError::Usage(tr!(
+                    "{}: entry missing from {}",
                     "{} : entrée absente de {}",
                     entry.name,
                     self.path.display()
                 ))
             })?;
         if own.kind != kind {
-            return Err(SurgeryError::Usage(format!(
+            return Err(SurgeryError::Usage(tr!(
+                "{}: unexpected tensor type {:?} here",
                 "{} : type de tenseur {:?} inattendu ici",
-                own.name, own.kind
+                own.name,
+                own.kind
             )));
         }
         Ok(own.clone())
@@ -181,7 +194,10 @@ impl SurgeryReader {
     fn read_blob(&mut self, entry: &TensorEntry, role: BlobRole) -> Result<Vec<u8>> {
         let (tensor, blob_name) = (entry.name.as_str(), role.as_str());
         let blob = entry.blob(role).ok_or_else(|| {
-            FormatError::InvalidHeader(format!("{tensor} : blob {blob_name} absent"))
+            FormatError::InvalidHeader(tr!(
+                "{tensor}: blob {blob_name} missing",
+                "{tensor} : blob {blob_name} absent"
+            ))
         })?;
         // comp_len was bounded by the real file size in `open`.
         let mut stored = vec![0u8; blob.comp_len as usize];
@@ -234,7 +250,10 @@ fn truncated(len: u64, what: &str) -> SurgeryError {
 
 fn map_io(path: &Path, e: std::io::Error) -> SurgeryError {
     if e.kind() == ErrorKind::UnexpectedEof {
-        FormatError::Truncated("fin de fichier inattendue".into()).into()
+        FormatError::Truncated(
+            crate::i18n::pick("unexpected end of file", "fin de fichier inattendue").into(),
+        )
+        .into()
     } else {
         SurgeryError::io(path, &e)
     }
@@ -290,12 +309,15 @@ fn check_layout(
                 blob: role.as_str(),
                 detail,
             };
-            let end = b
-                .offset
-                .checked_add(b.comp_len)
-                .ok_or_else(|| out_of_bounds("offset + comp_len déborde".into()))?;
+            let end = b.offset.checked_add(b.comp_len).ok_or_else(|| {
+                out_of_bounds(
+                    crate::i18n::pick("offset + comp_len overflows", "offset + comp_len déborde")
+                        .into(),
+                )
+            })?;
             if b.offset < blobs_start || end > footer_start {
-                return Err(out_of_bounds(format!(
+                return Err(out_of_bounds(tr!(
+                    "[{}, {end}) outside [{blobs_start}, {footer_start})",
                     "[{}, {end}) hors de [{blobs_start}, {footer_start})",
                     b.offset
                 )));
@@ -317,7 +339,8 @@ fn check_layout(
             });
         }
         if *offset > cursor {
-            return Err(FormatError::InvalidHeader(format!(
+            return Err(FormatError::InvalidHeader(tr!(
+                "gap of {} bytes before {label}",
                 "trou de {} octets avant {label}",
                 offset - cursor
             )));
@@ -325,7 +348,8 @@ fn check_layout(
         cursor = *end;
     }
     if cursor != footer_start {
-        return Err(FormatError::InvalidHeader(format!(
+        return Err(FormatError::InvalidHeader(tr!(
+            "{} unreferenced bytes before the footer",
             "{} octets non référencés avant le pied",
             footer_start - cursor
         )));

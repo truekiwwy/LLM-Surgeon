@@ -266,14 +266,18 @@ fn stream_child(
         .map_err(|e| match spawn_error(&program, e) {
             EvalError::BinaryNotFound { name, .. } => EvalError::BinaryNotFound {
                 name,
-                hint: LLAMA_HINT.into(),
+                hint: llama_hint().into(),
             },
             other => other,
         })?;
     let mut child = ChildGuard(child);
     let (Some(mut stdout), Some(stderr)) = (child.0.stdout.take(), child.0.stderr.take()) else {
         return Err(EvalError::Generator(
-            "pipes de llama-cli indisponibles".into(),
+            crate::i18n::pick(
+                "llama-cli pipes unavailable",
+                "pipes de llama-cli indisponibles",
+            )
+            .into(),
         ));
     };
     let stderr = drain_tail(stderr, STDERR_TAIL_BYTES);
@@ -318,7 +322,8 @@ fn stream_child(
                 }
             }
             Ok(Err(e)) => {
-                return Err(EvalError::Generator(format!(
+                return Err(EvalError::Generator(tr!(
+                    "reading the output of llama-cli: {e}",
                     "lecture de la sortie de llama-cli : {e}"
                 )))
             }
@@ -398,8 +403,13 @@ impl Utf8Decoder {
     }
 }
 
-const LLAMA_HINT: &str = "installez llama.cpp puis passez --llama-cpp-dir <dossier> \
-    ou définissez la variable LLAMA_CPP_DIR";
+fn llama_hint() -> &'static str {
+    crate::i18n::pick(
+        "install llama.cpp then pass --llama-cpp-dir <folder> or set the LLAMA_CPP_DIR variable",
+        "installez llama.cpp puis passez --llama-cpp-dir <dossier> ou définissez la variable \
+         LLAMA_CPP_DIR",
+    )
+}
 
 /// Looks in `hint_dir`, then `$LLAMA_CPP_DIR`, then `PATH`. Inside the two llama.cpp
 /// directories, `build/bin`, `build/bin/Release` and `build` are searched too.
@@ -408,7 +418,7 @@ pub fn locate_binary(name: &str, hint_dir: Option<&Path>) -> Result<PathBuf> {
     dirs.extend(std::env::var_os("LLAMA_CPP_DIR").map(PathBuf::from));
     find_binary(&[name], &dirs, std::env::var_os("PATH")).ok_or_else(|| EvalError::BinaryNotFound {
         name: name.to_owned(),
-        hint: LLAMA_HINT.into(),
+        hint: llama_hint().into(),
     })
 }
 

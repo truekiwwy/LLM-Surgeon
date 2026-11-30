@@ -85,7 +85,8 @@ impl Elem {
             DType::BF16 => Ok(Self::Bf16),
             DType::F16 => Ok(Self::F16),
             DType::F32 => Ok(Self::F32),
-            DType::Other(name) => Err(SurgeryError::Usage(format!(
+            DType::Other(name) => Err(SurgeryError::Usage(tr!(
+                "{tensor}: dtype {name} not supported (BF16, F16 or F32 expected)",
                 "{tensor} : dtype {name} non pris en charge (BF16, F16 ou F32 attendus)"
             ))),
         }
@@ -150,7 +151,9 @@ impl RowSource for DeltaRows<'_> {
             // NaN/Inf in either checkpoint, or a delta beyond the f32 range.
             if !d.is_finite() {
                 let at = first + i;
-                return Err(SurgeryError::Usage(format!(
+                return Err(SurgeryError::Usage(tr!(
+                    "{}: non-finite value (row {}, column {}) in a checkpoint, or delta outside \
+                     the f32 range",
                     "{} : valeur non finie (ligne {}, colonne {}) dans un checkpoint, \
                      ou delta hors de la plage f32",
                     self.name,
@@ -198,18 +201,25 @@ fn compare(base: &Tensors, tuned: &Tensors) -> Result<()> {
     let mut problems = Vec::new();
     for (name, b) in base {
         match tuned.get(name) {
-            None => problems.push(format!("{name} : absent du checkpoint tuned")),
+            None => problems.push(tr!(
+                "{name}: missing from the tuned checkpoint",
+                "{name} : absent du checkpoint tuned"
+            )),
             Some(t) => {
                 if b.info.shape != t.info.shape {
-                    problems.push(format!(
+                    problems.push(tr!(
+                        "{name}: shape {:?} (base) against {:?} (tuned)",
                         "{name} : forme {:?} (base) contre {:?} (tuned)",
-                        b.info.shape, t.info.shape
+                        b.info.shape,
+                        t.info.shape
                     ));
                 }
                 if b.info.dtype != t.info.dtype {
-                    problems.push(format!(
+                    problems.push(tr!(
+                        "{name}: dtype {} (base) against {} (tuned)",
                         "{name} : dtype {} (base) contre {} (tuned)",
-                        b.info.dtype, t.info.dtype
+                        b.info.dtype,
+                        t.info.dtype
                     ));
                 }
             }
@@ -219,11 +229,17 @@ fn compare(base: &Tensors, tuned: &Tensors) -> Result<()> {
         tuned
             .keys()
             .filter(|name| !base.contains_key(*name))
-            .map(|name| format!("{name} : absent du checkpoint base")),
+            .map(|name| {
+                tr!(
+                    "{name}: missing from the base checkpoint",
+                    "{name} : absent du checkpoint base"
+                )
+            }),
     );
     match problems.is_empty() {
         true => Ok(()),
-        false => Err(SurgeryError::Usage(format!(
+        false => Err(SurgeryError::Usage(tr!(
+            "base and tuned differ ({} difference(s)):\n  {}",
             "base et tuned diffèrent ({} écart(s)) :\n  {}",
             problems.len(),
             problems.join("\n  ")
@@ -245,7 +261,8 @@ struct Work<'a> {
 impl<'a> Work<'a> {
     fn rows(&self) -> Result<DeltaRows<'a>> {
         let Some((&cols, lead)) = self.shape.split_last() else {
-            return Err(SurgeryError::Usage(format!(
+            return Err(SurgeryError::Usage(tr!(
+                "{}: scalar tensor not supported",
                 "{} : tenseur scalaire non pris en charge",
                 self.name
             )));
@@ -272,8 +289,12 @@ fn compile(flag: &str, pattern: &Option<String>) -> Result<Option<Regex>> {
     pattern
         .as_deref()
         .map(|p| {
-            Regex::new(p)
-                .map_err(|e| SurgeryError::Usage(format!("{flag} : expression invalide : {e}")))
+            Regex::new(p).map_err(|e| {
+                SurgeryError::Usage(tr!(
+                    "{flag}: invalid expression: {e}",
+                    "{flag} : expression invalide : {e}"
+                ))
+            })
         })
         .transpose()
 }
@@ -325,7 +346,8 @@ pub fn run_diff(
     cancel: &AtomicBool,
 ) -> Result<DiffReport> {
     if args.rank == 0 || args.rank > MAX_RANK {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "--rank must be in 1..={MAX_RANK}, got {}",
             "--rank doit être dans 1..={MAX_RANK}, reçu {}",
             args.rank
         )));
@@ -335,13 +357,18 @@ pub fn run_diff(
         .is_some_and(|t| !(t.is_finite() && t >= 0.0))
     {
         return Err(SurgeryError::Usage(
-            "--max-rel-error doit être un nombre positif".into(),
+            crate::i18n::pick(
+                "--max-rel-error must be a positive number",
+                "--max-rel-error doit être un nombre positif",
+            )
+            .into(),
         ));
     }
     let include = compile("--include", &args.include)?;
     let exclude = compile("--exclude", &args.exclude)?;
     if !args.overwrite && args.out.exists() {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "{} already exists (use --overwrite to replace it)",
             "{} existe déjà (utiliser --overwrite pour l'écraser)",
             args.out.display()
         )));
@@ -349,7 +376,8 @@ pub fn run_diff(
 
     let parent = args.out.parent().filter(|p| !p.as_os_str().is_empty());
     if !parent.unwrap_or(Path::new(".")).is_dir() {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "the folder of --out does not exist: {}",
             "le dossier de --out n'existe pas : {}",
             args.out.display()
         )));
@@ -416,7 +444,9 @@ pub fn run_diff(
             Err(SurgeryError::FactorOverflow { tensor, dtype })
                 if factor_dtype == FactorDtype::F16 =>
             {
-                warnings.push(format!(
+                warnings.push(tr!(
+                    "{tensor}: a factor overflows {dtype}, written again in bf16 (wider range, \
+                     shorter mantissa)",
                     "{tensor} : un facteur déborde de {dtype}, écriture refaite en bf16 \
                      (plage plus large, mantisse plus courte)"
                 ));
@@ -482,13 +512,21 @@ fn write_patch(
         if let (Some(res), Some(limit)) = (&approx, args.max_rel_error) {
             if res.rel_error > limit {
                 let outcome = match args.on_high_error {
-                    OnHighError::Warn => "gardé en rang faible",
-                    OnHighError::Skip => "absent du patch",
-                    OnHighError::Full => "stocké en full_delta",
+                    OnHighError::Warn => {
+                        crate::i18n::pick("kept at low rank", "gardé en rang faible")
+                    }
+                    OnHighError::Skip => {
+                        crate::i18n::pick("left out of the patch", "absent du patch")
+                    }
+                    OnHighError::Full => {
+                        crate::i18n::pick("stored as full_delta", "stocké en full_delta")
+                    }
                 };
-                warnings.push(format!(
+                warnings.push(tr!(
+                    "{}: relative error {:.4} above {limit}, {outcome}",
                     "{} : erreur relative {:.4} au-dessus de {limit}, {outcome}",
-                    item.name, res.rel_error
+                    item.name,
+                    res.rel_error
                 ));
                 match args.on_high_error {
                     OnHighError::Warn => {}
@@ -552,14 +590,16 @@ fn mib(bytes: u64) -> String {
 
 fn human(report: &DiffReport) -> String {
     let mut lines = vec![
-        format!(
+        tr!(
+            "patch written: {} ({}, factor_dtype {}, requested rank {})",
             "patch écrit : {} ({}, factor_dtype {}, rang demandé {})",
             report.out,
             mib(report.bytes),
             report.factor_dtype,
             report.rank
         ),
-        format!(
+        tr!(
+            "{} tensor(s) in the patch, {} identical ignored, {} filtered",
             "{} tenseur(s) dans le patch, {} identique(s) ignoré(s), {} filtré(s)",
             report.tensors.len(),
             report.skipped_identical,
@@ -569,22 +609,33 @@ fn human(report: &DiffReport) -> String {
     let mut worst: Vec<&DiffTensorReport> = report.tensors.iter().collect();
     worst.sort_by(|a, b| b.rel_error.total_cmp(&a.rel_error));
     lines.extend(worst.iter().take(HUMAN_TENSORS).map(|t| {
-        format!(
+        tr!(
+            "  {} · {} · rank {} · relative error {:.4} · energy {:.4}",
             "  {} · {} · rang {} · erreur relative {:.4} · énergie {:.4}",
-            t.name, t.kind, t.rank, t.rel_error, t.energy
+            t.name,
+            t.kind,
+            t.rank,
+            t.rel_error,
+            t.energy
         )
     }));
     if worst.len() > HUMAN_TENSORS {
-        lines.push(format!(
+        lines.push(tr!(
+            "  ... {} more tensors (the details are in --json)",
             "  ... {} autres tenseurs (le détail est dans --json)",
             worst.len() - HUMAN_TENSORS
         ));
     }
     lines.push(
-        "Note : le .surgery est une APPROXIMATION du fine-tune (erreur relative par tenseur), \
+        crate::i18n::pick(
+            "Note: the .surgery file is an APPROXIMATION of the fine-tune (relative error per \
+         tensor), exact only when the difference has rank <= r. Its size is about the sum of \
+         r(m+n) x bytes per factor: hundreds of MB for a 7B at rank 16.",
+            "Note : le .surgery est une APPROXIMATION du fine-tune (erreur relative par tenseur), \
          exacte seulement si la différence est de rang <= r. Sa taille vaut environ \
-         la somme de r(m+n) x octets par facteur : des centaines de Mo pour un 7B au rang 16."
-            .to_owned(),
+         la somme de r(m+n) x octets par facteur : des centaines de Mo pour un 7B au rang 16.",
+        )
+        .to_owned(),
     );
     lines.join("\n") + "\n"
 }
@@ -597,7 +648,10 @@ pub fn core_diff(args: &DiffArgs, deps: &AppDeps, sink: &mut dyn ProgressSink) -
         if let Verdict::Insufficient { reason } = budget.verdict {
             return Err(Outcome::fail(
                 exit::GENERAL,
-                format!("--include-embeddings : ressources insuffisantes : {reason}"),
+                tr!(
+                    "--include-embeddings: insufficient resources: {reason}",
+                    "--include-embeddings : ressources insuffisantes : {reason}"
+                ),
             )
             .with_kind("insufficient_resources"));
         }

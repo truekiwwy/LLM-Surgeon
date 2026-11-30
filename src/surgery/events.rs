@@ -84,7 +84,8 @@ pub fn render(ui: &Ui, ev: &SurgeryEvent) -> Option<String> {
             kind,
             rank,
             rel_error,
-        } => Some(format!(
+        } => Some(tr!(
+            "{} {} · {} · rank {} · error {}",
             "{} {} · {} · rang {} · erreur {}",
             ui::badge(ui, "DRY-RUN"),
             ui::metric(ui, name),

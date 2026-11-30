@@ -145,10 +145,9 @@ impl GraphPatch {
             .map(|(i, e)| ((e.source.as_str(), e.target.as_str()), i))
             .collect();
         let find_node = |id: &str| {
-            node_index
-                .get(id)
-                .copied()
-                .ok_or_else(|| GraphError::Usage(format!("patch : nœud inconnu {id}")))
+            node_index.get(id).copied().ok_or_else(|| {
+                GraphError::Usage(tr!("patch: unknown node {id}", "patch : nœud inconnu {id}"))
+            })
         };
         let node_slots = nodes
             .iter()
@@ -165,9 +164,11 @@ impl GraphPatch {
                     .get(&(e.source.as_str(), e.target.as_str()))
                     .copied()
                     .ok_or_else(|| {
-                        GraphError::Usage(format!(
+                        GraphError::Usage(tr!(
+                            "patch: unknown edge {} -> {}",
                             "patch : arête inconnue {} -> {}",
-                            e.source, e.target
+                            e.source,
+                            e.target
                         ))
                     })
             })
@@ -195,7 +196,7 @@ impl GraphPatch {
     /// One NDJSON line (compact JSON and `\n`).
     pub fn to_ndjson(&self) -> Result<String> {
         let mut line = serde_json::to_string(self)
-            .map_err(|e| GraphError::Compute(format!("patch NDJSON : {e}")))?;
+            .map_err(|e| GraphError::Compute(tr!("NDJSON patch: {e}", "patch NDJSON : {e}")))?;
         line.push('\n');
         Ok(line)
     }

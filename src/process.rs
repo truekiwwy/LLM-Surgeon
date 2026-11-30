@@ -110,7 +110,9 @@ pub(crate) fn quiet(program: &str, args: &[&str]) -> Command {
 /// Runs `cmd` to its end, killed past `timeout`. Its exit code is not an error: `taskkill`
 /// reports the members of the tree that ended on their own.
 fn run(mut cmd: Command, timeout: Duration) -> Result<(), String> {
-    let mut killer = cmd.spawn().map_err(|e| format!("{cmd:?} : {e}"))?;
+    let mut killer = cmd
+        .spawn()
+        .map_err(|e| tr!("{cmd:?}: {e}", "{cmd:?} : {e}"))?;
     let deadline = Instant::now() + timeout;
     loop {
         match killer.try_wait() {
@@ -119,12 +121,13 @@ fn run(mut cmd: Command, timeout: Duration) -> Result<(), String> {
             Ok(None) => {
                 let _ = killer.kill();
                 let _ = killer.wait();
-                return Err(format!(
+                return Err(tr!(
+                    "{cmd:?}: no answer in {} s",
                     "{cmd:?} : pas de réponse en {} s",
                     timeout.as_secs()
                 ));
             }
-            Err(e) => return Err(format!("{cmd:?} : {e}")),
+            Err(e) => return Err(tr!("{cmd:?}: {e}", "{cmd:?} : {e}")),
         }
     }
 }

@@ -91,7 +91,10 @@ pub fn render_butterfly(
     let block = Block::bordered()
         .border_style(theme.accent())
         .title(Span::styled(
-            " Projections : pos ▲ / neg ▼ (┼ seuil) ",
+            crate::i18n::pick(
+                " Projections: pos ▲ / neg ▼ (┼ threshold) ",
+                " Projections : pos ▲ / neg ▼ (┼ seuil) ",
+            ),
             theme.strong(),
         ));
     let inner = block.inner(area);
@@ -108,7 +111,7 @@ pub fn render_butterfly(
         .collect();
     lines.push(Line::styled(axis, theme.dim()));
     lines.extend(below.into_iter().map(|r| Line::styled(r, theme.strong())));
-    let label = format!("seuil {threshold:.4}");
+    let label = tr!("threshold {threshold:.4}", "seuil {threshold:.4}");
     lines.push(Line::from(Span::styled(label, theme.dim())));
     frame.render_widget(Paragraph::new(lines), inner);
 }

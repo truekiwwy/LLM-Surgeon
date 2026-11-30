@@ -5,7 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::{ModelStatus, PaneState, PaneStatus, PreviewState, NOTE};
+use super::{note, ModelStatus, PaneState, PaneStatus, PreviewState};
 use crate::tui::Theme;
 
 const SPINNER: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
@@ -31,8 +31,14 @@ pub fn view(frame: &mut Frame, area: Rect, state: &PreviewState, theme: &Theme) 
 
 fn render_input(frame: &mut Frame, area: Rect, state: &PreviewState, theme: &Theme) {
     let title = match state.input_focus {
-        true => " Prompt · Entrée générer · Esc quitter la saisie ",
-        false => " Prompt · i ou Entrée pour éditer ",
+        true => crate::i18n::pick(
+            " Prompt · Enter generate · Esc leave input ",
+            " Prompt · Entrée générer · Esc quitter la saisie ",
+        ),
+        false => crate::i18n::pick(
+            " Prompt · i or Enter to edit ",
+            " Prompt · i ou Entrée pour éditer ",
+        ),
     };
     let block = Block::bordered()
         .border_style(theme.accent())
@@ -94,7 +100,8 @@ fn render_controls(frame: &mut Frame, area: Rect, state: &PreviewState, theme: &
             "alpha = {:+.2}   alpha_abs = {abs:+.3}   (s = {scale:.3})",
             state.alpha
         ),
-        _ => format!(
+        _ => tr!(
+            "alpha = {:+.2}   alpha_abs = measure of the scale s…",
             "alpha = {:+.2}   alpha_abs = mesure de l'échelle s…",
             state.alpha
         ),
@@ -103,7 +110,8 @@ fn render_controls(frame: &mut Frame, area: Rect, state: &PreviewState, theme: &
         slider,
         Line::styled(values, theme.strong()),
         Line::styled(
-            format!(
+            tr!(
+                "layer {} · template {} · {} tokens max",
                 "couche {} · gabarit {} · {} tokens max",
                 state.layer,
                 state.template.as_str(),
@@ -111,7 +119,7 @@ fn render_controls(frame: &mut Frame, area: Rect, state: &PreviewState, theme: &
             ),
             theme.dim(),
         ),
-        Line::styled(NOTE, theme.dim()),
+        Line::styled(note(), theme.dim()),
     ];
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
@@ -129,7 +137,7 @@ fn render_pane(frame: &mut Frame, area: Rect, title: &str, pane: &PaneState, the
         false => String::new(),
     };
     let status = match &pane.status {
-        PaneStatus::Running => " · en cours",
+        PaneStatus::Running => crate::i18n::pick(" · running", " · en cours"),
         _ => "",
     };
     let block = Block::bordered()
@@ -139,7 +147,10 @@ fn render_pane(frame: &mut Frame, area: Rect, title: &str, pane: &PaneState, the
             theme.strong(),
         ));
     let body = match &pane.status {
-        PaneStatus::Failed(message) => Span::styled(format!("erreur : {message}"), theme.strong()),
+        PaneStatus::Failed(message) => Span::styled(
+            tr!("error: {message}", "erreur : {message}"),
+            theme.strong(),
+        ),
         _ => Span::styled(pane.text.clone(), theme.strong()),
     };
     frame.render_widget(
@@ -150,18 +161,27 @@ fn render_pane(frame: &mut Frame, area: Rect, title: &str, pane: &PaneState, the
 
 fn render_unavailable(frame: &mut Frame, area: Rect, message: &str, theme: &Theme) {
     let lines = vec![
-        Line::styled("Prévisualisation indisponible", theme.strong()),
+        Line::styled(
+            crate::i18n::pick("Preview unavailable", "Prévisualisation indisponible"),
+            theme.strong(),
+        ),
         Line::raw(""),
         Line::styled(message.to_owned(), theme.strong()),
         Line::raw(""),
         Line::styled(
-            "Les onglets 1 et 2 restent utilisables (Tab pour changer d'onglet).",
+            crate::i18n::pick(
+                "Tabs 1 and 2 still work (Tab to switch tabs).",
+                "Les onglets 1 et 2 restent utilisables (Tab pour changer d'onglet).",
+            ),
             theme.dim(),
         ),
     ];
     let block = Block::bordered()
         .border_style(theme.accent())
-        .title(Span::styled(" Modèle ", theme.strong()));
+        .title(Span::styled(
+            crate::i18n::pick(" Model ", " Modèle "),
+            theme.strong(),
+        ));
     frame.render_widget(
         Paragraph::new(lines).wrap(Wrap { trim: true }).block(block),
         area,
@@ -172,16 +192,27 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &PreviewState, theme: &Th
     let mut parts: Vec<String> = Vec::new();
     if state.model == ModelStatus::Loading {
         let frame_index = (state.ticks / SPINNER_TICKS) as usize % SPINNER.len();
-        parts.push(format!("{} chargement du modèle…", SPINNER[frame_index]));
+        parts.push(tr!(
+            "{} loading the model…",
+            "{} chargement du modèle…",
+            SPINNER[frame_index]
+        ));
     }
     if let Some(speed) = state.slow() {
-        parts.push(format!(
+        parts.push(tr!(
+            "warning: slow generation ({speed:.1} tok/s, under 1)",
             "avertissement : génération lente ({speed:.1} tok/s, moins de 1)"
         ));
     }
     parts.extend(state.warnings.iter().cloned());
     if state.pending() {
-        parts.push("alpha modifié, génération dans un instant…".into());
+        parts.push(
+            crate::i18n::pick(
+                "alpha changed, generating in a moment…",
+                "alpha modifié, génération dans un instant…",
+            )
+            .into(),
+        );
     }
     parts.extend(state.notice.iter().cloned());
     frame.render_widget(

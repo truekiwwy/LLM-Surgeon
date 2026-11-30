@@ -57,13 +57,15 @@ pub fn apply_lowrank_rows(
 ) -> Result<LowRankStats> {
     let elem = check_layout(bytes.len(), &dtype, rows, cols)?;
     if rows.checked_mul(r) != Some(u_scaled.len()) {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "u_scaled: {} values, {rows} x {r} expected",
             "u_scaled : {} valeurs, {rows} x {r} attendues",
             u_scaled.len()
         )));
     }
     if r.checked_mul(cols) != Some(v.len()) {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "v: {} values, {r} x {cols} expected",
             "v : {} valeurs, {r} x {cols} attendues",
             v.len()
         )));
@@ -94,13 +96,17 @@ pub fn apply_full_delta(
 ) -> Result<LowRankStats> {
     let elem = check_layout(bytes.len(), &dtype, rows, cols)?;
     if rows.checked_mul(cols) != Some(delta.len()) {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "delta: {} values, {rows} x {cols} expected",
             "delta : {} valeurs, {rows} x {cols} attendues",
             delta.len()
         )));
     }
     if !scale.is_finite() {
-        return Err(SurgeryError::Usage(format!("scale non fini : {scale}")));
+        return Err(SurgeryError::Usage(tr!(
+            "non-finite scale: {scale}",
+            "scale non fini : {scale}"
+        )));
     }
     check_finite("delta", delta)?;
     let row_delta = |i: usize, out: &mut [f32]| {
@@ -114,16 +120,23 @@ pub fn apply_full_delta(
 /// Returns the element size once dtype and byte length are consistent with the shape.
 fn check_layout(len: usize, dtype: &DType, rows: usize, cols: usize) -> Result<usize> {
     let elem = dtype.size_of().ok_or_else(|| {
-        SurgeryError::Usage(format!(
+        SurgeryError::Usage(tr!(
+            "unsupported dtype {dtype} (BF16, F16, F32 only)",
             "dtype {dtype} non supporté (BF16, F16, F32 seulement)"
         ))
     })?;
     let expected = rows
         .checked_mul(cols)
         .and_then(|n| n.checked_mul(elem))
-        .ok_or_else(|| SurgeryError::Usage(format!("forme {rows} x {cols} trop grande")))?;
+        .ok_or_else(|| {
+            SurgeryError::Usage(tr!(
+                "shape {rows} x {cols} too large",
+                "forme {rows} x {cols} trop grande"
+            ))
+        })?;
     if len != expected {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "tensor {rows} x {cols} {dtype}: {expected} bytes expected, {len} given",
             "tenseur {rows} x {cols} {dtype} : {expected} octets attendus, {len} fournis"
         )));
     }
@@ -132,7 +145,8 @@ fn check_layout(len: usize, dtype: &DType, rows: usize, cols: usize) -> Result<u
 
 fn check_finite(what: &str, values: &[f32]) -> Result<()> {
     match values.iter().position(|x| !x.is_finite()) {
-        Some(i) => Err(SurgeryError::Usage(format!(
+        Some(i) => Err(SurgeryError::Usage(tr!(
+            "{what}[{i}] is not finite ({})",
             "{what}[{i}] n'est pas fini ({})",
             values[i]
         ))),
@@ -182,7 +196,10 @@ fn run(
             f32::from_le_bytes,
             f32::to_le_bytes,
         ),
-        DType::Other(name) => Err(SurgeryError::Usage(format!("dtype {name} non supporté"))),
+        DType::Other(name) => Err(SurgeryError::Usage(tr!(
+            "unsupported dtype {name}",
+            "dtype {name} non supporté"
+        ))),
     }
 }
 

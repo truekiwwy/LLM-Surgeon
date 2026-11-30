@@ -70,7 +70,9 @@ impl SurgeryWriter {
     /// until `finish` succeeds (temporary file next to it, then rename).
     pub fn create(path: &Path, init: HeaderInit, overwrite: bool) -> Result<Self> {
         if init.rank == 0 {
-            return Err(SurgeryError::Usage("rang du .surgery nul".into()));
+            return Err(SurgeryError::Usage(
+                crate::i18n::pick("zero rank for the .surgery", "rang du .surgery nul").into(),
+            ));
         }
         if !overwrite && path.exists() {
             return Err(exists_error(path));
@@ -99,7 +101,8 @@ impl SurgeryWriter {
         let rank = factors.s.len();
         let mut entry = self.entry(meta, TensorKind::Lowrank, rank)?;
         let [m, n] = entry.shape[..] else {
-            return Err(SurgeryError::Usage(format!(
+            return Err(SurgeryError::Usage(tr!(
+                "{}: lowrank needs a 2D shape",
                 "{} : lowrank exige une forme 2D",
                 entry.name
             )));
@@ -107,7 +110,8 @@ impl SurgeryWriter {
         if m.checked_mul(rank) != Some(factors.u.len())
             || rank.checked_mul(n) != Some(factors.v.len())
         {
-            return Err(SurgeryError::Usage(format!(
+            return Err(SurgeryError::Usage(tr!(
+                "{}: U/S/V sizes inconsistent with the shape {m}x{n} and the rank {rank}",
                 "{} : tailles de U/S/V incohérentes avec la forme {m}x{n} et le rang {rank}",
                 entry.name
             )));
@@ -131,7 +135,8 @@ impl SurgeryWriter {
     pub fn add_full_delta(&mut self, meta: TensorMeta, delta: &[f32]) -> Result<()> {
         let mut entry = self.entry(meta, TensorKind::FullDelta, 0)?;
         if entry.numel() != u64::try_from(delta.len()).ok() {
-            return Err(SurgeryError::Usage(format!(
+            return Err(SurgeryError::Usage(tr!(
+                "{}: {} values for the shape {:?}",
                 "{} : {} valeurs pour la forme {:?}",
                 entry.name,
                 delta.len(),
@@ -145,10 +150,11 @@ impl SurgeryWriter {
     }
 
     pub fn finish(mut self) -> Result<WriteSummary> {
-        let mut spool = self
-            .spool
-            .take()
-            .ok_or_else(|| SurgeryError::Failed("writer déjà terminé".into()))?;
+        let mut spool = self.spool.take().ok_or_else(|| {
+            SurgeryError::Failed(
+                crate::i18n::pick("writer already finished", "writer déjà terminé").into(),
+            )
+        })?;
         spool
             .flush()
             .map_err(|e| SurgeryError::io(&self.spool_path, &e))?;
@@ -223,14 +229,20 @@ impl SurgeryWriter {
             let bytes = header.to_canonical_json()?;
             if bytes.len() as u64 == header_len {
                 if header_len > MAX_HEADER_LEN {
-                    return Err(SurgeryError::Failed("en-tête trop volumineux".into()));
+                    return Err(SurgeryError::Failed(
+                        crate::i18n::pick("header too large", "en-tête trop volumineux").into(),
+                    ));
                 }
                 return Ok(bytes);
             }
             header_len = bytes.len() as u64;
         }
         Err(SurgeryError::Failed(
-            "la longueur de l'en-tête ne converge pas".into(),
+            crate::i18n::pick(
+                "the header length does not converge",
+                "la longueur de l'en-tête ne converge pas",
+            )
+            .into(),
         ))
     }
 
@@ -291,7 +303,8 @@ impl SurgeryWriter {
         };
         entry.validate_fields(self.init.rank)?;
         if self.names.contains(&entry.name) {
-            return Err(SurgeryError::Usage(format!(
+            return Err(SurgeryError::Usage(tr!(
+                "tensor already added: {}",
                 "tenseur déjà ajouté : {}",
                 entry.name
             )));
@@ -313,10 +326,11 @@ impl SurgeryWriter {
                 Cow::Owned(miniz_oxide::deflate::compress_to_vec(raw, level))
             }
         };
-        let spool = self
-            .spool
-            .as_mut()
-            .ok_or_else(|| SurgeryError::Failed("writer déjà terminé".into()))?;
+        let spool = self.spool.as_mut().ok_or_else(|| {
+            SurgeryError::Failed(
+                crate::i18n::pick("writer already finished", "writer déjà terminé").into(),
+            )
+        })?;
         spool
             .write_all(&stored)
             .map_err(|e| SurgeryError::io(&self.spool_path, &e))?;
@@ -349,7 +363,8 @@ fn encode(values: &[f32], dtype: FactorDtype, tensor: &str) -> Result<Vec<u8>> {
     };
     for &x in values {
         if !x.is_finite() {
-            return Err(SurgeryError::Usage(format!(
+            return Err(SurgeryError::Usage(tr!(
+                "{tensor}: non-finite value in the data",
                 "{tensor} : valeur non finie dans les données"
             )));
         }
@@ -375,7 +390,8 @@ fn encode(values: &[f32], dtype: FactorDtype, tensor: &str) -> Result<Vec<u8>> {
 }
 
 fn exists_error(path: &Path) -> SurgeryError {
-    SurgeryError::Usage(format!(
+    SurgeryError::Usage(tr!(
+        "{} already exists (use --overwrite to replace it)",
         "{} existe déjà (utiliser --overwrite pour l'écraser)",
         path.display()
     ))
@@ -385,7 +401,13 @@ fn exists_error(path: &Path) -> SurgeryError {
 fn sibling(path: &Path, suffix: &str) -> Result<PathBuf> {
     let name = path
         .file_name()
-        .ok_or_else(|| SurgeryError::Usage(format!("chemin invalide : {}", path.display())))?
+        .ok_or_else(|| {
+            SurgeryError::Usage(tr!(
+                "invalid path: {}",
+                "chemin invalide : {}",
+                path.display()
+            ))
+        })?
         .to_string_lossy();
     let file = format!(".{name}.{}.{suffix}", std::process::id());
     Ok(path.with_file_name(file))

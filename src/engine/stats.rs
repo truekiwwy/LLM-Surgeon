@@ -21,13 +21,11 @@ pub const DEFAULT_BLOCK: usize = 1 << 16;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StatsError {
-    #[error("calcul annulé")]
+    #[error("{}", tr!("computation cancelled", "calcul annulé"))]
     Cancelled,
-    #[error("dtype {0} non supporté pour les statistiques")]
+    #[error("{}", tr!("dtype {0} not supported for the statistics", "dtype {0} non supporté pour les statistiques", .0))]
     UnsupportedDtype(String),
-    #[error(
-        "{bytes} octets ne correspondent pas à la forme {shape:?} ({element} octets par élément)"
-    )]
+    #[error("{}", tr!("{bytes} bytes do not match the shape {shape:?} ({element} bytes per element)", "{bytes} octets ne correspondent pas à la forme {shape:?} ({element} octets par élément)"))]
     Length {
         bytes: usize,
         shape: Vec<usize>,

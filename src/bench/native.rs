@@ -230,7 +230,8 @@ impl NativeGenerator {
         let tokens =
             tokenize(&self.tokenizer, prompt, MAX_PROMPT_TOKENS).map_err(|e| failed(&e))?;
         if tokens.truncated {
-            return Err(failed(&format!(
+            return Err(failed(&tr!(
+                "prompt of more than {MAX_PROMPT_TOKENS} tokens",
                 "prompt de plus de {MAX_PROMPT_TOKENS} tokens"
             )));
         }

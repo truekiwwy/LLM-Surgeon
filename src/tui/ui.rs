@@ -14,7 +14,10 @@ pub fn view(frame: &mut Frame, app: &App) {
     let theme = &app.theme;
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
         let message = Paragraph::new(Line::styled(
-            format!("Terminal trop petit ({MIN_WIDTH}×{MIN_HEIGHT} minimum)"),
+            tr!(
+                "Terminal too small ({MIN_WIDTH}×{MIN_HEIGHT} minimum)",
+                "Terminal trop petit ({MIN_WIDTH}×{MIN_HEIGHT} minimum)"
+            ),
             theme.strong(),
         ))
         .alignment(Alignment::Center)
@@ -34,7 +37,10 @@ pub fn view(frame: &mut Frame, app: &App) {
         Tab::Steering => 1,
         Tab::Preview => 2,
     };
-    let mut titles = vec!["1 Inspecteur de poids", "2 Steering vector"];
+    let mut titles = vec![
+        crate::i18n::pick("1 Weight inspector", "1 Inspecteur de poids"),
+        "2 Steering vector",
+    ];
     if app.preview.is_some() {
         titles.push("3 Preview live");
     }
@@ -68,19 +74,34 @@ pub fn view(frame: &mut Frame, app: &App) {
 fn welcome(frame: &mut Frame, area: Rect, app: &App) {
     let theme = &app.theme;
     let lines = vec![
-        Line::styled("Aucun modèle ni vecteur chargé.", theme.strong()),
-        Line::raw(""),
         Line::styled(
-            "Inspecter les poids MLP d'un modèle SafeTensors :",
-            theme.dim(),
-        ),
-        Line::styled(
-            "  surgeon tui --model <MODELS_DIR>/mon-modele",
+            crate::i18n::pick(
+                "No model or vector loaded.",
+                "Aucun modèle ni vecteur chargé.",
+            ),
             theme.strong(),
         ),
         Line::raw(""),
         Line::styled(
-            "Visualiser un vecteur produit par surgeon extract :",
+            crate::i18n::pick(
+                "Inspect the MLP weights of a SafeTensors model:",
+                "Inspecter les poids MLP d'un modèle SafeTensors :",
+            ),
+            theme.dim(),
+        ),
+        Line::styled(
+            crate::i18n::pick(
+                "  surgeon tui --model <MODELS_DIR>/my-model",
+                "  surgeon tui --model <MODELS_DIR>/mon-modele",
+            ),
+            theme.strong(),
+        ),
+        Line::raw(""),
+        Line::styled(
+            crate::i18n::pick(
+                "View a vector made by surgeon extract:",
+                "Visualiser un vecteur produit par surgeon extract :",
+            ),
             theme.dim(),
         ),
         Line::styled(
@@ -89,28 +110,43 @@ fn welcome(frame: &mut Frame, area: Rect, app: &App) {
         ),
         Line::raw(""),
         Line::styled(
-            "Les deux ensemble vérifient la compatibilité des tailles.",
+            crate::i18n::pick(
+                "Both together check that the sizes match.",
+                "Les deux ensemble vérifient la compatibilité des tailles.",
+            ),
             theme.dim(),
         ),
-        Line::styled("? aide · q quitter", theme.dim()),
+        Line::styled(
+            crate::i18n::pick("? help · q quit", "? aide · q quitter"),
+            theme.dim(),
+        ),
     ];
     let block = Block::bordered()
         .border_style(theme.accent())
-        .title(Span::styled(" Bienvenue ", theme.strong()));
+        .title(Span::styled(
+            crate::i18n::pick(" Welcome ", " Bienvenue "),
+            theme.strong(),
+        ));
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
     let theme = &app.theme;
     let keys = match app.tab {
-        Tab::Inspector => "Tab onglet · ↑↓ couche · ←→ projection · l log · ? aide · q quitter",
-        Tab::Steering => "Tab onglet · ←→ défiler · +/- zoom · ↑↓ top-10 · ? aide · q quitter",
+        Tab::Inspector => crate::i18n::pick(
+            "Tab tab · ↑↓ layer · ←→ projection · l log · ? help · q quit",
+            "Tab onglet · ↑↓ couche · ←→ projection · l log · ? aide · q quitter",
+        ),
+        Tab::Steering => crate::i18n::pick(
+            "Tab tab · ←→ scroll · +/- zoom · ↑↓ top-10 · ? help · q quit",
+            "Tab onglet · ←→ défiler · +/- zoom · ↑↓ top-10 · ? aide · q quitter",
+        ),
         Tab::Preview => app.preview.as_ref().map_or("", |p| p.keys_hint()),
     };
     let state = match &app.computation {
-        Computation::Running { .. } => format!("{} calcul…", app.spinner()),
-        Computation::Done(Err(_)) => "erreur".to_owned(),
-        Computation::Done(Ok(_)) => "prêt".to_owned(),
+        Computation::Running { .. } => tr!("{} computing…", "{} calcul…", app.spinner()),
+        Computation::Done(Err(_)) => crate::i18n::pick("error", "erreur").to_owned(),
+        Computation::Done(Ok(_)) => crate::i18n::pick("ready", "prêt").to_owned(),
         Computation::Idle => String::new(),
     };
     let path = app
@@ -134,18 +170,54 @@ fn status_bar(frame: &mut Frame, area: Rect, app: &App) {
 fn help_overlay(frame: &mut Frame, area: Rect, app: &App) {
     let theme = &app.theme;
     let rows = [
-        ("Tab / Shift+Tab", "changer d'onglet"),
-        ("↑ / ↓", "couche (onglet 1) · top-10 (onglet 2)"),
+        (
+            "Tab / Shift+Tab",
+            crate::i18n::pick("switch tab", "changer d'onglet"),
+        ),
+        (
+            "↑ / ↓",
+            crate::i18n::pick(
+                "layer (tab 1) · top-10 (tab 2)",
+                "couche (onglet 1) · top-10 (onglet 2)",
+            ),
+        ),
         (
             "← / →",
-            "projection (onglet 1) · défiler les composantes (onglet 2)",
+            crate::i18n::pick(
+                "projection (tab 1) · scroll the components (tab 2)",
+                "projection (onglet 1) · défiler les composantes (onglet 2)",
+            ),
         ),
-        ("PgUp / PgDn", "±10 couches"),
-        ("Home / End", "première / dernière couche"),
-        ("l", "échelle linéaire / logarithmique"),
-        ("+ / -", "zoom des composantes"),
-        ("?", "afficher / masquer cette aide"),
-        ("q · Esc · Ctrl-C", "quitter (Esc ferme d'abord l'aide)"),
+        (
+            "PgUp / PgDn",
+            crate::i18n::pick("±10 layers", "±10 couches"),
+        ),
+        (
+            "Home / End",
+            crate::i18n::pick("first / last layer", "première / dernière couche"),
+        ),
+        (
+            "l",
+            crate::i18n::pick(
+                "linear / logarithmic scale",
+                "échelle linéaire / logarithmique",
+            ),
+        ),
+        (
+            "+ / -",
+            crate::i18n::pick("zoom of the components", "zoom des composantes"),
+        ),
+        (
+            "?",
+            crate::i18n::pick("show / hide this help", "afficher / masquer cette aide"),
+        ),
+        (
+            "q · Esc · Ctrl-C",
+            crate::i18n::pick(
+                "quit (Esc closes the help first)",
+                "quitter (Esc ferme d'abord l'aide)",
+            ),
+        ),
     ];
     let lines: Vec<Line> = rows
         .iter()
@@ -167,6 +239,9 @@ fn help_overlay(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Clear, popup);
     let block = Block::bordered()
         .border_style(theme.accent())
-        .title(Span::styled(" Aide ", theme.strong()));
+        .title(Span::styled(
+            crate::i18n::pick(" Help ", " Aide "),
+            theme.strong(),
+        ));
     frame.render_widget(Paragraph::new(lines).block(block), popup);
 }

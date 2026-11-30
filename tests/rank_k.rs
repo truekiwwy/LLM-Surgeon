@@ -324,11 +324,11 @@ fn leace_with_labels_writes_a_projector_that_project_out_takes_as_is() {
         ),
         (
             &["--method", "leace", "--labels-file", "short.json"][..],
-            "2 lignes pour 12",
+            "2 rows for 12",
         ),
         (
             &["--method", "leace", "--labels-file", "object.json"][..],
-            "tableau JSON",
+            "JSON array",
         ),
         (
             &["--method", "leace", "--labels-file", "absent.json"][..],

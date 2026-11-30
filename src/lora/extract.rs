@@ -85,7 +85,12 @@ impl Checkpoint {
     fn view(&self, name: &str) -> Result<TensorView<'_>> {
         let shard = self.shards.iter().find(|s| s.index().get(name).is_ok());
         Ok(shard
-            .ok_or_else(|| SurgeryError::Failed(format!("{name} : tenseur introuvable")))?
+            .ok_or_else(|| {
+                SurgeryError::Failed(tr!(
+                    "{name}: tensor not found",
+                    "{name} : tenseur introuvable"
+                ))
+            })?
             .tensor(name)?)
     }
 }
@@ -113,7 +118,11 @@ impl RowSource for DiffSource<'_> {
         let count = (out.len() / self.cols).min(self.rows.saturating_sub(start));
         let elem = self.dtype.size_of().unwrap_or(1);
         let range = start * self.cols * elem..(start + count) * self.cols * elem;
-        let outside = || SurgeryError::Failed("lecture hors du tenseur".into());
+        let outside = || {
+            SurgeryError::Failed(
+                crate::i18n::pick("read outside the tensor", "lecture hors du tenseur").into(),
+            )
+        };
         let patched = self.patched.get(range.clone()).ok_or_else(outside)?;
         let out = &mut out[..count * self.cols];
         let Some(base) = self.base else {
@@ -137,8 +146,12 @@ fn check_same_layout(base: &Checkpoint, patched: &Checkpoint) -> Result<()> {
     let mut diffs = Vec::new();
     for (name, (dtype, shape)) in &b {
         match p.get(name) {
-            None => diffs.push(format!("{name} : absent de --patched")),
-            Some((pd, ps)) if pd != dtype || ps != shape => diffs.push(format!(
+            None => diffs.push(tr!(
+                "{name}: missing from --patched",
+                "{name} : absent de --patched"
+            )),
+            Some((pd, ps)) if pd != dtype || ps != shape => diffs.push(tr!(
+                "{name}: {dtype} {shape:?} in --base, {pd} {ps:?} in --patched",
                 "{name} : {dtype} {shape:?} dans --base, {pd} {ps:?} dans --patched"
             )),
             Some(_) => {}
@@ -147,11 +160,12 @@ fn check_same_layout(base: &Checkpoint, patched: &Checkpoint) -> Result<()> {
     diffs.extend(
         p.keys()
             .filter(|name| !b.contains_key(*name))
-            .map(|name| format!("{name} : absent de --base")),
+            .map(|name| tr!("{name}: missing from --base", "{name} : absent de --base")),
     );
     match diffs.is_empty() {
         true => Ok(()),
-        false => Err(SurgeryError::Usage(format!(
+        false => Err(SurgeryError::Usage(tr!(
+            "--base and --patched differ ({}):\n  - {}",
             "--base et --patched diffèrent ({}) :\n  - {}",
             diffs.len(),
             diffs.join("\n  - ")
@@ -163,7 +177,8 @@ fn check_same_layout(base: &Checkpoint, patched: &Checkpoint) -> Result<()> {
 /// (f16 range is +-65504) is an error with a bf16 hint instead of a silently broken adapter.
 fn encode(values: &[f32], dtype: FactorDtype, tensor: &str) -> Result<Vec<u8>> {
     let overflow = || {
-        SurgeryError::Failed(format!(
+        SurgeryError::Failed(tr!(
+            "{tensor}: a factor overflows {}, run again with --dtype bf16 (or f32)",
             "{tensor} : un facteur déborde de {}, relancez avec --dtype bf16 (ou f32)",
             dtype.as_str()
         ))
@@ -253,13 +268,13 @@ fn write_atomic(
         .iter()
         .map(|f| {
             let view = StView::new(st_dtype(dtype), f.shape.clone(), &f.bytes)
-                .map_err(|e| SurgeryError::Failed(format!("{} : {e}", f.key)))?;
+                .map_err(|e| SurgeryError::Failed(tr!("{}: {e}", "{} : {e}", f.key)))?;
             Ok((f.key.clone(), view))
         })
         .collect::<Result<Vec<_>>>()?;
     let metadata = std::collections::HashMap::from([("format".to_owned(), "pt".to_owned())]);
     let result = safetensors::serialize_to_file(views, Some(metadata), &out_tmp)
-        .map_err(|e| SurgeryError::Failed(format!("{} : {e}", out.display())))
+        .map_err(|e| SurgeryError::Failed(tr!("{}: {e}", "{} : {e}", out.display())))
         .and_then(|()| {
             std::fs::write(&config_tmp, config_text).map_err(|e| SurgeryError::io(&config_tmp, &e))
         })
@@ -281,18 +296,23 @@ pub fn run_extract(
     cancel: &AtomicBool,
 ) -> Result<ExtractReport> {
     if args.rank == 0 {
-        return Err(SurgeryError::Usage("--rank doit valoir au moins 1".into()));
+        return Err(SurgeryError::Usage(
+            crate::i18n::pick("--rank must be at least 1", "--rank doit valoir au moins 1").into(),
+        ));
     }
-    let source =
-        match (&args.patched, &args.delta) {
-            (Some(patched), None) => patched,
-            (None, Some(delta)) => delta,
-            _ => return Err(SurgeryError::Usage(
+    let source = match (&args.patched, &args.delta) {
+        (Some(patched), None) => patched,
+        (None, Some(delta)) => delta,
+        _ => return Err(SurgeryError::Usage(
+            crate::i18n::pick(
+                "a single source for the difference: --patched (modified checkpoint) or --delta \
+                 (ΔW file)",
                 "une seule source de la différence : --patched (checkpoint modifié) ou --delta \
-                 (fichier de ΔW)"
-                    .into(),
-            )),
-        };
+                 (fichier de ΔW)",
+            )
+            .into(),
+        )),
+    };
     // A named folder takes the file name PEFT looks for; `.`, `..` or an empty path stay
     // refused below (no file name), never written in whatever folder they resolve to.
     let out = &match args.out.file_name().is_some() && args.out.is_dir() {
@@ -301,14 +321,16 @@ pub fn run_extract(
     };
     let config_path: PathBuf = out.with_file_name(CONFIG_FILE);
     if out.file_name().is_none() {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "invalid --out: {}",
             "--out invalide : {}",
             out.display()
         )));
     }
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty());
     if !parent.unwrap_or(Path::new(".")).is_dir() {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "the folder of --out does not exist: {}",
             "le dossier de --out n'existe pas : {}",
             out.display()
         )));
@@ -318,15 +340,20 @@ pub fn run_extract(
     }
     if !args.overwrite {
         if let Some(existing) = [out, &config_path].into_iter().find(|p| p.exists()) {
-            return Err(SurgeryError::Usage(format!(
+            return Err(SurgeryError::Usage(tr!(
+                "{} already exists, use --overwrite",
                 "{} existe déjà, utilisez --overwrite",
                 existing.display()
             )));
         }
     }
     let pattern = args.target_modules.as_deref().unwrap_or(DEFAULT_TARGETS);
-    let pattern = Regex::new(pattern)
-        .map_err(|e| SurgeryError::Usage(format!("--target-modules invalide : {e}")))?;
+    let pattern = Regex::new(pattern).map_err(|e| {
+        SurgeryError::Usage(tr!(
+            "invalid --target-modules: {e}",
+            "--target-modules invalide : {e}"
+        ))
+    })?;
 
     let base = Checkpoint::open(&args.base)?;
     let diff = Checkpoint::open(source)?;
@@ -346,21 +373,27 @@ pub fn run_extract(
             continue;
         }
         if base_catalog.get(name).is_none_or(|(_, s)| *s != shape) {
-            problems.push(format!(
+            problems.push(tr!(
+                "{name}: {shape:?} in --delta, missing from --base or of another shape",
                 "{name} : {shape:?} dans --delta, absent de --base ou d'une autre forme"
             ));
             continue;
         }
         match (name.ends_with(".weight"), dtype.size_of()) {
-            (false, _) => problems.push(format!(
+            (false, _) => problems.push(tr!(
+                "{name}: name without a .weight suffix, no PEFT key possible",
                 "{name} : nom sans suffixe .weight, clé PEFT impossible"
             )),
-            (_, None) => problems.push(format!("{name} : dtype {dtype} non supporté")),
+            (_, None) => problems.push(tr!(
+                "{name}: unsupported dtype {dtype}",
+                "{name} : dtype {dtype} non supporté"
+            )),
             _ => selected.push((name, dtype, m, n)),
         }
     }
     if !problems.is_empty() {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "selected tensors unusable ({}):\n  - {}",
             "tenseurs sélectionnés inutilisables ({}) :\n  - {}",
             problems.len(),
             problems.join("\n  - ")
@@ -368,7 +401,11 @@ pub fn run_extract(
     }
     if selected.is_empty() {
         return Err(SurgeryError::Usage(
-            "aucun tenseur 2D ne correspond à --target-modules".into(),
+            crate::i18n::pick(
+                "no 2D tensor matches --target-modules",
+                "aucun tenseur 2D ne correspond à --target-modules",
+            )
+            .into(),
         ));
     }
 
@@ -380,7 +417,8 @@ pub fn run_extract(
         .unwrap_or(1);
     let rank = args.rank.min(limit);
     if rank < args.rank {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "rank lowered from {} to {rank} (smallest dimension of the selected tensors)",
             "rang réduit de {} à {rank} (plus petite dimension des tenseurs sélectionnés)",
             args.rank
         ));
@@ -410,8 +448,12 @@ pub fn run_extract(
             (Side::B, vec![m, rank], b_vals),
             (Side::A, vec![rank, n], a_vals),
         ] {
-            let key = adapter_key(name, side)
-                .ok_or_else(|| SurgeryError::Failed(format!("{name} : clé PEFT impossible")))?;
+            let key = adapter_key(name, side).ok_or_else(|| {
+                SurgeryError::Failed(tr!(
+                    "{name}: no PEFT key possible",
+                    "{name} : clé PEFT impossible"
+                ))
+            })?;
             let bytes = encode(&vals, args.dtype, name)?;
             factors.push(Factor { key, shape, bytes });
         }
@@ -466,7 +508,9 @@ pub fn core_extract(
     for w in &report.warnings {
         sink.event(ProgressEvent::Warn(w.clone()));
     }
-    let human = format!(
+    let human = tr!(
+        "{} tensor(s) extracted (rank {}, {}), mean relative error {:.4}\n  adapter: {}\n  \
+         config : {}\n",
         "{} tenseur(s) extraits (rang {}, {}), erreur relative moyenne {:.4}\n  adapter : {}\n  config  : {}\n",
         report.tensors, report.rank, report.dtype, report.mean_rel_error, report.out, report.config
     );

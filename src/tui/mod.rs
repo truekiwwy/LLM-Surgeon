@@ -69,21 +69,26 @@ pub const EXIT_NOT_INTERACTIVE: i32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TuiError {
-    #[error("argument invalide : {0}")]
+    #[error("{}", tr!("invalid argument: {0}", "argument invalide : {0}", .0))]
     InvalidArgument(String),
-    #[error("modèle {} : {message}", .path.display())]
+    #[error("{}", tr!("model {}: {message}", "modèle {} : {message}", .path.display()))]
     Model { path: PathBuf, message: String },
-    #[error("vecteur {} : {message}", .path.display())]
+    #[error("{}", tr!("vector {}: {message}", "vecteur {} : {message}", .path.display()))]
     Vector { path: PathBuf, message: String },
-    #[error("statistiques : {0}")]
+    #[error("{}", tr!("statistics: {0}", "statistiques : {0}", .0))]
     Stats(String),
-    #[error("terminal : {0}")]
+    #[error("{}", tr!("terminal: {0}", "terminal : {0}", .0))]
     Terminal(String),
 }
 
 /// `COLSxROWS`, e.g. `100x32`.
 pub fn parse_size(value: &str) -> Result<(u16, u16), String> {
-    let invalid = || format!("taille « {value} » invalide : attendu COLSxROWS, par exemple 100x32");
+    let invalid = || {
+        tr!(
+            "invalid size \"{value}\": expected COLSxROWS, for example 100x32",
+            "taille « {value} » invalide : attendu COLSxROWS, par exemple 100x32"
+        )
+    };
     let (cols, rows) = value.trim().split_once(['x', 'X']).ok_or_else(invalid)?;
     let cols: u16 = cols.trim().parse().map_err(|_| invalid())?;
     let rows: u16 = rows.trim().parse().map_err(|_| invalid())?;
@@ -120,8 +125,9 @@ pub fn run_cli(
     err: &mut dyn Write,
 ) -> i32 {
     if json {
-        let _ = writeln!(
+        let _ = trwln!(
             err,
+            "error: `surgeon tui` has no JSON output (remove --json)",
             "erreur : `surgeon tui` n'a pas de sortie JSON (retirer --json)"
         );
         return exit::INVALID_INPUT;
@@ -149,8 +155,10 @@ pub fn run_cli(
     let interactive =
         deps.ui.err_is_tty && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     if !interactive {
-        let _ = writeln!(
+        let _ = trwln!(
             err,
+            "error: `surgeon tui` needs an interactive terminal; use --snapshot for a text \
+             rendering",
             "erreur : `surgeon tui` nécessite un terminal interactif ; utilisez --snapshot pour un rendu texte"
         );
         return EXIT_NOT_INTERACTIVE;
@@ -159,8 +167,9 @@ pub fn run_cli(
         Ok(Ok(())) => exit::OK,
         Ok(Err(e)) => report(err, &e),
         Err(payload) => {
-            let _ = writeln!(
+            let _ = trwln!(
                 err,
+                "internal error: {}",
                 "erreur interne : {}",
                 crate::app::panic_message(payload.as_ref())
             );
@@ -170,7 +179,7 @@ pub fn run_cli(
 }
 
 fn report(err: &mut dyn Write, e: &TuiError) -> i32 {
-    let _ = writeln!(err, "erreur : {e}");
+    let _ = trwln!(err, "error: {e}", "erreur : {e}");
     match e {
         TuiError::Terminal(_) => exit::INTERNAL,
         _ => exit::INVALID_INPUT,

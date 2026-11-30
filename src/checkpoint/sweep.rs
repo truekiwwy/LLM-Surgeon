@@ -112,10 +112,13 @@ pub fn run(
     cancel: &AtomicBool,
 ) -> Result<SweepReport> {
     if grid.is_empty() {
-        return Err(CheckpointError::Invalid("grille vide".into()));
+        return Err(CheckpointError::Invalid(
+            crate::i18n::pick("empty grid", "grille vide").into(),
+        ));
     }
     if !(max_drift.is_finite() && max_drift >= 0.0) {
-        return Err(CheckpointError::Invalid(format!(
+        return Err(CheckpointError::Invalid(tr!(
+            "max_drift = {max_drift}: a positive number or zero",
             "max_drift = {max_drift} : un nombre positif ou nul"
         )));
     }
@@ -175,7 +178,8 @@ pub fn run(
             }
             (Err(e), Ok(_)) | (Ok(_), Err(e)) => return Err(e),
             (Err(e), Err(r)) => {
-                return Err(CheckpointError::Failed(format!(
+                return Err(CheckpointError::Failed(tr!(
+                    "{e}; rollback to {} failed: {r}",
                     "{e} ; rollback vers {} impossible : {r}",
                     base.id
                 )))
@@ -252,11 +256,17 @@ impl EngineLab<'_> {
     pub fn validate(&self) -> Result<()> {
         if !self.target.kind.is_binary() {
             return Err(CheckpointError::Invalid(
-                "target.kind : safety, unblocking ou gsm8k".into(),
+                crate::i18n::pick(
+                    "target.kind: safety, unblocking or gsm8k",
+                    "target.kind : safety, unblocking ou gsm8k",
+                )
+                .into(),
             ));
         }
         if self.drift.kind.is_binary() {
-            return Err(CheckpointError::Invalid("drift.kind : kl ou logits".into()));
+            return Err(CheckpointError::Invalid(
+                crate::i18n::pick("drift.kind: kl or logits", "drift.kind : kl ou logits").into(),
+            ));
         }
         Ok(())
     }
@@ -277,7 +287,11 @@ impl EngineLab<'_> {
         let project_out = self.operation == OperationKind::ProjectOut;
         PatchFile {
             schema_version: crate::patch::SUPPORTED_SCHEMA_VERSION,
-            description: Some(format!("surgeon_sweep : {}", candidate.label())),
+            description: Some(tr!(
+                "surgeon_sweep: {}",
+                "surgeon_sweep : {}",
+                candidate.label()
+            )),
             backup: false,
             operations: vec![Operation {
                 id: "sweep".into(),
@@ -310,7 +324,7 @@ impl EngineLab<'_> {
             .map(|_| ())
             .map_err(|o| {
                 let message = o.error.map_or_else(String::new, |e| e.message);
-                CheckpointError::Failed(format!("{} : {message}", candidate.label()))
+                CheckpointError::Failed(tr!("{}: {message}", "{} : {message}", candidate.label()))
             })
     }
 
@@ -345,7 +359,8 @@ impl EngineLab<'_> {
         )
         .map_err(measure_error)?;
         if success.is_empty() {
-            return Err(CheckpointError::Invalid(format!(
+            return Err(CheckpointError::Invalid(tr!(
+                "{}: no item measured",
                 "{} : aucun élément mesuré",
                 self.target.dataset.display()
             )));
@@ -401,7 +416,8 @@ impl Lab for EngineLab<'_> {
         let drift = match values.iter().copied().collect::<Option<Vec<f64>>>() {
             Some(v) if !v.is_empty() => v.iter().sum::<f64>() / v.len() as f64,
             Some(_) => {
-                return Err(CheckpointError::Invalid(format!(
+                return Err(CheckpointError::Invalid(tr!(
+                    "{}: no drift prompt",
                     "{} : aucun prompt de dérive",
                     self.drift.dataset.display()
                 )))
@@ -412,7 +428,8 @@ impl Lab for EngineLab<'_> {
     }
 
     fn record(&mut self, point: &Evaluated, total: usize) {
-        self.sink.event(ProgressEvent::Info(format!(
+        self.sink.event(ProgressEvent::Info(tr!(
+            "sweep {}/{total} · {} · gain {:+.4} · drift {:.4} · {:?}",
             "sweep {}/{total} · {} · gain {:+.4} · dérive {:.4} · {:?}",
             point.index + 1,
             point.candidate.label(),

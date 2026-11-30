@@ -108,14 +108,18 @@ pub fn resolve_flags(help: &str, needed: &[&str]) -> Result<Vec<(&'static str, &
         .iter()
         .map(|name| {
             let (key, spellings) = WHITELIST.iter().find(|(k, _)| k == name).ok_or_else(|| {
-                EvalError::InvalidConfig(format!("option {name} hors liste blanche"))
+                EvalError::InvalidConfig(tr!(
+                    "option {name} not in the allow list",
+                    "option {name} hors liste blanche"
+                ))
             })?;
             spellings
                 .iter()
                 .find(|s| listed(help, s))
                 .map(|s| (*key, *s))
                 .ok_or_else(|| {
-                    EvalError::InvalidConfig(format!(
+                    EvalError::InvalidConfig(tr!(
+                        "none of {} in the --help of the server (build too old or different)",
                         "aucune de {} dans le --help du serveur (build trop ancien ou \
                          différent)",
                         spellings.join(", ")
@@ -142,7 +146,12 @@ fn free_port() -> Result<u16> {
     TcpListener::bind(("127.0.0.1", 0))
         .and_then(|l| l.local_addr())
         .map(|a| a.port())
-        .map_err(|e| EvalError::InvalidConfig(format!("aucun port local libre : {e}")))
+        .map_err(|e| {
+            EvalError::InvalidConfig(tr!(
+                "no free local port: {e}",
+                "aucun port local libre : {e}"
+            ))
+        })
 }
 
 /// Output of `binary args` (stdout and stderr together: llama.cpp prints usage on both),
@@ -325,7 +334,9 @@ impl ServerGenerator {
         cancel: &AtomicBool,
     ) -> Result<Self> {
         if opts.slots == 0 {
-            return Err(EvalError::InvalidConfig("--slots doit être >= 1".into()));
+            return Err(EvalError::InvalidConfig(
+                crate::i18n::pick("--slots must be >= 1", "--slots doit être >= 1").into(),
+            ));
         }
         let mut last = None;
         for _ in 0..PORT_ATTEMPTS {
@@ -339,7 +350,11 @@ impl ServerGenerator {
             }
         }
         Err(last.unwrap_or_else(|| {
-            EvalError::Generator(format!("{} : démarrage impossible", launch.name))
+            EvalError::Generator(tr!(
+                "{}: cannot start",
+                "{} : démarrage impossible",
+                launch.name
+            ))
         }))
     }
 
@@ -410,7 +425,10 @@ impl ServerGenerator {
         loop {
             if cancel.load(Ordering::SeqCst) {
                 return Err((
-                    EvalError::Generator(format!("interrompu pendant le démarrage de {name}")),
+                    EvalError::Generator(tr!(
+                        "interrupted while starting {name}",
+                        "interrompu pendant le démarrage de {name}"
+                    )),
                     false,
                 ));
             }
@@ -445,7 +463,10 @@ impl ServerGenerator {
                 | Err(HttpError::Reset(_))
                 | Err(HttpError::Timeout) => {}
                 Err(e) => {
-                    return Err((EvalError::Generator(format!("{name} /health : {e}")), false))
+                    return Err((
+                        EvalError::Generator(tr!("{name} /health: {e}", "{name} /health : {e}")),
+                        false,
+                    ))
                 }
             }
             if started.elapsed() > opts.startup_timeout {
@@ -483,7 +504,7 @@ impl ServerGenerator {
         )
         .map_err(|e| self.failed(e))?;
         serde_json::from_str(&body.text().map_err(|e| self.failed(e))?)
-            .map_err(|e| EvalError::Generator(format!("{} /props : {e}", self.name)))
+            .map_err(|e| EvalError::Generator(tr!("{} /props: {e}", "{} /props : {e}", self.name)))
     }
 
     /// `message` with the server's stderr tail, when it has one.
@@ -499,7 +520,9 @@ impl ServerGenerator {
             HttpError::Timeout => EvalError::Timeout {
                 after_ms: self.timeout.as_millis(),
             },
-            other => EvalError::Generator(self.with_tail(format!("{} : {other}", self.name))),
+            other => {
+                EvalError::Generator(self.with_tail(tr!("{}: {other}", "{} : {other}", self.name)))
+            }
         }
     }
 
@@ -605,9 +628,10 @@ fn complete(
             return Ok(false);
         }
         let event: Value = serde_json::from_str(data)
-            .map_err(|e| HttpError::Protocol(format!("événement SSE : {e}")))?;
+            .map_err(|e| HttpError::Protocol(tr!("SSE event: {e}", "événement SSE : {e}")))?;
         if let Some(error) = event.get("error") {
-            return Err(HttpError::Protocol(format!(
+            return Err(HttpError::Protocol(tr!(
+                "error in the middle of the stream: {error}",
                 "erreur en cours de flux : {error}"
             )));
         }
@@ -730,7 +754,7 @@ impl TextGenerator for ServerGenerator {
                         },
                         other => {
                             failed.store(true, Ordering::SeqCst);
-                            EvalError::Generator(format!("{name} : {other}"))
+                            EvalError::Generator(tr!("{name}: {other}", "{name} : {other}"))
                         }
                     });
                     let _ = tx.send(Event::Done(j, result));
@@ -842,7 +866,7 @@ mod tests {
         for name in ["", "chat-template", "--model", "rpc", "../model"] {
             assert!(matches!(
                 resolve_flags(HELP, &[name]),
-                Err(EvalError::InvalidConfig(m)) if m.contains("hors liste blanche")
+                Err(EvalError::InvalidConfig(m)) if m.contains("not in the allow list")
             ));
         }
         // A whitelisted option the build does not know is an error, never guessed.

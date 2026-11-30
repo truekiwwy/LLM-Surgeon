@@ -87,10 +87,10 @@ use crate::engine::{
     WritableModel,
 };
 use crate::eval::{
-    ensure_gguf, export_if_healthy, is_gguf, load_prompts, locate_binary, run_eval, CommandRunner,
-    EvalConfig, EvalError, EvalPrompt, EvalReport, EvalVerdict, GenerationOutcome,
-    GgufExportConfig, LlamaCliGenerator, PromptStatus, SystemCommandRunner, TextGenerator,
-    ALLOWED_QUANTS, LLAMA_DIR_REQUIRED,
+    ensure_gguf, export_if_healthy, is_gguf, llama_dir_required, load_prompts, locate_binary,
+    run_eval, CommandRunner, EvalConfig, EvalError, EvalPrompt, EvalReport, EvalVerdict,
+    GenerationOutcome, GgufExportConfig, LlamaCliGenerator, PromptStatus, SystemCommandRunner,
+    TextGenerator, ALLOWED_QUANTS,
 };
 use crate::extract::{
     self, ExtractError, ExtractEvent, ExtractObserver, ExtractReport, ExtractRequest,
@@ -2736,7 +2736,7 @@ pub fn core_eval(
     let llama_dir = || {
         args.llama_cpp_dir
             .clone()
-            .ok_or_else(|| invalid(LLAMA_DIR_REQUIRED.into()))
+            .ok_or_else(|| invalid(llama_dir_required().into()))
     };
     let export_cfg =
         |llama_cpp_dir: PathBuf, output_gguf: PathBuf, quant: Option<String>| GgufExportConfig {
@@ -2760,7 +2760,7 @@ pub fn core_eval(
         deps.runner.as_ref(),
     )
     .map_err(|e| match e {
-        EvalError::InvalidConfig(m) if m == LLAMA_DIR_REQUIRED => invalid(m),
+        EvalError::InvalidConfig(m) if m == llama_dir_required() => invalid(m),
         e => Outcome::fail(
             exit::GENERAL,
             tr!(
@@ -4287,7 +4287,8 @@ fn method_line(ui: &Ui, diag: &Diagnostics) -> String {
     let opt = |v: Option<f64>| v.map_or("—".to_owned(), |x| format!("{x:.3}"));
     // Nothing more without a subspace: the line of one direction is what it was.
     let subspace = |s: &Option<extract::SubspaceDiagnostics>| match s {
-        Some(s) => format!(
+        Some(s) => tr!(
+            " · rank {} subspace · ‖BᵀA−I‖ {}",
             " · sous-espace de rang {} · ‖BᵀA−I‖ {}",
             ui::metric(ui, s.rank),
             ui::metric(ui, format!("{:.1e}", s.gram_bta_error))

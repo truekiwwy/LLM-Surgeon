@@ -218,7 +218,8 @@ impl LoopDetector {
         (self.marker_hits.len() > self.cfg.max_marker_hits).then(|| {
             (
                 LoopReason::MarkerRepetition,
-                format!(
+                tr!(
+                    "{} markers in the last {} characters (last: \"{name}\")",
                     "{} marqueurs dans les {} derniers caractères (dernier : « {name} »)",
                     self.marker_hits.len(),
                     self.cfg.window_chars
@@ -249,7 +250,11 @@ impl LoopDetector {
             if motif.chars().any(char::is_alphanumeric) || run >= MIN_SYMBOL_RUN {
                 found = Some((
                     LoopReason::CharPeriodicity,
-                    format!("motif « {motif} » répété {} fois de suite", run / p + 1),
+                    tr!(
+                        "pattern \"{motif}\" repeated {} times in a row",
+                        "motif « {motif} » répété {} fois de suite",
+                        run / p + 1
+                    ),
                 ));
             }
         }
@@ -274,7 +279,8 @@ impl LoopDetector {
                 let tail: String = self.recent.iter().collect();
                 found = Some((
                     LoopReason::NgramRepetition,
-                    format!(
+                    tr!(
+                        "block of {p} words repeated {} times in a row (end: \"{}\")",
                         "bloc de {p} mots répété {} fois de suite (fin : « {} »)",
                         run / p + 1,
                         tail.trim()
@@ -308,7 +314,8 @@ impl LoopDetector {
         (self.line_streak > self.cfg.max_identical_lines).then(|| {
             (
                 LoopReason::IdenticalLines,
-                format!(
+                tr!(
+                    "line \"{line}\" repeated {} times in a row",
                     "ligne « {line} » répétée {} fois de suite",
                     self.line_streak
                 ),

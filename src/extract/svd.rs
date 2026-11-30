@@ -170,14 +170,18 @@ pub fn svd_direction(
     };
     let mut warnings = Vec::new();
     if deltas.len() < MIN_RECOMMENDED_PAIRS {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "only {} pairs (at least {MIN_RECOMMENDED_PAIRS} recommended): unreliable SVD \
+             direction",
             "seulement {} paires (au moins {MIN_RECOMMENDED_PAIRS} recommandées) : direction SVD peu fiable",
             deltas.len()
         ));
     }
     if let [s1, s2, ..] = sigma[..] {
         if s1 > 0.0 && s2 / s1 > UNSTABLE_SIGMA_RATIO {
-            warnings.push(format!(
+            warnings.push(tr!(
+                "σ₂/σ₁ = {:.3} > {UNSTABLE_SIGMA_RATIO}: the first direction barely dominates \
+                 (unstable)",
                 "σ₂/σ₁ = {:.3} > {UNSTABLE_SIGMA_RATIO} : la première direction domine à peine (instable)",
                 s2 / s1
             ));
@@ -305,7 +309,7 @@ mod tests {
         assert_eq!(diag.n_pairs, 1);
         assert_eq!(diag.split_half_cosine, None);
         assert!((dot(&v, &v) - 1.0).abs() < 1e-12);
-        assert!(warnings.iter().any(|w| w.contains("paires")));
+        assert!(warnings.iter().any(|w| w.contains("pairs")));
         assert!(matches!(
             svd_direction(&pos[..1], &neg[..1], true),
             Err(ExtractError::DegenerateDirection { .. })

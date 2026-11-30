@@ -160,7 +160,7 @@ pub struct DoctorReport {
 const GIB: f64 = (1u64 << 30) as f64;
 
 fn gib(bytes: u64) -> String {
-    format!("{:.1} Gio", bytes as f64 / GIB)
+    tr!("{:.1} GiB", "{:.1} Gio", bytes as f64 / GIB)
 }
 
 /// The largest weights `required_ram` lets load into `available` bytes.
@@ -189,7 +189,8 @@ fn memory(probe: &dyn HardwareProbe, model: Option<&Path>) -> (MemoryReport, Che
     let mut check = Check {
         name: "memory",
         level: Level::Ok,
-        message: format!(
+        message: tr!(
+            "{} free out of {}: f32 up to ~{} parameters, bf16 ~{} (activations on top)",
             "{} libres sur {} : f32 jusqu'à ~{} paramètres, bf16 ~{} (activations en plus)",
             gib(ram.available_bytes),
             gib(ram.total_bytes),
@@ -205,7 +206,8 @@ fn memory(probe: &dyn HardwareProbe, model: Option<&Path>) -> (MemoryReport, Che
                     "bf16" => Level::Warn,
                     _ => Level::Fail,
                 };
-                check.message = format!(
+                check.message = tr!(
+                    "{}; {} needs {} in f32, {} in bf16 (margin included) -> {}",
                     "{} ; {} demande {} en f32, {} en bf16 (marge comprise) -> {}",
                     check.message,
                     path.display(),
@@ -213,15 +215,19 @@ fn memory(probe: &dyn HardwareProbe, model: Option<&Path>) -> (MemoryReport, Che
                     gib(fit.bf16_required_bytes),
                     match fit.dtype.as_str() {
                         "f32" => "f32".to_owned(),
-                        "bf16" => "bf16, repli lent (environ 2,5 fois)".into(),
-                        _ => "ne se charge pas".into(),
+                        "bf16" => crate::i18n::pick(
+                            "bf16, slow fallback (about 2.5 times)",
+                            "bf16, repli lent (environ 2,5 fois)"
+                        )
+                        .into(),
+                        _ => crate::i18n::pick("does not load", "ne se charge pas").into(),
                     }
                 );
                 report.model = Some(fit);
             }
             Err(e) => {
                 check.level = Level::Fail;
-                check.message = format!("{} : {e}", path.display());
+                check.message = tr!("{}: {e}", "{} : {e}", path.display());
             }
         }
     }
@@ -269,13 +275,25 @@ fn cpu(model: Option<&ModelFit>) -> (CpuReport, Check) {
     let cores = sysinfo::System::physical_core_count().ok();
     let threads = cores.unwrap_or_else(rayon::current_num_threads);
     let batch = model.and_then(|m| m.batch_size).map_or_else(
-        || "lots selon le modèle (--model)".to_owned(),
-        |b| format!("lots de {b} séquences au plus"),
+        || {
+            crate::i18n::pick(
+                "batches depending on the model (--model)",
+                "lots selon le modèle (--model)",
+            )
+            .to_owned()
+        },
+        |b| {
+            tr!(
+                "batches of {b} sequences at most",
+                "lots de {b} séquences au plus"
+            )
+        },
     );
     let check = Check {
         name: "cpu",
         level: Level::Ok,
-        message: format!(
+        message: tr!(
+            "{} physical cores: native generation on {threads} threads, {batch}",
             "{} cœurs physiques : génération native sur {threads} threads, {batch}",
             cores.map_or("?".to_owned(), |c| c.to_string())
         ),
@@ -302,7 +320,11 @@ fn cache(dir: Option<PathBuf>, clean: bool) -> (CacheReport, Check) {
         let check = Check {
             name: "cache",
             level: Level::Ok,
-            message: "cache des références désactivé : les références sont regénérées".into(),
+            message: crate::i18n::pick(
+                "reference cache disabled: the baselines are regenerated",
+                "cache des références désactivé : les références sont regénérées",
+            )
+            .into(),
         };
         return (report, check);
     };
@@ -318,7 +340,8 @@ fn cache(dir: Option<PathBuf>, clean: bool) -> (CacheReport, Check) {
     let check = Check {
         name: "cache",
         level: if stale > 0 { Level::Warn } else { Level::Ok },
-        message: format!(
+        message: tr!(
+            "{}: {} entries, {:.1} MiB, {} unreadable, {} stale{}",
             "{} : {} entrées, {:.1} Mio, {} illisibles, {} obsolètes{}",
             dir.display(),
             scan.entries,
@@ -326,9 +349,13 @@ fn cache(dir: Option<PathBuf>, clean: bool) -> (CacheReport, Check) {
             scan.corrupt.len(),
             scan.obsolete.len(),
             match (stale, removed) {
-                (_, r) if r > 0 => format!(" ({r} fichiers supprimés)"),
+                (_, r) if r > 0 => tr!(" ({r} files deleted)", " ({r} fichiers supprimés)"),
                 (0, _) => String::new(),
-                _ => " : --clean-cache les supprime".into(),
+                _ => crate::i18n::pick(
+                    ": --clean-cache deletes them",
+                    " : --clean-cache les supprime"
+                )
+                .into(),
             }
         ),
     };
@@ -424,14 +451,23 @@ fn wsl_output() -> Option<String> {
 
 fn down_advice(wsl_output: Option<&str>) -> String {
     match wsl_output.and_then(hipfire::wsl_vm_error) {
-        Some(code) => format!(
+        Some(code) => tr!(
+            "WSL2 does not start its virtual machine ({code}): check that CPU virtualization is \
+             enabled in the BIOS/UEFI (SVM Mode on AMD, VT-x on Intel), that the Windows \
+             hypervisor starts (bcdedit /set hypervisorlaunchtype auto as administrator) and \
+             restart Windows after enabling VirtualMachinePlatform; meanwhile, switch the \
+             inference engine to llama.cpp (Vulkan)",
             "WSL2 ne démarre pas sa machine virtuelle ({code}) : vérifiez que la virtualisation \
              du CPU est activée dans le BIOS/UEFI (SVM Mode sur AMD, VT-x sur Intel), que \
              l'hyperviseur Windows se lance (bcdedit /set hypervisorlaunchtype auto en \
              administrateur) et redémarrez Windows après l'activation de VirtualMachinePlatform ; \
              en attendant, passez le moteur d'inférence sur llama.cpp (Vulkan)"
         ),
-        None => "lance .\\start-hipfire.ps1 (ou corrige hipfire_url)".into(),
+        None => crate::i18n::pick(
+            "run .\\start-hipfire.ps1 (or fix hipfire_url)",
+            "lance .\\start-hipfire.ps1 (ou corrige hipfire_url)",
+        )
+        .into(),
     }
 }
 
@@ -466,11 +502,21 @@ fn hipfire_check(
         return None;
     }
     let mut report = empty_hipfire(url.clone(), configured);
-    let restart = "arrête le démon dans WSL puis relance .\\start-hipfire.ps1 (il ne relance pas \
-                   un démon qui répond encore)";
+    let restart = crate::i18n::pick(
+        "stop the daemon in WSL then run .\\start-hipfire.ps1 again (it does not \
+     restart a daemon that still answers)",
+        "arrête le démon dans WSL puis relance .\\start-hipfire.ps1 (il ne relance pas \
+                   un démon qui répond encore)",
+    );
     let Some(health) = health else {
         let advice = down_advice(wsl().as_deref());
-        return Some((report, fail(format!("{url} ne répond pas : {advice}"))));
+        return Some((
+            report,
+            fail(tr!(
+                "{url} does not answer: {advice}",
+                "{url} ne répond pas : {advice}"
+            )),
+        ));
     };
     report.up = true;
     report.status = health["status"].as_str().map(String::from);
@@ -489,64 +535,78 @@ fn hipfire_check(
         .metrics
         .get("uptime_seconds")
         .map_or(String::new(), |s| {
-            format!(", en route depuis {:.1} h", s / 3600.0)
+            tr!(", up for {:.1} h", ", en route depuis {:.1} h", s / 3600.0)
         });
     let failed = report.metrics.get("requests_failed_total").copied();
     let device = report.gpu_device.as_ref().map_or(String::new(), |d| {
-        format!(
+        tr!(
+            "; GPU {}: {:.1} GB of VRAM, HIP {}",
             " ; GPU {} : {:.1} Go de VRAM, HIP {}",
-            d.arch, d.vram_gb, d.hip
+            d.arch,
+            d.vram_gb,
+            d.hip
         )
     });
-    let up = format!(
+    let up = tr!(
+        "{url} answers ({}{uptime}{}){device}",
         "{url} répond ({}{uptime}{}){device}",
         report.status.as_deref().unwrap_or("?"),
-        failed.map_or(String::new(), |f| format!(", {f} requêtes en échec"))
+        failed.map_or(String::new(), |f| tr!(
+            ", {f} failed requests",
+            ", {f} requêtes en échec"
+        ))
     );
-    let check = match &report.gpu_memory {
-        Some(g) if g.total_mb == 0 => fail(format!(
+    let check =
+        match &report.gpu_memory {
+            Some(g) if g.total_mb == 0 => fail(tr!(
+            "{up}; GPU {}: {} MB free out of {} MB at the last load: daemon stuck without a GPU, \
+             every load fails; {restart}",
             "{up} ; GPU {} : {} Mo libres sur {} Mo au dernier chargement : démon figé, sans \
              GPU, tout chargement échoue ; {restart}",
             g.gpu, g.free_mb, g.total_mb
         )),
-        Some(g) if g.free_mb == 0 => Check {
-            name: "hipfire",
-            level: Level::Warn,
-            message: format!(
-                "{up} ; GPU {} : mémoire pleine au dernier chargement (0 Mo libres sur {} Mo)",
-                g.gpu, g.total_mb
-            ),
-        },
-        Some(g) => Check {
-            name: "hipfire",
-            level: Level::Ok,
-            message: format!(
-                "{up} ; GPU {} : {} Mo libres sur {} Mo au dernier chargement",
-                g.gpu, g.free_mb, g.total_mb
-            ),
-        },
-        // The startup line names the GPU: free memory is only written by a load.
-        None if report.gpu_device.is_some() => Check {
-            name: "hipfire",
-            level: Level::Ok,
-            message: up,
-        },
-        None => Check {
-            name: "hipfire",
-            level: Level::Warn,
-            message: format!(
-                "{up} ; mémoire GPU inconnue : hipfire ne l'écrit que dans son log au \
+            Some(g) if g.free_mb == 0 => Check {
+                name: "hipfire",
+                level: Level::Warn,
+                message: tr!(
+                    "{up}; GPU {}: memory full at the last load (0 MB free out of {} MB)",
+                    "{up} ; GPU {} : mémoire pleine au dernier chargement (0 Mo libres sur {} Mo)",
+                    g.gpu,
+                    g.total_mb
+                ),
+            },
+            Some(g) => Check {
+                name: "hipfire",
+                level: Level::Ok,
+                message: tr!(
+                    "{up}; GPU {}: {} MB free out of {} MB at the last load",
+                    "{up} ; GPU {} : {} Mo libres sur {} Mo au dernier chargement",
+                    g.gpu,
+                    g.free_mb,
+                    g.total_mb
+                ),
+            },
+            // The startup line names the GPU: free memory is only written by a load.
+            None if report.gpu_device.is_some() => Check {
+                name: "hipfire",
+                level: Level::Ok,
+                message: up,
+            },
+            None => Check {
+                name: "hipfire",
+                level: Level::Warn,
+                message: tr!(
+                    "{up}; GPU memory unknown: hipfire only writes it in its log when it loads a \
+                 model ({}, --hipfire-log for another one)",
+                    "{up} ; mémoire GPU inconnue : hipfire ne l'écrit que dans son log au \
                  chargement d'un modèle ({}, --hipfire-log pour un autre)",
-                report
-                    .log
-                    .as_ref()
-                    .map_or("log introuvable".to_owned(), |p| format!(
-                        "aucune ligne GPU dans {}",
-                        p.display()
-                    ))
-            ),
-        },
-    };
+                    report.log.as_ref().map_or(
+                        crate::i18n::pick("log not found", "log introuvable").to_owned(),
+                        |p| tr!("no GPU line in {}", "aucune ligne GPU dans {}", p.display())
+                    )
+                ),
+            },
+        };
     Some((report, check))
 }
 
@@ -602,8 +662,8 @@ pub fn core_doctor(
     };
     let mark = |level: Level| match level {
         Level::Ok => "ok",
-        Level::Warn => "attention",
-        Level::Fail => "échec",
+        Level::Warn => crate::i18n::pick("warning", "attention"),
+        Level::Fail => crate::i18n::pick("failed", "échec"),
     };
     let mut lines = vec![format!(
         "{} {}",
@@ -611,8 +671,8 @@ pub fn core_doctor(
         crate::ui::metric(
             ui,
             match report.ready {
-                true => "prêt",
-                false => "pas prêt",
+                true => crate::i18n::pick("ready", "prêt"),
+                false => crate::i18n::pick("not ready", "pas prêt"),
             }
         )
     )];
@@ -797,12 +857,12 @@ mod tests {
             "{}",
             check.message
         );
-        assert!(check.message.contains("démon figé"), "{}", check.message);
+        assert!(check.message.contains("daemon stuck"), "{}", check.message);
 
         // No GPU line: unknown, said as such.
         let (_, check) = hipfire_with("qwen2: loading token_embd...\n", port);
         assert_eq!(check.level, Level::Warn);
-        assert!(check.message.contains("mémoire GPU inconnue"));
+        assert!(check.message.contains("GPU memory unknown"));
     }
 
     /// The device line of the RX 7600 XT daemon's `hipfire-serve.log` (hipfire 0.4.6, ROCm
@@ -826,7 +886,7 @@ mod tests {
         assert_eq!(report.gpu_device, Some(device));
         assert_eq!(report.gpu_memory, None);
         assert_eq!(check.level, Level::Ok, "{}", check.message);
-        for part in ["gfx1100", "17.1 Go de VRAM", "HIP 7.2"] {
+        for part in ["gfx1100", "17.1 GB of VRAM", "HIP 7.2"] {
             assert!(check.message.contains(part), "{part}: {}", check.message);
         }
         let json = serde_json::to_value(&report).unwrap();
@@ -876,7 +936,7 @@ mod tests {
         let (report, check) = hipfire_check(&req, &BackendConfig::default(), || None).unwrap();
         assert!(!report.up);
         assert_eq!(check.level, Level::Fail);
-        assert!(check.message.contains("ne répond pas"));
+        assert!(check.message.contains("does not answer"));
         assert!(check.message.contains("start-hipfire.ps1"));
         let hcs = || {
             Some(String::from(
@@ -899,7 +959,7 @@ mod tests {
             ..DoctorRequest::default()
         };
         let (_, check) = hipfire_check(&remote, &BackendConfig::default(), || None).unwrap();
-        assert!(check.message.contains("boucle locale"));
+        assert!(check.message.contains("loopback"));
         // Neither configured nor answering on a free port: no hipfire section.
         let user = BackendConfig {
             hipfire_url: None,

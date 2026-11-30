@@ -67,7 +67,7 @@ pub struct WeightCache {
 }
 
 fn weights_error(file: &std::path::Path, e: impl std::fmt::Display) -> ExtractError {
-    ExtractError::Weights(format!("{} : {e}", file.display()))
+    ExtractError::Weights(tr!("{}: {e}", "{} : {e}", file.display()))
 }
 
 fn stamps(files: &[PathBuf]) -> Result<Vec<Stamp>> {

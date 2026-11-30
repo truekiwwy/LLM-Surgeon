@@ -30,24 +30,22 @@ pub mod qr;
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum LinalgError {
-    #[error("dimension {n} au-delà de la limite {max} de Jacobi")]
+    #[error("{}", tr!("dimension {n} beyond the Jacobi limit {max}", "dimension {n} au-delà de la limite {max} de Jacobi"))]
     TooLarge { n: usize, max: usize },
 
-    #[error("dimensions incohérentes : {0}")]
+    #[error("{}", tr!("inconsistent dimensions: {0}", "dimensions incohérentes : {0}", .0))]
     Shape(String),
 
-    #[error("valeur non finie (NaN ou Inf) dans la matrice d'entrée")]
+    #[error("{}", tr!("non-finite value (NaN or Inf) in the input matrix", "valeur non finie (NaN ou Inf) dans la matrice d'entrée"))]
     NonFinite,
 
-    #[error(
-        "Jacobi n'a pas convergé en {sweeps} balayages (hors-diagonale relative {residual:e})"
-    )]
+    #[error("{}", tr!("Jacobi did not converge in {sweeps} sweeps (relative off-diagonal {residual:e})", "Jacobi n'a pas convergé en {sweeps} balayages (hors-diagonale relative {residual:e})"))]
     NoConvergence { sweeps: usize, residual: f64 },
 
-    #[error("matrice non définie positive (pivot {index} = {pivot:e})")]
+    #[error("{}", tr!("matrix not positive definite (pivot {index} = {pivot:e})", "matrice non définie positive (pivot {index} = {pivot:e})"))]
     NotPositiveDefinite { index: usize, pivot: f64 },
 
-    #[error("matrice mal conditionnée : κ ≈ {kappa:e} > {limit:e}")]
+    #[error("{}", tr!("ill-conditioned matrix: κ ≈ {kappa:e} > {limit:e}", "matrice mal conditionnée : κ ≈ {kappa:e} > {limit:e}"))]
     IllConditioned { kappa: f64, limit: f64 },
 }
 

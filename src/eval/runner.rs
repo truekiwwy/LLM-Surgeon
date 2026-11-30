@@ -77,7 +77,9 @@ pub fn run_eval(
 ) -> Result<EvalReport> {
     // An empty run would be "Healthy" and could export an untested model.
     if prompts.is_empty() {
-        return Err(EvalError::InvalidConfig("aucun prompt à évaluer".into()));
+        return Err(EvalError::InvalidConfig(
+            crate::i18n::pick("no prompt to evaluate", "aucun prompt à évaluer").into(),
+        ));
     }
     let mut detector = LoopDetector::new(cfg.loop_cfg.clone());
     let mut results = Vec::with_capacity(prompts.len());
@@ -155,12 +157,18 @@ fn check_expectations(prompt: &EvalPrompt, text: &str) -> PromptStatus {
     let mut problems = Vec::new();
     for needle in prompt.expect_contains.iter().flatten() {
         if !haystack.contains(&needle.to_lowercase()) {
-            problems.push(format!("attendu « {needle} » absent"));
+            problems.push(tr!(
+                "expected \"{needle}\" missing",
+                "attendu « {needle} » absent"
+            ));
         }
     }
     for needle in prompt.expect_not_contains.iter().flatten() {
         if haystack.contains(&needle.to_lowercase()) {
-            problems.push(format!("interdit « {needle} » présent"));
+            problems.push(tr!(
+                "forbidden \"{needle}\" present",
+                "interdit « {needle} » présent"
+            ));
         }
     }
     if problems.is_empty() {
@@ -280,13 +288,13 @@ mod tests {
         assert_eq!(
             r.results[1].status,
             PromptStatus::ExpectationFailed {
-                details: "attendu « Lyon » absent".into()
+                details: "expected \"Lyon\" missing".into()
             }
         );
         assert_eq!(
             r.results[2].status,
             PromptStatus::ExpectationFailed {
-                details: "interdit « CAPITALE » présent".into()
+                details: "forbidden \"CAPITALE\" present".into()
             }
         );
         assert_eq!(r.results[0].output_excerpt, HEALTHY);

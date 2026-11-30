@@ -47,7 +47,8 @@ fn offdiag_norm(a: &[f64], n: usize) -> f64 {
 /// from rounding is accepted.
 pub fn symmetric_eigen(a: &[f64], n: usize) -> Result<Eigen> {
     if a.len() != n * n {
-        return Err(LinalgError::Shape(format!(
+        return Err(LinalgError::Shape(tr!(
+            "{} values for a {n}×{n} matrix",
             "{} valeurs pour une matrice {n}×{n}",
             a.len()
         )));

@@ -233,7 +233,7 @@ fn the_native_load_logs_its_dtype_and_batching() {
     assert!(output.status.success(), "{output:?}");
     // Logs on stderr, the report alone on stdout.
     let log = String::from_utf8_lossy(&output.stderr);
-    assert!(log.contains("dtype f32 (auto) : RAM libre"), "{log}");
+    assert!(log.contains("dtype f32 (auto): free RAM"), "{log}");
     assert!(log.contains("native generation: batches of"), "{log}");
     assert!(!String::from_utf8_lossy(&output.stdout).contains("[INFO]"));
     // With --batch-size, what was asked: no automatic batching to report.

@@ -9,9 +9,12 @@ use crate::engine::stats::TensorStats;
 use crate::tui::theme::Theme;
 
 pub fn alert_text(stats: &TensorStats) -> String {
-    format!(
+    tr!(
+        "⚠ NaN/Inf DETECTED: {} NaN · {} +Inf · {} -Inf",
         "⚠ NaN/Inf DÉTECTÉ : {} NaN · {} +Inf · {} -Inf",
-        stats.nan, stats.pos_inf, stats.neg_inf
+        stats.nan,
+        stats.pos_inf,
+        stats.neg_inf
     )
 }
 

@@ -95,15 +95,25 @@ pub trait RowSource: Sync {
 pub fn rsvd(a: &dyn RowSource, p: &RsvdParams, cancel: &AtomicBool) -> Result<Rsvd> {
     let (m, n) = (a.rows(), a.cols());
     if p.rank == 0 {
-        return Err(SurgeryError::Usage("rsvd : rank must be at least 1".into()));
+        return Err(SurgeryError::Usage(
+            crate::i18n::pick(
+                "rsvd: rank must be at least 1",
+                "rsvd : rank must be at least 1",
+            )
+            .into(),
+        ));
     }
     if m == 0 || n == 0 {
-        return Err(SurgeryError::Usage(format!("rsvd : empty matrix {m}x{n}")));
+        return Err(SurgeryError::Usage(tr!(
+            "rsvd: empty matrix {m}x{n}",
+            "rsvd : empty matrix {m}x{n}"
+        )));
     }
     let r = p.rank.min(m).min(n);
     let k = r.saturating_add(p.oversample).min(m).min(n);
     if k > MAX_N {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "rsvd: rank + oversample = {k} exceeds {MAX_N}",
             "rsvd : rank + oversample = {k} exceeds {MAX_N}"
         )));
     }
@@ -167,7 +177,11 @@ pub fn rsvd(a: &dyn RowSource, p: &RsvdParams, cancel: &AtomicBool) -> Result<Rs
         .collect();
     if parts.iter().any(|c| !c.sigma.is_finite()) {
         return Err(SurgeryError::Failed(
-            "rsvd : non finite singular value".into(),
+            crate::i18n::pick(
+                "rsvd: non-finite singular value",
+                "rsvd : non finite singular value",
+            )
+            .into(),
         ));
     }
     parts.sort_by(|x, y| y.sigma.total_cmp(&x.sigma));
@@ -197,7 +211,11 @@ pub fn rsvd(a: &dyn RowSource, p: &RsvdParams, cancel: &AtomicBool) -> Result<Rs
         if live {
             if c.sigma > f64::from(f32::MAX) {
                 return Err(SurgeryError::Failed(
-                    "rsvd : valeur singulière hors de la plage f32".into(),
+                    crate::i18n::pick(
+                        "rsvd: singular value outside the f32 range",
+                        "rsvd : valeur singulière hors de la plage f32",
+                    )
+                    .into(),
                 ));
             }
             s[t] = c.sigma as f32;
@@ -233,7 +251,7 @@ struct Component {
 }
 
 fn numeric(e: LinalgError) -> SurgeryError {
-    SurgeryError::Failed(format!("rsvd : {e}"))
+    SurgeryError::Failed(tr!("rsvd: {e}", "rsvd : {e}"))
 }
 
 fn orthonormalize(a: &mut [f64], rows: usize, cols: usize) -> Result<()> {
@@ -281,7 +299,8 @@ impl Streamer<'_> {
                 .a
                 .read_rows(row0 + filled, &mut buf[filled * self.n..])?;
             if got == 0 || got > rows - filled {
-                return Err(SurgeryError::Failed(format!(
+                return Err(SurgeryError::Failed(tr!(
+                    "rsvd: source returned {got} rows at row {}",
                     "rsvd : source returned {got} rows at row {}",
                     row0 + filled
                 )));
@@ -289,7 +308,8 @@ impl Streamer<'_> {
             filled += got;
         }
         if !buf.iter().all(|x| x.is_finite()) {
-            return Err(SurgeryError::Failed(format!(
+            return Err(SurgeryError::Failed(tr!(
+                "rsvd: non-finite value in rows {row0}..{}",
                 "rsvd : non finite value in rows {row0}..{}",
                 row0 + rows
             )));

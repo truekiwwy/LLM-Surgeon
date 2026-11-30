@@ -29,7 +29,7 @@ pub fn run(
     err: &mut dyn Write,
 ) -> i32 {
     if let Some(message) = missing_inputs(args) {
-        let _ = writeln!(err, "erreur : {message}");
+        let _ = trwln!(err, "error: {message}", "erreur : {message}");
         return exit::INVALID_INPUT;
     }
     let size = match args.snapshot {
@@ -37,10 +37,12 @@ pub fn run(
         false => (0, 0),
     };
     let prepared = load(args, theme, size).and_then(|(mut app, provider)| {
-        let vector = app
-            .vector
-            .as_ref()
-            .ok_or_else(|| TuiError::InvalidArgument("--preview nécessite --vector".into()))?;
+        let vector = app.vector.as_ref().ok_or_else(|| {
+            TuiError::InvalidArgument(
+                crate::i18n::pick("--preview needs --vector", "--preview nécessite --vector")
+                    .into(),
+            )
+        })?;
         let launch = super::prepare(args, vector, &*deps.probe, Arc::new(SystemClock::new()))?;
         app.preview = Some(launch.state);
         app.tab = Tab::Preview;
@@ -91,8 +93,10 @@ fn interactive(
     let tty =
         deps.ui.err_is_tty && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     if !tty {
-        let _ = writeln!(
+        let _ = trwln!(
             err,
+            "error: `surgeon tui` needs an interactive terminal; use --snapshot for a text \
+             rendering",
             "erreur : `surgeon tui` nécessite un terminal interactif ; utilisez --snapshot pour un rendu texte"
         );
         return EXIT_NOT_INTERACTIVE;
@@ -101,8 +105,9 @@ fn interactive(
         Ok(Ok(())) => exit::OK,
         Ok(Err(e)) => crate::tui::report(err, &e),
         Err(payload) => {
-            let _ = writeln!(
+            let _ = trwln!(
                 err,
+                "internal error: {}",
                 "erreur interne : {}",
                 crate::app::panic_message(payload.as_ref())
             );

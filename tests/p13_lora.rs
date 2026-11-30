@@ -477,7 +477,7 @@ fn orphan_keys_are_all_listed() {
     );
     let text = err_text(merge(&request(&f.model, &lora)).0);
     assert!(
-        text.contains(&format!("{V}.lora_B.weight : lora_A absent")),
+        text.contains(&format!("{V}.lora_B.weight: lora_A missing")),
         "{text}"
     );
     assert!(text.contains("norm.bias"), "{text}");
@@ -489,7 +489,7 @@ fn orphan_keys_are_all_listed() {
     );
     let text = err_text(merge(&request(&f.model, &lora)).0);
     assert!(
-        text.contains("gate_proj.weight") && text.contains("absent du modèle"),
+        text.contains("gate_proj.weight") && text.contains("missing from the model"),
         "{text}"
     );
 }
@@ -512,7 +512,7 @@ fn shape_rank_and_dtype_errors_are_listed_and_nothing_is_written() {
         "{text}"
     );
     assert!(
-        text.contains(&format!("{V}.weight")) && text.contains("rang 3"),
+        text.contains(&format!("{V}.weight")) && text.contains("rank 3"),
         "{text}"
     );
     assert_eq!(std::fs::read(&f.model).unwrap(), before);
@@ -531,7 +531,7 @@ fn shape_rank_and_dtype_errors_are_listed_and_nothing_is_written() {
         2,
     );
     let lora = write_adapter(f.dir.path(), &[&a, &b], Some(&config(8.0, 4, "")));
-    assert!(err_text(merge(&request(&f.model, &lora)).0).contains("rangs incohérents"));
+    assert!(err_text(merge(&request(&f.model, &lora)).0).contains("inconsistent ranks"));
 
     // Unsupported target dtype.
     let g = fixture("F32");
@@ -564,7 +564,7 @@ fn non_finite_adapter_values_are_refused() {
     let lora = write_adapter(f.dir.path(), &[&qa, &qb], Some(&config(8.0, 4, "")));
     let before = std::fs::read(&f.model).unwrap();
     let text = err_text(merge(&request(&f.model, &lora)).0);
-    assert!(text.contains("non finie"), "{text}");
+    assert!(text.contains("non-finite"), "{text}");
     assert_eq!(std::fs::read(&f.model).unwrap(), before);
 }
 
@@ -976,14 +976,14 @@ fn extract_lists_layout_differences_and_empty_selections() {
     args.patched = Some(other);
     let text = err_text_x(extract(&args));
     assert!(
-        text.contains(&format!("{V}.weight : absent de --patched")),
+        text.contains(&format!("{V}.weight: missing from --patched")),
         "{text}"
     );
     assert!(
         text.contains(&format!("{Q}.weight")) && text.contains("[12, 10]"),
         "{text}"
     );
-    assert!(text.contains("extra.weight : absent de --base"), "{text}");
+    assert!(text.contains("extra.weight: missing from --base"), "{text}");
     assert!(!out.exists());
 
     let mut args = extract_args(&p, &out, 2, FactorDtype::F32);

@@ -23,7 +23,8 @@ impl Cholesky {
     /// Factors `a` (row-major N×N, only the lower triangle is read).
     pub fn factor(a: &[f64], n: usize) -> Result<Self> {
         if a.len() != n * n || n == 0 {
-            return Err(LinalgError::Shape(format!(
+            return Err(LinalgError::Shape(tr!(
+                "{} values for a {n}×{n} matrix",
                 "{} valeurs pour une matrice {n}×{n}",
                 a.len()
             )));

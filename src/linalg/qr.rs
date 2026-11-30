@@ -16,7 +16,8 @@ pub const DEPENDENT_REL_TOL: f64 = 1e-10;
 /// `cols <= rows`). Returns how many columns were dependent and had to be replaced.
 pub fn orthonormalize_columns(a: &mut [f64], rows: usize, cols: usize) -> Result<usize> {
     if a.len() != rows * cols || cols > rows {
-        return Err(LinalgError::Shape(format!(
+        return Err(LinalgError::Shape(tr!(
+            "{} values for {cols} orthonormal columns of length {rows}",
             "{} valeurs pour {cols} colonnes orthonormales de longueur {rows}",
             a.len()
         )));

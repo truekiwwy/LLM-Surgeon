@@ -375,7 +375,10 @@ fn verify_base_strict_refuses_before_any_write() {
     req.verify_base = VerifyBase::Strict;
     let (result, guard) = apply(&req);
     let err = result.unwrap_err().to_string();
-    assert!(err.contains("w") && err.contains("base du patch"), "{err}");
+    assert!(
+        err.contains("w") && err.contains("base of the patch"),
+        "{err}"
+    );
     assert_eq!(read_tensor(&model, "w"), other.bytes());
     assert_eq!((guard.commits, guard.rollbacks), (0, 0));
 }
@@ -503,10 +506,10 @@ fn inconsistent_tensors_are_listed_and_nothing_is_written() {
     let err = result.unwrap_err();
     assert!(matches!(err, SurgeryError::Usage(_)), "{err}");
     let msg = err.to_string();
-    for needle in ["3 tenseur", "shape", "dtype", "ghost", "absent"] {
+    for needle in ["3 tensor", "shape", "dtype", "ghost", "missing"] {
         assert!(msg.contains(needle), "{needle} missing from: {msg}");
     }
-    assert!(!msg.contains("ok :"));
+    assert!(!msg.contains("ok:"));
     assert_eq!(std::fs::read(&model).unwrap(), before);
     assert_eq!((guard.commits, guard.rollbacks), (0, 0));
 }
@@ -881,7 +884,7 @@ fn cli_warns_that_gguf_and_io_options_are_ignored_for_a_surgery_patch() {
     assert!(
         warnings
             .iter()
-            .any(|w| w.as_str().is_some_and(|w| w.contains("ignorées"))),
+            .any(|w| w.as_str().is_some_and(|w| w.contains("ignored"))),
         "{warnings:?}"
     );
 }

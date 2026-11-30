@@ -153,7 +153,7 @@ fn the_engine_refuses_bad_method_outputs_and_writes_nothing() {
         match faulty {
             Faulty::Cancelled => assert!(matches!(err, ExtractError::Cancelled)),
             _ => assert!(
-                matches!(&err, ExtractError::Compute(m) if m.starts_with("sortie de la méthode invalide")),
+                matches!(&err, ExtractError::Compute(m) if m.starts_with("invalid method output")),
                 "{err}"
             ),
         }

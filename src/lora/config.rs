@@ -31,9 +31,10 @@ impl AdapterConfig {
     pub fn load(path: &Path) -> Result<Self> {
         // A missing or unreadable config is a usage error (exit 2), like an invalid one.
         let text = std::fs::read_to_string(path)
-            .map_err(|e| SurgeryError::Usage(format!("{} : {e}", path.display())))?;
+            .map_err(|e| SurgeryError::Usage(tr!("{}: {e}", "{} : {e}", path.display())))?;
         serde_json::from_str(&text).map_err(|e| {
-            SurgeryError::Usage(format!(
+            SurgeryError::Usage(tr!(
+                "{}: invalid adapter_config.json ({e})",
                 "{} : adapter_config.json invalide ({e})",
                 path.display()
             ))
@@ -49,20 +50,33 @@ impl AdapterConfig {
         };
         let mut refused = Vec::new();
         if self.use_dora {
-            refused.push("use_dora : DoRA n'est pas supporté");
+            refused.push(crate::i18n::pick(
+                "use_dora: DoRA is not supported",
+                "use_dora : DoRA n'est pas supporté",
+            ));
         }
         if self.fan_in_fan_out {
-            refused.push("fan_in_fan_out : true n'est pas supporté (poids transposés)");
+            refused.push(crate::i18n::pick(
+                "fan_in_fan_out: true is not supported (transposed weights)",
+                "fan_in_fan_out : true n'est pas supporté (poids transposés)",
+            ));
         }
         if non_empty(&self.rank_pattern) {
-            refused.push("rank_pattern non vide : rangs par module non supportés");
+            refused.push(crate::i18n::pick(
+                "non-empty rank_pattern: per-module ranks not supported",
+                "rank_pattern non vide : rangs par module non supportés",
+            ));
         }
         if non_empty(&self.alpha_pattern) {
-            refused.push("alpha_pattern non vide : alpha par module non supporté");
+            refused.push(crate::i18n::pick(
+                "non-empty alpha_pattern: per-module alpha not supported",
+                "alpha_pattern non vide : alpha par module non supporté",
+            ));
         }
         match refused.is_empty() {
             true => Ok(()),
-            false => Err(SurgeryError::Usage(format!(
+            false => Err(SurgeryError::Usage(tr!(
+                "unsupported adapter:\n  - {}",
                 "adapter non supporté :\n  - {}",
                 refused.join("\n  - ")
             ))),

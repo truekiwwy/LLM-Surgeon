@@ -63,7 +63,8 @@ pub fn gram_rank_tolerance(n: usize, d: usize) -> f64 {
 
 pub fn thin_svd(x: &[f64], n: usize, d: usize) -> Result<ThinSvd> {
     if x.len() != n * d || n == 0 || d == 0 {
-        return Err(LinalgError::Shape(format!(
+        return Err(LinalgError::Shape(tr!(
+            "{} values for a {n}×{d} matrix",
             "{} valeurs pour une matrice {n}×{d}",
             x.len()
         )));

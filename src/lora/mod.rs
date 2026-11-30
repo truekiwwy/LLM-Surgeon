@@ -37,11 +37,15 @@ pub fn core_lora(args: &LoraArgs, deps: &AppDeps, sink: &mut dyn ProgressSink) -
 
 /// Decodes little-endian `bytes` of `dtype` (BF16, F16, F32) into `out`.
 pub(crate) fn decode_into(dtype: &DType, bytes: &[u8], out: &mut [f32]) -> Result<()> {
-    let elem = dtype
-        .size_of()
-        .ok_or_else(|| SurgeryError::Usage(format!("dtype {dtype} non supporté")))?;
+    let elem = dtype.size_of().ok_or_else(|| {
+        SurgeryError::Usage(tr!(
+            "unsupported dtype {dtype}",
+            "dtype {dtype} non supporté"
+        ))
+    })?;
     if bytes.len() != out.len() * elem {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "{} bytes for {} {dtype} elements",
             "{} octets pour {} éléments {dtype}",
             bytes.len(),
             out.len()

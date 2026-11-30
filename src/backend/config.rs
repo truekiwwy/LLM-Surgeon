@@ -31,45 +31,51 @@ pub const CONFIG_PATH_ENV: &str = "WEIGHT_SURGEON_CONFIG";
 pub struct BackendConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "native (CPU, Rust pur), mistralrs (mistral.rs : SafeTensors direct, GPU selon le build), llama-server (llama.cpp : GPU Vulkan, CUDA, Metal) ou hipfire (AMD HIP)."
+        description = "native (CPU, pure Rust), mistralrs (mistral.rs: SafeTensors directly, GPU \
+         depending on the build), llama-server (llama.cpp: GPU Vulkan, CUDA, Metal) or hipfire \
+         (AMD HIP)."
     )]
     pub backend: Option<Backend>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "llama-server : couches déchargées sur le GPU (-ngl) ; 99 : toutes.")]
+    #[schemars(description = "llama-server: layers offloaded to the GPU (-ngl); 99: all of them.")]
     pub gpu_layers: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "Serveurs GPU : requêtes simultanées (slots, --max-seqs).")]
+    #[schemars(description = "GPU servers: concurrent requests (slots, --max-seqs).")]
     pub batch_size: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "Dossier de llama.cpp (llama-server, convertisseur éventuel).")]
+    #[schemars(description = "llama.cpp folder (llama-server, converter if any).")]
     pub llama_cpp_dir: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "Dossier de mistral.rs (mistralrs-server ou mistralrs).")]
+    #[schemars(description = "mistral.rs folder (mistralrs-server or mistralrs).")]
     pub mistralrs_dir: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "Binaire mistral.rs (prioritaire sur mistralrs_dir et le PATH).")]
+    #[schemars(
+        description = "mistral.rs binary (takes precedence over mistralrs_dir and the \
+     PATH)."
+    )]
     pub mistralrs_bin: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Binaire hipfire.")]
     pub hipfire_bin: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Démon hipfire déjà lancé, en boucle locale : http://127.0.0.1:<port>."
+        description = "hipfire daemon already running, on loopback: http://127.0.0.1:<port>."
     )]
     pub hipfire_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Type des matrices du GGUF temporaire : f16 (défaut) ou f32 (sans perte depuis bf16)."
+        description = "Matrix type of the temporary GGUF: f16 (default) or f32 (lossless from \
+         bf16)."
     )]
     pub gguf_dtype: Option<WeightType>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(
-        description = "Dossier des modèles : surgeon-gui le donne en lecture seule à ses agents."
-    )]
+    #[schemars(description = "Models folder: surgeon-gui gives it read-only to its agents.")]
     pub models_dir: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "hipfire : auto (défaut) requantifie, avant un bench ou un pipeline, un dossier SafeTensors sans alias ws-<dossier>-<sha8> pour ses poids actuels ; off refuse une copie de travail."
+        description = "hipfire: auto (default) requantizes, before a bench or a pipeline, a \
+         SafeTensors folder without a ws-<folder>-<sha8> alias for its current weights; off \
+         refuses a working copy."
     )]
     pub hipfire_requantize: Option<Requantize>,
 }
@@ -189,15 +195,15 @@ pub fn models_dir() -> Option<PathBuf> {
 /// A user file; absent, it is the empty configuration.
 pub fn load_from(path: &Path) -> Result<BackendConfig, String> {
     match std::fs::read_to_string(path) {
-        Ok(text) => parse_toml(&text).map_err(|e| format!("{} : {e}", path.display())),
+        Ok(text) => parse_toml(&text).map_err(|e| tr!("{}: {e}", "{} : {e}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BackendConfig::default()),
-        Err(e) => Err(format!("{} : {e}", path.display())),
+        Err(e) => Err(tr!("{}: {e}", "{} : {e}", path.display())),
     }
 }
 
 /// Writes the user file, creating its folder.
 pub fn save_to(path: &Path, config: &BackendConfig) -> Result<(), String> {
-    let fail = |e: std::io::Error| format!("{} : {e}", path.display());
+    let fail = |e: std::io::Error| tr!("{}: {e}", "{} : {e}", path.display());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(fail)?;
     }
@@ -215,10 +221,12 @@ fn parse_value(raw: &str) -> Result<Value, String> {
     let raw = raw.trim();
     let Some(quote) = raw.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
         let digits = raw.split('#').next().unwrap_or_default().trim();
-        return digits
-            .parse()
-            .map(Value::Number)
-            .map_err(|_| format!("valeur « {raw} » : texte entre guillemets ou entier attendu"));
+        return digits.parse().map(Value::Number).map_err(|_| {
+            tr!(
+                "value \"{raw}\": quoted text or integer expected",
+                "valeur « {raw} » : texte entre guillemets ou entier attendu"
+            )
+        });
     };
     let mut text = String::new();
     let mut chars = raw[1..].chars();
@@ -228,19 +236,28 @@ fn parse_value(raw: &str) -> Result<Value, String> {
                 let rest = chars.as_str().trim();
                 return match rest.is_empty() || rest.starts_with('#') {
                     true => Ok(Value::Text(text)),
-                    false => Err(format!("texte après la valeur : « {rest} »")),
+                    false => Err(tr!(
+                        "text after the value: \"{rest}\"",
+                        "texte après la valeur : « {rest} »"
+                    )),
                 };
             }
             ('\\', '"') => text.push(match chars.next() {
                 Some('n') => '\n',
                 Some('t') => '\t',
                 Some(e @ ('\\' | '"')) => e,
-                other => return Err(format!("échappement \\{} inconnu", other.unwrap_or(' '))),
+                other => {
+                    return Err(tr!(
+                        "unknown escape \\{}",
+                        "échappement \\{} inconnu",
+                        other.unwrap_or(' ')
+                    ))
+                }
             }),
             (c, _) => text.push(c),
         }
     }
-    Err("guillemet fermant absent".into())
+    Err(crate::i18n::pick("closing quote missing", "guillemet fermant absent").into())
 }
 
 pub fn parse_toml(text: &str) -> Result<BackendConfig, String> {
@@ -250,40 +267,55 @@ pub fn parse_toml(text: &str) -> Result<BackendConfig, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let at = |e: String| format!("ligne {} : {e}", index + 1);
-        let (key, value) = line
-            .split_once('=')
-            .ok_or_else(|| at("« clé = valeur » attendu".into()))?;
+        let at = |e: String| tr!("line {}: {e}", "ligne {} : {e}", index + 1);
+        let (key, value) = line.split_once('=').ok_or_else(|| {
+            at(crate::i18n::pick("\"key = value\" expected", "« clé = valeur » attendu").into())
+        })?;
         let value = parse_value(value).map_err(at)?;
         let text = |v: Value| match v {
             Value::Text(t) => Ok(t),
-            Value::Number(_) => Err(at(format!("{} attend un texte", key.trim()))),
+            Value::Number(_) => Err(at(tr!(
+                "{} expects a text",
+                "{} attend un texte",
+                key.trim()
+            ))),
         };
         let number = |v: Value| match v {
             Value::Number(n) => Ok(n),
-            Value::Text(_) => Err(at(format!("{} attend un entier", key.trim()))),
+            Value::Text(_) => Err(at(tr!(
+                "{} expects an integer",
+                "{} attend un entier",
+                key.trim()
+            ))),
         };
         match key.trim() {
             "default_backend" | "backend" => {
                 let name = text(value)?;
-                config.backend = Some(
-                    Backend::from_str(&name, true)
-                        .map_err(|_| at(format!("backend « {name} » inconnu")))?,
-                );
+                config.backend = Some(Backend::from_str(&name, true).map_err(|_| {
+                    at(tr!(
+                        "unknown backend \"{name}\"",
+                        "backend « {name} » inconnu"
+                    ))
+                })?);
             }
             "gguf_dtype" => {
                 let name = text(value)?;
-                config.gguf_dtype = Some(
-                    WeightType::from_str(&name, true)
-                        .map_err(|_| at(format!("gguf_dtype « {name} » : f16 ou f32")))?,
-                );
+                config.gguf_dtype = Some(WeightType::from_str(&name, true).map_err(|_| {
+                    at(tr!(
+                        "gguf_dtype \"{name}\": f16 or f32",
+                        "gguf_dtype « {name} » : f16 ou f32"
+                    ))
+                })?);
             }
             "hipfire_requantize" => {
                 let name = text(value)?;
-                config.hipfire_requantize = Some(
-                    Requantize::from_str(&name, true)
-                        .map_err(|_| at(format!("hipfire_requantize « {name} » : auto ou off")))?,
-                );
+                config.hipfire_requantize =
+                    Some(Requantize::from_str(&name, true).map_err(|_| {
+                        at(tr!(
+                            "hipfire_requantize \"{name}\": auto or off",
+                            "hipfire_requantize « {name} » : auto ou off"
+                        ))
+                    })?);
             }
             "llama_cpp_dir" => config.llama_cpp_dir = Some(text(value)?.into()),
             "mistralrs_dir" => config.mistralrs_dir = Some(text(value)?.into()),
@@ -292,18 +324,21 @@ pub fn parse_toml(text: &str) -> Result<BackendConfig, String> {
             "models_dir" => config.models_dir = Some(text(value)?.into()),
             "hipfire_url" => config.hipfire_url = Some(text(value)?),
             "gpu_layers" => {
-                config.gpu_layers = Some(
-                    u32::try_from(number(value)?)
-                        .map_err(|_| at("gpu_layers trop grand".into()))?,
-                )
+                config.gpu_layers = Some(u32::try_from(number(value)?).map_err(|_| {
+                    at(crate::i18n::pick("gpu_layers too large", "gpu_layers trop grand").into())
+                })?)
             }
             "batch_size" => {
-                config.batch_size = Some(
-                    usize::try_from(number(value)?)
-                        .map_err(|_| at("batch_size trop grand".into()))?,
-                )
+                config.batch_size = Some(usize::try_from(number(value)?).map_err(|_| {
+                    at(crate::i18n::pick("batch_size too large", "batch_size trop grand").into())
+                })?)
             }
-            other => return Err(at(format!("clé inconnue « {other} »"))),
+            other => {
+                return Err(at(tr!(
+                    "unknown key \"{other}\"",
+                    "clé inconnue « {other} »"
+                )))
+            }
         }
     }
     Ok(config)
@@ -315,7 +350,7 @@ fn quoted(s: &str) -> String {
 
 pub fn to_toml(config: &BackendConfig) -> String {
     let mut out =
-        String::from("# weight-surgeon: backend d'inférence (voir `surgeon backend show`)\n");
+        String::from("# weight-surgeon: inference backend (see `surgeon backend show`)\n");
     let mut put = |key: &str, value: String| out.push_str(&format!("{key} = {value}\n"));
     if let Some(b) = config.backend {
         put("default_backend", quoted(b.label()));
@@ -430,17 +465,17 @@ mod tests {
         assert_eq!(cfg.llama_cpp_dir, Some(PathBuf::from(r"C:\llama")));
         assert_eq!(cfg.gpu_layers, Some(99));
         for (bad, why) in [
-            ("default_backend = \"cuda\"", "backend « cuda » inconnu"),
-            ("gpu_layers = \"many\"", "attend un entier"),
-            ("llama_cpp_dir = 3", "attend un texte"),
-            ("nope = 1", "clé inconnue"),
-            ("hipfire_requantize = \"always\"", "auto ou off"),
-            ("[section]", "« clé = valeur »"),
-            ("llama_cpp_dir = \"open", "guillemet fermant"),
+            ("default_backend = \"cuda\"", "unknown backend \"cuda\""),
+            ("gpu_layers = \"many\"", "expects an integer"),
+            ("llama_cpp_dir = 3", "expects a text"),
+            ("nope = 1", "unknown key"),
+            ("hipfire_requantize = \"always\"", "auto or off"),
+            ("[section]", "\"key = value\""),
+            ("llama_cpp_dir = \"open", "closing quote"),
         ] {
             let err = parse_toml(bad).unwrap_err();
             assert!(
-                err.starts_with("ligne 1") && err.contains(why),
+                err.starts_with("line 1") && err.contains(why),
                 "{bad}: {err}"
             );
         }

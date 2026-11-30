@@ -60,16 +60,20 @@ impl SystemProbe {
         let nvml = match nvml_wrapper::Nvml::init() {
             Ok(nvml) => nvml,
             Err(e) => {
-                self.warnings
-                    .push(format!("NVML indisponible, GPU NVIDIA ignorés : {e}"));
+                self.warnings.push(tr!(
+                    "NVML unavailable, NVIDIA GPUs ignored: {e}",
+                    "NVML indisponible, GPU NVIDIA ignorés : {e}"
+                ));
                 return;
             }
         };
         let count = match nvml.device_count() {
             Ok(n) => n,
             Err(e) => {
-                self.warnings
-                    .push(format!("NVML : impossible de compter les GPU : {e}"));
+                self.warnings.push(tr!(
+                    "NVML: cannot count the GPUs: {e}",
+                    "NVML : impossible de compter les GPU : {e}"
+                ));
                 return;
             }
         };
@@ -85,9 +89,10 @@ impl SystemProbe {
                     free_vram_bytes: mem.free,
                     unified_memory: false,
                 }),
-                Err(e) => self
-                    .warnings
-                    .push(format!("NVML : GPU #{index} ignoré : {e}")),
+                Err(e) => self.warnings.push(tr!(
+                    "NVML: GPU #{index} ignored: {e}",
+                    "NVML : GPU #{index} ignoré : {e}"
+                )),
             }
         }
     }
@@ -116,7 +121,11 @@ impl HardwareProbe for SystemProbe {
             let ram = self.system_ram()?;
             gpus.push(GpuInfo {
                 vendor: GpuVendor::AppleSilicon,
-                name: "Apple Silicon (mémoire unifiée)".to_owned(),
+                name: crate::i18n::pick(
+                    "Apple Silicon (unified memory)",
+                    "Apple Silicon (mémoire unifiée)",
+                )
+                .to_owned(),
                 total_vram_bytes: ram.total_bytes,
                 free_vram_bytes: ram.available_bytes,
                 unified_memory: true,

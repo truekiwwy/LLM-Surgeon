@@ -51,21 +51,29 @@ use crate::eval::{find_binary, EvalError};
 /// The daemon's documented port.
 pub const DEFAULT_PORT: u16 = 11435;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
-const ALTERNATIVE: &str = "--backend mistralrs ou native";
-pub const CHAT_ONLY: &str = "hipfire n'expose que /v1/chat/completions : les tours du gabarit du \
-    bench lui sont envoyés comme messages et c'est son propre gabarit qui les écrit, en décodage \
-    glouton (aucune graine documentée) ; les scores restent à comparer sur ce seul backend";
+pub fn chat_only() -> &'static str {
+    crate::i18n::pick(
+        "hipfire only exposes /v1/chat/completions: the bench template turns are sent to it as \
+         messages and its own template writes them, with greedy decoding (no documented seed); \
+         the scores are only comparable on this backend",
+        "hipfire n'expose que /v1/chat/completions : les tours du gabarit du bench lui sont \
+         envoyés comme messages et c'est son propre gabarit qui les écrit, en décodage glouton \
+         (aucune graine documentée) ; les scores restent à comparer sur ce seul backend",
+    )
+}
 
 /// hipfire generates greedily only: with no documented seed, a sampled run could not be
 /// replayed, and its samples per prompt would all be the same greedy answer.
 pub fn check_sampling(sampling: &crate::eval::sampling::SamplingParams) -> Result<(), String> {
     match sampling.is_greedy() {
         true => Ok(()),
-        false => Err(
+        false => Err(crate::i18n::pick(
+            "hipfire: greedy decoding only (no documented seed), remove --temperature or measure \
+             on --backend native or mistralrs",
             "hipfire : décodage glouton seulement (aucune graine documentée), \
-                      retirez --temperature ou mesurez sur --backend native ou mistralrs"
-                .into(),
-        ),
+                      retirez --temperature ou mesurez sur --backend native ou mistralrs",
+        )
+        .into()),
     }
 }
 
@@ -96,7 +104,10 @@ fn binary(config: &BackendConfig) -> Option<PathBuf> {
 /// client only talks to loopback.
 pub fn loopback_port(url: &str) -> Result<u16, String> {
     let bad = || {
-        format!("hipfire_url « {url} » : http://127.0.0.1:<port> attendu (boucle locale seulement)")
+        tr!(
+            "hipfire_url \"{url}\": http://127.0.0.1:<port> expected (loopback only)",
+            "hipfire_url « {url} » : http://127.0.0.1:<port> attendu (boucle locale seulement)"
+        )
     };
     let rest = url.trim().strip_prefix("http://").ok_or_else(bad)?;
     let rest = rest.strip_suffix('/').unwrap_or(rest);
@@ -112,10 +123,13 @@ pub fn port(config: &BackendConfig) -> Result<u16, String> {
     match &config.hipfire_url {
         Some(url) => loopback_port(url),
         None if binary(config).is_some() => Ok(DEFAULT_PORT),
-        None => Err(format!(
+        None => Err(tr!(
+            "hipfire not found: give --hipfire-bin or --hipfire-url (hipfire_bin / hipfire_url \
+             in the configuration) or put it in the PATH. Otherwise: --backend mistralrs or \
+             native.",
             "hipfire introuvable : donnez --hipfire-bin ou --hipfire-url (hipfire_bin / \
              hipfire_url dans la configuration) ou mettez-le dans le PATH. Sinon : \
-             {ALTERNATIVE}."
+             --backend mistralrs ou native."
         )),
     }
 }
@@ -129,7 +143,7 @@ pub struct Endpoint {
 
 impl Endpoint {
     pub fn warning(&self) -> Option<&'static str> {
-        (self.dialect == Dialect::Chat).then_some(CHAT_ONLY)
+        (self.dialect == Dialect::Chat).then(chat_only)
     }
 }
 
@@ -141,19 +155,26 @@ pub fn probe(config: &BackendConfig) -> Result<Endpoint, String> {
             Ok(true) => return Ok(Endpoint { port, dialect }),
             Ok(false) => {}
             Err(EvalError::Timeout { .. }) => {
-                return Err(format!("hipfire (127.0.0.1:{port}) ne répond pas"))
+                return Err(tr!(
+                    "hipfire (127.0.0.1:{port}) does not answer",
+                    "hipfire (127.0.0.1:{port}) ne répond pas"
+                ))
             }
             Err(_) => {
-                return Err(format!(
+                return Err(tr!(
+                    "hipfire unreachable on 127.0.0.1:{port}: run `hipfire serve` (or fix \
+                     hipfire_url). Otherwise: --backend mistralrs or native.",
                     "hipfire injoignable sur 127.0.0.1:{port} : lancez `hipfire serve` (ou \
-                     corrigez hipfire_url). Sinon : {ALTERNATIVE}."
+                     corrigez hipfire_url). Sinon : --backend mistralrs ou native."
                 ))
             }
         }
     }
-    Err(format!(
+    Err(tr!(
+        "hipfire (127.0.0.1:{port}) exposes neither /v1/completions nor /v1/chat/completions. \
+         Otherwise: --backend mistralrs or native.",
         "hipfire (127.0.0.1:{port}) n'expose ni /v1/completions ni /v1/chat/completions. \
-         Sinon : {ALTERNATIVE}."
+         Sinon : --backend mistralrs ou native."
     ))
 }
 
@@ -200,7 +221,9 @@ pub fn validate_hipfire_target(
         Ok(record) => return served(record.alias, None),
         Err(why) => why,
     };
-    let reason = format!(
+    let reason = tr!(
+        "{} is a working copy ({stale}): hipfire serves the quantized cache registered as \
+         \"{}\", not these weights",
         "{} est une copie de travail ({stale}) : hipfire sert le cache quantifié enregistré \
          sous « {} », pas ces poids",
         model.display(),
@@ -209,12 +232,17 @@ pub fn validate_hipfire_target(
     match allow_stale {
         true => served(
             model_name(model),
-            Some(format!(
+            Some(tr!(
+                "--allow-stale-hipfire: {reason}; the measure only counts if this copy was \
+                 requantized and registered under that name",
                 "--allow-stale-hipfire : {reason} ; la mesure ne vaut que si cette copie a été \
                  requantifiée et enregistrée sous ce nom"
             )),
         ),
-        false => Err(format!(
+        false => Err(tr!(
+            "{reason}. Requantize it before the measure (--hipfire-requantize, or \
+             hipfire_requantize = \"auto\" in config.toml), measure it with --backend native \
+             or mistralrs, or pass --allow-stale-hipfire",
             "{reason}. Requantifiez-la avant la mesure (--hipfire-requantize, ou \
              hipfire_requantize = \"auto\" dans config.toml), mesurez-la avec --backend native \
              ou mistralrs, ou passez --allow-stale-hipfire"
@@ -254,7 +282,11 @@ fn prepare_with(
                 Err(why) => {
                     // A daemon that is not there first: no requantization for nothing.
                     probe(config)?;
-                    log(&format!("{} : {why} ; requantification", model.display()));
+                    log(&tr!(
+                        "{}: {why}; requantizing",
+                        "{} : {why} ; requantification",
+                        model.display()
+                    ));
                     // The original's folder is left as it is: no alias file written there.
                     requantize(model, config, copy, run)?
                 }
@@ -322,7 +354,8 @@ pub fn alias_for(copy: &str, weights_sha256: &str) -> String {
 /// The SafeTensors folder of `model` (the folder, or the folder of one of its files),
 /// absolute. `hipfire quantize` no longer takes a GGUF.
 fn weights_dir(model: &Path) -> Result<PathBuf, String> {
-    let model = std::path::absolute(model).map_err(|e| format!("{} : {e}", model.display()))?;
+    let model =
+        std::path::absolute(model).map_err(|e| tr!("{}: {e}", "{} : {e}", model.display()))?;
     if model.is_dir() {
         return Ok(model);
     }
@@ -331,7 +364,8 @@ fn weights_dir(model: &Path) -> Result<PathBuf, String> {
         .is_some_and(|e| e.eq_ignore_ascii_case("safetensors"));
     match (safetensors, model.parent()) {
         (true, Some(dir)) => Ok(dir.to_path_buf()),
-        _ => Err(format!(
+        _ => Err(tr!(
+            "{} is not a SafeTensors folder, the only format hipfire requantizes",
             "{} n'est pas un dossier SafeTensors, seul format que hipfire requantifie",
             model.display()
         )),
@@ -342,7 +376,7 @@ fn weights_dir(model: &Path) -> Result<PathBuf, String> {
 /// weights a requantization reads. The backups `apply` leaves beside them do not count.
 pub fn weights_sha256(dir: &Path) -> Result<String, String> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map_err(|e| format!("{} : {e}", dir.display()))?
+        .map_err(|e| tr!("{}: {e}", "{} : {e}", dir.display()))?
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
@@ -352,7 +386,11 @@ pub fn weights_sha256(dir: &Path) -> Result<String, String> {
         })
         .collect();
     if files.is_empty() {
-        return Err(format!("{} : aucun fichier .safetensors", dir.display()));
+        return Err(tr!(
+            "{}: no .safetensors file",
+            "{} : aucun fichier .safetensors",
+            dir.display()
+        ));
     }
     files.sort();
     let mut manifest = String::new();
@@ -372,18 +410,24 @@ pub fn registered_alias(model: &Path) -> Result<AliasRecord, String> {
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(format!("aucun alias hipfire : {ALIAS_FILE} absent"))
+            return Err(tr!(
+                "no hipfire alias: {ALIAS_FILE} missing",
+                "aucun alias hipfire : {ALIAS_FILE} absent"
+            ))
         }
-        Err(e) => return Err(format!("{} : {e}", path.display())),
+        Err(e) => return Err(tr!("{}: {e}", "{} : {e}", path.display())),
     };
-    let record: AliasRecord =
-        serde_json::from_str(&text).map_err(|e| format!("{} illisible : {e}", path.display()))?;
+    let record: AliasRecord = serde_json::from_str(&text)
+        .map_err(|e| tr!("{} unreadable: {e}", "{} illisible : {e}", path.display()))?;
     let current = weights_sha256(&dir)?;
     match current == record.weights_sha256 {
         true => Ok(record),
-        false => Err(format!(
+        false => Err(tr!(
+            "weights changed since the alias {}: SHA-256 {} registered, {} now",
             "poids modifiés depuis l'alias {} : SHA-256 {} enregistré, {} actuel",
-            record.alias, record.weights_sha256, current
+            record.alias,
+            record.weights_sha256,
+            current
         )),
     }
 }
@@ -393,8 +437,12 @@ type Runner<'a> = &'a dyn Fn(&str, &str) -> Result<(), String>;
 
 /// The [`Runner`] of a real run: the script in [`shell`], its failure with its output.
 fn run_script(alias: &str, script: &str) -> Result<(), String> {
-    let (status, stdout, stderr) = run_echoed(shell(script))
-        .map_err(|e| format!("hipfire quantize : lancement impossible : {e}"))?;
+    let (status, stdout, stderr) = run_echoed(shell(script)).map_err(|e| {
+        tr!(
+            "hipfire quantize: cannot start: {e}",
+            "hipfire quantize : lancement impossible : {e}"
+        )
+    })?;
     match status.success() {
         true => Ok(()),
         false => Err(quantize_failure(
@@ -434,10 +482,15 @@ fn requantize(
     let sha = weights_sha256(&dir)?;
     let name = dir.file_name().unwrap_or_default().to_string_lossy();
     let alias = alias_for(&name, &sha);
-    log(&format!("{} : SHA-256 {sha}, alias {alias}", dir.display()));
+    log(&tr!(
+        "{}: SHA-256 {sha}, alias {alias}",
+        "{} : SHA-256 {sha}, alias {alias}",
+        dir.display()
+    ));
     register(&dir, &alias, config, run)?;
     if weights_sha256(&dir)? != sha {
-        return Err(format!(
+        return Err(tr!(
+            "{}: weights changed during the quantization, alias {alias} dropped",
             "{} : poids modifiés pendant la quantification, alias {alias} écarté",
             dir.display()
         ));
@@ -452,8 +505,9 @@ fn requantize(
     }
     let path = dir.join(ALIAS_FILE);
     let json = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json + "\n").map_err(|e| format!("{} : {e}", path.display()))?;
-    log(&format!(
+    std::fs::write(&path, json + "\n").map_err(|e| tr!("{}: {e}", "{} : {e}", path.display()))?;
+    log(&tr!(
+        "{} written: served as {}",
         "{} écrit : servie sous {}",
         path.display(),
         record.alias
@@ -463,7 +517,10 @@ fn requantize(
 
 /// The steps of a requantization, on stderr: stdout may be a `--json` envelope.
 fn log(line: &str) {
-    eprintln!("surgeon hipfire : {line}");
+    eprintln!(
+        "{}{line}",
+        crate::i18n::pick("surgeon hipfire: ", "surgeon hipfire : ")
+    );
 }
 
 /// Runs `cmd` with both its outputs echoed live on our stderr (stdout may be a `--json`
@@ -510,10 +567,12 @@ fn quantize_failure(alias: &str, status: &str, stdout: &str, stderr: &str) -> St
         .filter(|l| !l.is_empty())
         .collect();
     let tail = lines[lines.len().saturating_sub(LINES)..].join("\n");
-    let mut message =
-        format!("hipfire quantize a échoué ({status}) : alias {alias} non enregistré");
+    let mut message = tr!(
+        "hipfire quantize failed ({status}): alias {alias} not registered",
+        "hipfire quantize a échoué ({status}) : alias {alias} non enregistré"
+    );
     match tail.is_empty() {
-        true => message.push_str(" (aucune sortie)"),
+        true => message.push_str(crate::i18n::pick(" (no output)", " (aucune sortie)")),
         false => message.push_str(&format!("\n{tail}")),
     }
     message
@@ -532,7 +591,7 @@ fn quantize_script(alias: &str, source: &str, hipfire: &str) -> String {
 {QUANTIZE_PATH}
 home="${{HIPFIRE_HOME:-$HOME/.hipfire}}"
 if [ -f "$home/models.toml" ] && grep -Eq '^"?{alias}"? *=' "$home/models.toml"; then
-  echo "alias {alias} déjà dans $home/models.toml : pas de requantification"
+  echo crate::i18n::pick("alias {alias} already in $home/models.toml: no requantization", "alias {alias} déjà dans $home/models.toml : pas de requantification")
 else
   src={source}
   echo "hipfire quantize $src ({QUANT_FORMAT}) -> $home/models, alias {alias}"
@@ -608,8 +667,16 @@ pub fn detect(config: &BackendConfig) -> HipfireDetection {
     let up = probed.is_ok();
     let note = match probed {
         Ok(e) => match e.warning() {
-            Some(w) => format!("démon sur 127.0.0.1:{} ; {w}", e.port),
-            None => format!("démon sur 127.0.0.1:{} (/v1/completions)", e.port),
+            Some(w) => tr!(
+                "daemon on 127.0.0.1:{}; {w}",
+                "démon sur 127.0.0.1:{} ; {w}",
+                e.port
+            ),
+            None => tr!(
+                "daemon on 127.0.0.1:{} (/v1/completions)",
+                "démon sur 127.0.0.1:{} (/v1/completions)",
+                e.port
+            ),
         },
         Err(e) => e,
     };
@@ -654,7 +721,7 @@ mod tests {
             "http://evil.example:80",
         ] {
             assert!(
-                loopback_port(url).unwrap_err().contains("boucle locale"),
+                loopback_port(url).unwrap_err().contains("loopback"),
                 "{url}"
             );
         }
@@ -675,7 +742,7 @@ mod tests {
         if binary(&none).is_none() {
             let err = port(&none).unwrap_err();
             assert!(
-                err.contains("introuvable") && err.contains("--backend mistralrs"),
+                err.contains("not found") && err.contains("--backend mistralrs"),
                 "{err}"
             );
         }
@@ -771,7 +838,7 @@ mod tests {
         assert!(is_working_copy(&copy));
         let err = validate_hipfire_target(&copy, is_working_copy(&copy), false).unwrap_err();
         assert!(
-            err.contains("copie de travail") && err.contains("« c1 »"),
+            err.contains("working copy") && err.contains("\"c1\""),
             "{err}"
         );
         assert!(
@@ -781,7 +848,7 @@ mod tests {
         // A GGUF is served by name too: a GGUF copy is refused the same way.
         assert!(is_working_copy(&gguf));
         let err = validate_hipfire_target(&gguf, is_working_copy(&gguf), false).unwrap_err();
-        assert!(err.contains("« m »"), "{err}");
+        assert!(err.contains("\"m\""), "{err}");
     }
 
     #[test]
@@ -894,7 +961,7 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         assert!(weights_sha256(empty.path())
             .unwrap_err()
-            .contains("aucun fichier .safetensors"));
+            .contains("no .safetensors file"));
     }
 
     #[test]
@@ -918,26 +985,26 @@ mod tests {
         std::fs::write(&weights, b"patched again").unwrap();
         let err = validate_hipfire_target(&copy, true, false).unwrap_err();
         assert!(
-            err.contains(&format!("poids modifiés depuis l'alias {alias}")),
+            err.contains(&format!("weights changed since the alias {alias}")),
             "{err}"
         );
         assert!(err.contains("--hipfire-requantize"), "the way out: {err}");
         // --allow-stale-hipfire still lets it through, under its own name.
         let stale = validate_hipfire_target(&copy, true, true).unwrap();
         assert_eq!(stale.model, "c1");
-        assert!(stale.warning.unwrap().contains("poids modifiés"));
+        assert!(stale.warning.unwrap().contains("weights changed"));
 
         // No alias file, or an unreadable one.
         std::fs::remove_file(copy.join(ALIAS_FILE)).unwrap();
         let err = validate_hipfire_target(&copy, true, false).unwrap_err();
-        assert!(err.contains("aucun alias hipfire"), "{err}");
+        assert!(err.contains("no hipfire alias"), "{err}");
         std::fs::write(copy.join(ALIAS_FILE), b"{").unwrap();
         let err = validate_hipfire_target(&copy, true, false).unwrap_err();
-        assert!(err.contains("illisible"), "{err}");
+        assert!(err.contains("unreadable"), "{err}");
         // A GGUF copy is never requantized: refused, whatever lies beside it.
         std::fs::write(gguf.with_file_name(ALIAS_FILE), b"{}").unwrap();
         let err = validate_hipfire_target(&gguf, true, false).unwrap_err();
-        assert!(err.contains("dossier SafeTensors"), "{err}");
+        assert!(err.contains("SafeTensors folder"), "{err}");
     }
 
     #[test]
@@ -950,7 +1017,7 @@ mod tests {
             ..Default::default()
         };
         let err = prepare_target(&copy, &off, false).unwrap_err();
-        assert!(err.contains("aucun alias hipfire"), "{err}");
+        assert!(err.contains("no hipfire alias"), "{err}");
         assert_eq!(prepare_target(&source, &off, false), Ok(served("source")));
         // Unset is `auto`: with an alias for these weights already in the catalog, served
         // without quantizing (nor asking the daemon, which is not there). The original too goes
@@ -984,7 +1051,7 @@ mod tests {
         assert_eq!(catalog.quantized.borrow().len(), 1);
         // A failed registration stops the run, its message kept.
         let failing =
-            |_: &str, _: &str| Err("hipfire quantize a échoué (exit code: 127)".to_string());
+            |_: &str, _: &str| Err("hipfire quantize failed (exit code: 127)".to_string());
         let err = prepare_with(&copy, &auto, false, &failing).unwrap_err();
         assert!(err.contains("exit code: 127"), "{err}");
     }
@@ -1014,7 +1081,7 @@ mod tests {
         };
         let err = prepare_target(&copy, &off, false).unwrap_err();
         assert!(
-            err.contains(&format!("poids modifiés depuis l'alias {unpatched}")),
+            err.contains(&format!("weights changed since the alias {unpatched}")),
             "{err}"
         );
 
@@ -1063,8 +1130,7 @@ mod tests {
 
     #[test]
     fn a_failed_quantize_reports_the_end_of_its_output() {
-        let head =
-            "hipfire quantize a échoué (exit code: 127) : alias ws-c1-0a1b2c3d non enregistré";
+        let head = "hipfire quantize failed (exit code: 127): alias ws-c1-0a1b2c3d not registered";
         // stderr wins, only its last 15 non empty lines.
         let stderr: String = (1..=20).map(|i| format!("err {i}\n\n")).collect();
         let err = quantize_failure("ws-c1-0a1b2c3d", "exit code: 127", "out", &stderr);
@@ -1084,7 +1150,7 @@ mod tests {
         );
         assert_eq!(
             quantize_failure("ws-c1-0a1b2c3d", "exit code: 127", "", ""),
-            format!("{head} (aucune sortie)")
+            format!("{head} (no output)")
         );
     }
 
@@ -1121,7 +1187,7 @@ mod tests {
             temperature: 0.7,
             ..SamplingParams::default()
         };
-        assert!(check_sampling(&drawn).unwrap_err().contains("glouton"));
+        assert!(check_sampling(&drawn).unwrap_err().contains("greedy"));
     }
 
     #[test]

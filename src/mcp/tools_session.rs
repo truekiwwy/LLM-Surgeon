@@ -49,7 +49,7 @@ pub(super) fn definitions() -> Vec<Value> {
     vec![
         def(
             TOOL_FINDING,
-            "Consigner un constat",
+            crate::i18n::pick("Record a finding", "Consigner un constat"),
             crate::i18n::pick(
                 "Records a finding in the project's evidence log (Evidence tab of surgeon-gui). \
              Every figure must cite the run that measured it: evidence[].run_id (the run_id \

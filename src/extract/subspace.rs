@@ -38,7 +38,8 @@ impl SubspaceOptions {
                     .and_then(|r| usize::try_from(r).ok())
                     .filter(|r| (1..=DEFAULT_MAX_RANK).contains(r));
                 Some(rank.ok_or_else(|| {
-                    invalid(format!(
+                    invalid(tr!(
+                        "rank must be an integer in [1, {DEFAULT_MAX_RANK}], got {value}",
                         "rank doit être un entier dans [1, {DEFAULT_MAX_RANK}], reçu {value}"
                     ))
                 })?)
@@ -60,16 +61,23 @@ impl SubspaceOptions {
 /// One row of `m` finite numbers per entry. Integer entries are class indices, expanded
 /// to one-hot rows over the classes present (in increasing order).
 pub fn parse_labels(value: &Value) -> Result<Vec<Vec<f64>>> {
-    let entries = value
-        .as_array()
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| invalid("labels : un tableau non vide est attendu".into()))?;
+    let entries = value.as_array().filter(|a| !a.is_empty()).ok_or_else(|| {
+        invalid(
+            crate::i18n::pick(
+                "labels: a non-empty array is expected",
+                "labels : un tableau non vide est attendu",
+            )
+            .into(),
+        )
+    })?;
     if entries.iter().all(Value::is_number) {
         let classes: Vec<i64> = entries
             .iter()
             .map(|e| {
                 e.as_i64().ok_or_else(|| {
-                    invalid(format!(
+                    invalid(tr!(
+                        "labels: {e} is not an integer class index (for a continuous value, \
+                         write one row per prompt: [[v], ...])",
                         "labels : {e} n'est pas un indice de classe entier (pour une valeur \
                          continue, écrire une ligne par prompt : [[v], ...])"
                     ))
@@ -80,7 +88,13 @@ pub fn parse_labels(value: &Value) -> Result<Vec<Vec<f64>>> {
         distinct.sort_unstable();
         distinct.dedup();
         if distinct.len() < 2 {
-            return Err(invalid("labels : une seule classe, rien à effacer".into()));
+            return Err(invalid(
+                crate::i18n::pick(
+                    "labels: a single class, nothing to erase",
+                    "labels : une seule classe, rien à effacer",
+                )
+                .into(),
+            ));
         }
         return Ok(classes
             .iter()
@@ -103,7 +117,8 @@ pub fn parse_labels(value: &Value) -> Result<Vec<Vec<f64>>> {
                     .collect()
             });
             row.filter(|r| !r.is_empty()).ok_or_else(|| {
-                invalid(format!(
+                invalid(tr!(
+                    "labels[{i}]: a non-empty array of finite numbers is expected",
                     "labels[{i}] : un tableau non vide de nombres finis est attendu"
                 ))
             })
@@ -111,7 +126,8 @@ pub fn parse_labels(value: &Value) -> Result<Vec<Vec<f64>>> {
         .collect::<Result<_>>()?;
     let m = rows[0].len();
     if let Some(i) = rows.iter().position(|r| r.len() != m) {
-        return Err(invalid(format!(
+        return Err(invalid(tr!(
+            "labels[{i}]: {} values, {m} expected",
             "labels[{i}] : {} valeurs, {m} attendues",
             rows[i].len()
         )));
@@ -126,7 +142,9 @@ pub fn load_labels(path: &std::path::Path) -> std::result::Result<Value, String>
         serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
     match value.is_array() {
         true => Ok(value),
-        false => Err("un tableau JSON est attendu".into()),
+        false => {
+            Err(crate::i18n::pick("a JSON array is expected", "un tableau JSON est attendu").into())
+        }
     }
 }
 
@@ -208,7 +226,9 @@ pub fn diagnostics(
 /// `k ≥ n / 4`: more directions than the examples can support.
 pub fn rank_warning(k: usize, n: usize, examples: &str) -> Option<String> {
     (k > 1 && 4 * k >= n).then(|| {
-        format!(
+        tr!(
+            "rank {k} ≥ n/4 with n = {n} {examples}: the subspace is estimated on too few \
+             examples",
             "rang {k} ≥ n/4 avec n = {n} {examples} : le sous-espace est estimé sur trop peu \
              d'exemples"
         )
@@ -256,11 +276,11 @@ mod tests {
         let with = SubspaceOptions::from_params(&json!({"labels": [[1.0], [0.0]]})).unwrap();
         assert!(!with.is_default() && with.labels.unwrap().len() == 2);
         for (bad, why) in [
-            (json!([]), "non vide"),
-            (json!("x"), "non vide"),
-            (json!([1, 1, 1]), "une seule classe"),
-            (json!([0.5, 1.5]), "indice de classe"),
-            (json!([[1.0], [1.0, 2.0]]), "1 attendues"),
+            (json!([]), "non-empty"),
+            (json!("x"), "non-empty"),
+            (json!([1, 1, 1]), "a single class"),
+            (json!([0.5, 1.5]), "integer class index"),
+            (json!([[1.0], [1.0, 2.0]]), "1 expected"),
             (json!([[1.0], "a"]), "labels[1]"),
             (json!([[1.0], []]), "labels[1]"),
             (json!([[1.0], [null]]), "labels[1]"),
@@ -286,10 +306,10 @@ mod tests {
             json.get("gram_BtA_error").is_some() && json["holdout_cross_cov_residual"].is_null()
         );
 
-        assert!(rank_warning(4, 16, "paires")
+        assert!(rank_warning(4, 16, "pairs")
             .unwrap()
-            .contains("n = 16 paires"));
-        assert_eq!(rank_warning(4, 17, "paires"), None);
-        assert_eq!(rank_warning(1, 2, "paires"), None);
+            .contains("n = 16 pairs"));
+        assert_eq!(rank_warning(4, 17, "pairs"), None);
+        assert_eq!(rank_warning(1, 2, "pairs"), None);
     }
 }

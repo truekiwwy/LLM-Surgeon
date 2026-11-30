@@ -102,13 +102,16 @@ pub fn choose(requested: Option<&str>) -> KernelChoice {
         Some(level) if level.is_available() => (level, None),
         Some(level) => (
             best,
-            Some(format!(
+            Some(tr!(
+                "kernel {level} unavailable on this processor, falling back to {best}",
                 "noyau {level} indisponible sur ce processeur, repli sur {best}"
             )),
         ),
         None => (
             best,
-            Some(format!(
+            Some(tr!(
+                "{ENV_VAR}={raw} unknown (expected scalar, avx2, avx512 or neon), falling back \
+                 to {best}",
                 "{ENV_VAR}={raw} inconnu (attendu scalar, avx2, avx512 ou neon), repli sur {best}"
             )),
         ),
@@ -148,9 +151,9 @@ impl KernelConfig {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum KernelError {
-    #[error("{bytes} octets ne forment pas des lignes entières de {cols} éléments")]
+    #[error("{}", tr!("{bytes} bytes do not make whole rows of {cols} elements", "{bytes} octets ne forment pas des lignes entières de {cols} éléments"))]
     NotWholeRows { bytes: usize, cols: usize },
-    #[error("{got} deltas pour {expected} attendus")]
+    #[error("{}", tr!("{got} deltas for {expected} expected", "{got} deltas pour {expected} attendus"))]
     DeltaLength { expected: usize, got: usize },
 }
 

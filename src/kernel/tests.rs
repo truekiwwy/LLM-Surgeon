@@ -288,14 +288,14 @@ fn level_choice_honours_the_request_and_falls_back_with_a_warning() {
     assert!(choose(None).warning.is_none());
     let unknown = choose(Some("sse9"));
     assert_eq!(unknown.level, Level::best());
-    assert!(unknown.warning.unwrap().contains("inconnu"));
+    assert!(unknown.warning.unwrap().contains("unknown"));
     for level in [Level::Avx2, Level::Avx512, Level::Neon] {
         let choice = choose(Some(level.name()));
         match level.is_available() {
             true => assert_eq!((choice.level, choice.warning), (level, None)),
             false => {
                 assert_eq!(choice.level, Level::best());
-                assert!(choice.warning.unwrap().contains("indisponible"));
+                assert!(choice.warning.unwrap().contains("unavailable"));
             }
         }
     }

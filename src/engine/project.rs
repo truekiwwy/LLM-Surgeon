@@ -188,12 +188,20 @@ fn check(
         reason: reason.to_owned(),
     };
     let &[rows, cols] = shape else {
-        return Err(invalid_shape("tenseur 2D attendu"));
+        return Err(invalid_shape(crate::i18n::pick(
+            "2D tensor expected",
+            "tenseur 2D attendu",
+        )));
     };
     let expected = rows
         .checked_mul(cols)
         .and_then(|n| n.checked_mul(elem))
-        .ok_or_else(|| invalid_shape("dépassement de capacité"))?;
+        .ok_or_else(|| {
+            invalid_shape(crate::i18n::pick(
+                "capacity overflow",
+                "dépassement de capacité",
+            ))
+        })?;
     if tensor_bytes.len() != expected {
         return Err(EngineError::ByteLengthMismatch {
             expected,
@@ -201,10 +209,12 @@ fn check(
         });
     }
     let len = if along_rows { rows } else { cols };
-    let total =
-        p.k.checked_mul(len)
-            .filter(|_| p.k > 0)
-            .ok_or_else(|| invalid_shape("project_out : au moins une direction (rang ≥ 1)"))?;
+    let total = p.k.checked_mul(len).filter(|_| p.k > 0).ok_or_else(|| {
+        invalid_shape(crate::i18n::pick(
+            "project_out: at least one direction (rank ≥ 1)",
+            "project_out : au moins une direction (rang ≥ 1)",
+        ))
+    })?;
     for v in [p.a, p.b] {
         if v.len() != total {
             return Err(EngineError::DirectionLengthMismatch {
@@ -398,13 +408,21 @@ pub fn project_out_experts(
     let &[experts, rows, cols] = shape else {
         return Err(EngineError::InvalidShape {
             shape: shape.to_vec(),
-            reason: "experts fusionnés : tenseur 3D [experts, out, in] attendu".into(),
+            reason: crate::i18n::pick(
+                "fused experts: 3D tensor [experts, out, in] expected",
+                "experts fusionnés : tenseur 3D [experts, out, in] attendu",
+            )
+            .into(),
         });
     };
     if experts == 0 || !tensor_bytes.len().is_multiple_of(experts) {
         return Err(EngineError::InvalidShape {
             shape: shape.to_vec(),
-            reason: "taille non divisible par le nombre d'experts".into(),
+            reason: crate::i18n::pick(
+                "size not divisible by the number of experts",
+                "taille non divisible par le nombre d'experts",
+            )
+            .into(),
         });
     }
     let per_expert = tensor_bytes.len() / experts;

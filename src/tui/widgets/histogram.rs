@@ -32,14 +32,24 @@ pub fn render_histogram(
     theme: &Theme,
     title: &str,
 ) {
-    let scale = if log { "log" } else { "linéaire" };
+    let scale = if log {
+        "log"
+    } else {
+        crate::i18n::pick("linear", "linéaire")
+    };
     let block = Block::bordered()
         .border_style(theme.accent())
         .title(Span::styled(format!(" {title} ({scale}) "), theme.strong()));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let Some(hist) = hist else {
-        let message = Line::styled("aucune valeur finie : histogramme vide", theme.dim());
+        let message = Line::styled(
+            crate::i18n::pick(
+                "no finite value: empty histogram",
+                "aucune valeur finie : histogramme vide",
+            ),
+            theme.dim(),
+        );
         frame.render_widget(Paragraph::new(message), inner);
         return;
     };

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::worker::{load_session, SnapshotProbe};
-use super::{Clock, Loader, PreviewConfig, PreviewState, DEFAULT_PROMPT};
+use super::{default_prompt, Clock, Loader, PreviewConfig, PreviewState};
 use crate::cli::TuiArgs;
 use crate::hardware::{evaluate_budget, BudgetPolicy, HardwareProbe, Verdict};
 use crate::tui::app::CompanionState;
@@ -25,9 +25,13 @@ fn layer_of(args: &TuiArgs, vector: &VectorView) -> Result<usize, TuiError> {
     };
     args.preview.preview_layer.or(from_vector).ok_or_else(|| {
         TuiError::InvalidArgument(
-            "couche d'injection inconnue (ni fichier compagnon ni métadonnée du vecteur) : \
-                 utiliser --preview-layer"
-                .into(),
+            crate::i18n::pick(
+                "unknown injection layer (neither a companion file nor a vector metadata): use \
+             --preview-layer",
+                "couche d'injection inconnue (ni fichier compagnon ni métadonnée du vecteur) : \
+                 utiliser --preview-layer",
+            )
+            .into(),
         )
     })
 }
@@ -42,12 +46,19 @@ fn model_dir(path: &Path) -> PathBuf {
 
 /// The probe answers the worker thread will see, or the message to show in the tab.
 fn check_hardware(model: &Path, probe: &dyn HardwareProbe) -> Result<SnapshotProbe, String> {
-    let unreadable =
-        |e: &dyn std::fmt::Display| format!("vérification matérielle impossible : {e}");
+    let unreadable = |e: &dyn std::fmt::Display| {
+        tr!(
+            "hardware check failed: {e}",
+            "vérification matérielle impossible : {e}"
+        )
+    };
     let budget =
         evaluate_budget(model, probe, &BudgetPolicy::default()).map_err(|e| unreadable(&e))?;
     if let Verdict::Insufficient { reason } = budget.verdict {
-        return Err(format!("ressources insuffisantes : {reason}"));
+        return Err(tr!(
+            "insufficient resources: {reason}",
+            "ressources insuffisantes : {reason}"
+        ));
     }
     Ok(SnapshotProbe {
         ram: probe.system_ram().map_err(|e| unreadable(&e))?,
@@ -67,27 +78,32 @@ pub fn prepare(
     let (lo, hi) = options.alpha_range;
     if options.preview_tokens == 0 {
         return Err(TuiError::InvalidArgument(
-            "--preview-tokens doit être au moins 1".into(),
+            crate::i18n::pick(
+                "--preview-tokens must be at least 1",
+                "--preview-tokens doit être au moins 1",
+            )
+            .into(),
         ));
     }
     if !(lo..=hi).contains(&options.preview_alpha) {
-        return Err(TuiError::InvalidArgument(format!(
+        return Err(TuiError::InvalidArgument(tr!(
+            "--preview-alpha {} outside --alpha-range {lo}:{hi}",
             "--preview-alpha {} hors de --alpha-range {lo}:{hi}",
             options.preview_alpha
         )));
     }
     let layer = layer_of(args, vector)?;
-    let model = args
-        .model
-        .as_deref()
-        .map(model_dir)
-        .ok_or_else(|| TuiError::InvalidArgument("--preview nécessite --model".into()))?;
+    let model = args.model.as_deref().map(model_dir).ok_or_else(|| {
+        TuiError::InvalidArgument(
+            crate::i18n::pick("--preview needs --model", "--preview nécessite --model").into(),
+        )
+    })?;
     let mut state = PreviewState::new(
         PreviewConfig {
             prompt: options
                 .preview_prompt
                 .clone()
-                .unwrap_or_else(|| DEFAULT_PROMPT.to_owned()),
+                .unwrap_or_else(|| default_prompt().to_owned()),
             alpha: options.preview_alpha,
             alpha_range: options.alpha_range,
             tokens: options.preview_tokens,

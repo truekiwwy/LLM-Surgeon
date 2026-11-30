@@ -214,8 +214,11 @@ pub fn load_companion(path: &Path) -> CompanionState {
     };
     match serde_json::from_str::<Companion>(&raw) {
         Ok(c) if c.schema == crate::extract::COMPANION_SCHEMA => CompanionState::Loaded(c),
-        Ok(c) => CompanionState::Invalid(format!("schema {} inconnu", c.schema)),
-        Err(e) => CompanionState::Invalid(format!("fichier compagnon illisible : {e}")),
+        Ok(c) => CompanionState::Invalid(tr!("unknown schema {}", "schema {} inconnu", c.schema)),
+        Err(e) => CompanionState::Invalid(tr!(
+            "unreadable companion file: {e}",
+            "fichier compagnon illisible : {e}"
+        )),
     }
 }
 

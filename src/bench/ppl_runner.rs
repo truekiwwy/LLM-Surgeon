@@ -23,8 +23,8 @@ use super::report::{BenchPplReport, BenchRun, PplBaselineReport, PplDelta, PplTi
 use super::score::Backend;
 use super::{builtin, sha256_file, sha256_hex};
 use crate::eval::{
-    ensure_gguf, is_gguf, last_lines, locate_binary, CommandRunner, EvalError, StreamControl,
-    LLAMA_DIR_REQUIRED,
+    ensure_gguf, is_gguf, last_lines, llama_dir_required, locate_binary, CommandRunner, EvalError,
+    StreamControl,
 };
 use crate::extract::DTypeChoice;
 use crate::hardware::HardwareProbe;
@@ -325,7 +325,7 @@ fn locate_perplexity(dir: Option<&Path>) -> Result<PathBuf> {
 
 fn gguf_error(e: EvalError) -> BenchError {
     match e {
-        EvalError::InvalidConfig(m) if m == LLAMA_DIR_REQUIRED => BenchError::InvalidArgument(m),
+        EvalError::InvalidConfig(m) if m == llama_dir_required() => BenchError::InvalidArgument(m),
         other => BenchError::Conversion(other.to_string()),
     }
 }

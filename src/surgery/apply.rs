@@ -78,7 +78,14 @@ struct Prepared {
 }
 
 /// Options of the GGUF and chunked-write modes have no meaning for a .surgery patch.
-const IGNORED_GGUF_OPTIONS: &str = "les options GGUF et d'écriture par blocs (--requant, --no-verify, --force-no-backup, --prefetch-chunk-mib, --no-prefetch) sont ignorées pour un patch .surgery";
+fn ignored_gguf_options() -> &'static str {
+    crate::i18n::pick(
+        "the GGUF and block-writing options (--requant, --no-verify, --force-no-backup, \
+         --prefetch-chunk-mib, --no-prefetch) are ignored for a .surgery patch",
+        "les options GGUF et d'écriture par blocs (--requant, --no-verify, --force-no-backup, \
+         --prefetch-chunk-mib, --no-prefetch) sont ignorées pour un patch .surgery",
+    )
+}
 
 fn kind_name(kind: TensorKind) -> &'static str {
     match kind {
@@ -110,8 +117,11 @@ fn dims(entry: &TensorEntry) -> std::result::Result<(usize, usize), String> {
     let shape = &entry.shape;
     match (entry.kind, shape.as_slice()) {
         (TensorKind::Lowrank, &[m, n]) => Ok((m, n)),
-        (TensorKind::Lowrank, _) => Err(format!("lowrank exige une forme 2D, reçu {shape:?}")),
-        (TensorKind::FullDelta, &[]) => Err("forme vide".into()),
+        (TensorKind::Lowrank, _) => Err(tr!(
+            "lowrank needs a 2D shape, got {shape:?}",
+            "lowrank exige une forme 2D, reçu {shape:?}"
+        )),
+        (TensorKind::FullDelta, &[]) => Err(crate::i18n::pick("empty shape", "forme vide").into()),
         (TensorKind::FullDelta, [rest @ .., last]) => Ok((rest.iter().product(), *last)),
     }
 }
@@ -119,7 +129,8 @@ fn dims(entry: &TensorEntry) -> std::result::Result<(usize, usize), String> {
 fn prepare(req: &SurgeryApplyRequest, obs: &mut dyn SurgeryObserver) -> Result<Prepared> {
     let scale = req.scale as f32;
     if !scale.is_finite() {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "--scale must be finite, got {}",
             "--scale doit être fini, reçu {}",
             req.scale
         )));
@@ -132,30 +143,47 @@ fn prepare(req: &SurgeryApplyRequest, obs: &mut dyn SurgeryObserver) -> Result<P
     let mut problems = Vec::new();
     for entry in &reader.header().tensors {
         if !seen.insert(entry.name.as_str()) {
-            return Err(FormatError::Invalid(format!("tenseur en double : {}", entry.name)).into());
+            return Err(FormatError::Invalid(tr!(
+                "duplicate tensor: {}",
+                "tenseur en double : {}",
+                entry.name
+            ))
+            .into());
         }
         let Some(info) = target.info(&entry.name) else {
-            problems.push(format!("{} : absent du modèle", entry.name));
+            problems.push(tr!(
+                "{}: missing from the model",
+                "{} : absent du modèle",
+                entry.name
+            ));
             continue;
         };
         if info.shape != entry.shape {
-            problems.push(format!(
+            problems.push(tr!(
+                "{}: shape {:?} in the model, {:?} in the patch",
                 "{} : forme {:?} dans le modèle, {:?} dans le patch",
-                entry.name, info.shape, entry.shape
+                entry.name,
+                info.shape,
+                entry.shape
             ));
         } else if !info
             .dtype
             .to_string()
             .eq_ignore_ascii_case(&entry.target_dtype)
         {
-            problems.push(format!(
+            problems.push(tr!(
+                "{}: dtype {} in the model, {} in the patch",
                 "{} : dtype {} dans le modèle, {} dans le patch",
-                entry.name, info.dtype, entry.target_dtype
+                entry.name,
+                info.dtype,
+                entry.target_dtype
             ));
         } else if info.dtype.size_of().is_none() {
-            problems.push(format!(
+            problems.push(tr!(
+                "{}: unsupported dtype {}",
                 "{} : dtype {} non supporté",
-                entry.name, info.dtype
+                entry.name,
+                info.dtype
             ));
         } else {
             match dims(entry) {
@@ -166,12 +194,13 @@ fn prepare(req: &SurgeryApplyRequest, obs: &mut dyn SurgeryObserver) -> Result<P
                     dtype: info.dtype.clone(),
                     hash_ok: None,
                 }),
-                Err(why) => problems.push(format!("{} : {why}", entry.name)),
+                Err(why) => problems.push(tr!("{}: {why}", "{} : {why}", entry.name)),
             }
         }
     }
     if !problems.is_empty() {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "patch incompatible with the model ({} tensor(s)):\n  - {}",
             "patch incompatible avec le modèle ({} tenseur(s)) :\n  - {}",
             problems.len(),
             problems.join("\n  - ")
@@ -186,7 +215,10 @@ fn prepare(req: &SurgeryApplyRequest, obs: &mut dyn SurgeryObserver) -> Result<P
             let ok = actual.eq_ignore_ascii_case(&item.entry.base_sha256);
             item.hash_ok = Some(ok);
             if !ok {
-                let msg = format!(
+                let msg =
+                    tr!(
+                    "{}: the current tensor is not the base of the patch (sha256 {} instead of \
+                     {})",
                     "{} : le tenseur actuel n'est pas la base du patch (sha256 {} au lieu de {})",
                     item.entry.name, actual, item.entry.base_sha256
                 );
@@ -267,7 +299,8 @@ fn execute(
         }
         Err(e) => match guard.rollback() {
             Ok(()) => Err(e),
-            Err(rb) => Err(SurgeryError::Failed(format!(
+            Err(rb) => Err(SurgeryError::Failed(tr!(
+                "{e}; rollback failed: {rb}",
                 "{e} ; rollback impossible : {rb}"
             ))),
         },
@@ -304,7 +337,8 @@ fn write_all(
                 let f = reader.read_lowrank(e)?;
                 let r = e.rank;
                 if f.s.len() != r || f.u.len() != item.rows * r {
-                    return Err(FormatError::Invalid(format!(
+                    return Err(FormatError::Invalid(tr!(
+                        "{}: factors inconsistent with rank {r}",
                         "{} : facteurs incohérents avec le rang {r}",
                         e.name
                     ))
@@ -342,9 +376,12 @@ fn write_all(
             }
         };
         if stats.nan_or_inf_produced > 0 {
-            return Err(SurgeryError::Failed(format!(
+            return Err(SurgeryError::Failed(tr!(
+                "{}: {} weights become NaN or Inf ({} overflow), patch cancelled",
                 "{} : {} poids deviennent NaN ou Inf (dépassement de {}), patch annulé",
-                e.name, stats.nan_or_inf_produced, item.dtype
+                e.name,
+                stats.nan_or_inf_produced,
+                item.dtype
             )));
         }
         out.push(tensor_report(item, stats));
@@ -412,7 +449,11 @@ pub fn try_apply(
     // A .surgery patches SafeTensors weights: the GGUF mode cannot apply to it.
     if args.gguf.gguf {
         return Err(SurgeryError::Usage(
-            "--gguf ne s'applique pas à un patch .surgery (il modifie des SafeTensors)".into(),
+            crate::i18n::pick(
+                "--gguf does not apply to a .surgery patch (it edits SafeTensors)",
+                "--gguf ne s'applique pas à un patch .surgery (il modifie des SafeTensors)",
+            )
+            .into(),
         )
         .into());
     }
@@ -438,7 +479,7 @@ fn cli_apply(
     };
     let mut prepared = prepare(&req, &mut obs)?;
     if args.gguf != GgufApplyArgs::default() {
-        prepared.warnings.push(IGNORED_GGUF_OPTIONS.to_owned());
+        prepared.warnings.push(ignored_gguf_options().to_owned());
     }
     for w in &prepared.warnings {
         sink.event(ProgressEvent::Warn(w.clone()));
@@ -499,7 +540,10 @@ fn cli_apply(
                     .join(", ");
                 Err(Outcome::fail(
                     exit::CRITICAL,
-                    format!("{e} ; restauration impossible ({why}), backups : {files}"),
+                    tr!(
+                        "{e}; restore failed ({why}), backups: {files}",
+                        "{e} ; restauration impossible ({why}), backups : {files}"
+                    ),
                 )
                 .with_kind("critical"))
             }
@@ -525,11 +569,13 @@ fn outcome(report: &SurgeryApplyReport, backups: &[PathBuf]) -> Outcome {
         .map(|t| t.max_abs_delta)
         .fold(0.0, f32::max);
     let human = match report.dry_run {
-        true => format!(
+        true => tr!(
+            "dry run: {} tensor(s) checked, no byte written\n",
             "dry-run : {} tenseur(s) vérifiés, aucun octet écrit\n",
             report.tensors.len()
         ),
-        false => format!(
+        false => tr!(
+            "{} tensor(s) patched, {modified} elements modified, max |delta| {max_delta:.6}\n",
             "{} tenseur(s) patchés, {modified} éléments modifiés, max |delta| {max_delta:.6}\n",
             report.tensors.len()
         ),

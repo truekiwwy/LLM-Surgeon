@@ -44,20 +44,26 @@ pub struct PreviewArgs {
 
 /// `-2:2` -> `(-2.0, 2.0)`; finite bounds with min < max.
 pub fn parse_alpha_range(value: &str) -> Result<(f64, f64), String> {
-    let (lo, hi) = value
-        .split_once(':')
-        .ok_or_else(|| format!("MIN:MAX attendu, reçu {value:?}"))?;
+    let (lo, hi) = value.split_once(':').ok_or_else(|| {
+        tr!(
+            "MIN:MAX expected, got {value:?}",
+            "MIN:MAX attendu, reçu {value:?}"
+        )
+    })?;
     let parse = |s: &str| {
         s.trim()
             .parse::<f64>()
             .ok()
             .filter(|x| x.is_finite())
-            .ok_or_else(|| format!("borne invalide {s:?}"))
+            .ok_or_else(|| tr!("invalid bound {s:?}", "borne invalide {s:?}"))
     };
     let (lo, hi) = (parse(lo)?, parse(hi)?);
     match lo < hi {
         true => Ok((lo, hi)),
-        false => Err(format!("MIN doit être inférieur à MAX ({lo} >= {hi})")),
+        false => Err(tr!(
+            "MIN must be lower than MAX ({lo} >= {hi})",
+            "MIN doit être inférieur à MAX ({lo} >= {hi})"
+        )),
     }
 }
 
@@ -65,9 +71,18 @@ pub fn parse_alpha_range(value: &str) -> Result<(f64, f64), String> {
 pub fn missing_inputs(args: &TuiArgs) -> Option<&'static str> {
     match (&args.model, &args.vector) {
         (Some(_), Some(_)) => None,
-        (None, None) => Some("--preview nécessite --model et --vector"),
-        (None, Some(_)) => Some("--preview nécessite --model"),
-        (Some(_), None) => Some("--preview nécessite --vector"),
+        (None, None) => Some(crate::i18n::pick(
+            "--preview needs --model and --vector",
+            "--preview nécessite --model et --vector",
+        )),
+        (None, Some(_)) => Some(crate::i18n::pick(
+            "--preview needs --model",
+            "--preview nécessite --model",
+        )),
+        (Some(_), None) => Some(crate::i18n::pick(
+            "--preview needs --vector",
+            "--preview nécessite --vector",
+        )),
     }
 }
 

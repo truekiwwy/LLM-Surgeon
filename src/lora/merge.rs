@@ -81,7 +81,8 @@ struct Prepared {
 }
 
 fn usage_list(title: &str, problems: &[String]) -> SurgeryError {
-    SurgeryError::Usage(format!(
+    SurgeryError::Usage(tr!(
+        "{title} ({}):\n  - {}",
         "{title} ({}) :\n  - {}",
         problems.len(),
         problems.join("\n  - ")
@@ -90,13 +91,16 @@ fn usage_list(title: &str, problems: &[String]) -> SurgeryError {
 
 fn prepare(req: &MergeRequest) -> Result<Prepared> {
     if !req.scale.is_finite() {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "--scale must be finite, got {}",
             "--scale doit être fini, reçu {}",
             req.scale
         )));
     }
     if req.alpha.is_some_and(|a| !a.is_finite()) {
-        return Err(SurgeryError::Usage("--alpha doit être fini".into()));
+        return Err(SurgeryError::Usage(
+            crate::i18n::pick("--alpha must be finite", "--alpha doit être fini").into(),
+        ));
     }
     let cfg = match config::locate(&req.lora, req.adapter_config.as_deref()) {
         Some(path) => Some(AdapterConfig::load(&path)?),
@@ -110,14 +114,22 @@ fn prepare(req: &MergeRequest) -> Result<Prepared> {
         .or(cfg.as_ref().and_then(|c| c.lora_alpha))
         .ok_or_else(|| {
             SurgeryError::Usage(
-                "lora_alpha introuvable : passez --alpha <valeur>, ou placez adapter_config.json \
-                 à côté de --lora (ou donnez --adapter-config)"
+                crate::i18n::pick(
+                    "lora_alpha not found: pass --alpha <value>, or put adapter_config.json next to \
+                 --lora (or give --adapter-config)",
+                    "lora_alpha introuvable : passez --alpha <valeur>, ou placez adapter_config.json \
+                 à côté de --lora (ou donnez --adapter-config)",
+                )
                     .into(),
             )
         })?;
 
     let adapter = ReadOnlyModel::open(&req.lora).map_err(|e| {
-        SurgeryError::Usage(format!("{} : adapter illisible ({e})", req.lora.display()))
+        SurgeryError::Usage(tr!(
+            "{}: unreadable adapter ({e})",
+            "{} : adapter illisible ({e})",
+            req.lora.display()
+        ))
     })?;
     let names: Vec<&str> = adapter
         .index()
@@ -128,19 +140,39 @@ fn prepare(req: &MergeRequest) -> Result<Prepared> {
     let mut refused: Vec<String> = Vec::new();
     for name in &names {
         if keys::is_embedding_key(name) {
-            refused.push(format!("{name} : LoRA d'embedding non supporté"));
+            refused.push(tr!(
+                "{name}: embedding LoRA not supported",
+                "{name} : LoRA d'embedding non supporté"
+            ));
         } else if keys::is_dora_key(name) {
-            refused.push(format!("{name} : DoRA non supporté"));
+            refused.push(tr!(
+                "{name}: DoRA not supported",
+                "{name} : DoRA non supporté"
+            ));
         }
     }
     if !refused.is_empty() {
-        return Err(usage_list("adapter non supporté", &refused));
+        return Err(usage_list(
+            crate::i18n::pick("unsupported adapter", "adapter non supporté"),
+            &refused,
+        ));
     }
-    let pairs = keys::pair_keys(names.iter().copied())
-        .map_err(|orphans| usage_list("clés d'adapter sans correspondance", &orphans))?;
+    let pairs = keys::pair_keys(names.iter().copied()).map_err(|orphans| {
+        usage_list(
+            crate::i18n::pick(
+                "adapter keys without a match",
+                "clés d'adapter sans correspondance",
+            ),
+            &orphans,
+        )
+    })?;
     if pairs.is_empty() {
         return Err(SurgeryError::Usage(
-            "adapter vide : aucune paire lora_A/lora_B".into(),
+            crate::i18n::pick(
+                "empty adapter: no lora_A/lora_B pair",
+                "adapter vide : aucune paire lora_A/lora_B",
+            )
+            .into(),
         ));
     }
 
@@ -156,11 +188,17 @@ fn prepare(req: &MergeRequest) -> Result<Prepared> {
                 cols,
                 dtype,
             }),
-            Err(why) => problems.push(format!("{} : {why}", pair.target)),
+            Err(why) => problems.push(tr!("{}: {why}", "{} : {why}", pair.target)),
         }
     }
     if !problems.is_empty() {
-        return Err(usage_list("adapter incompatible avec le modèle", &problems));
+        return Err(usage_list(
+            crate::i18n::pick(
+                "adapter incompatible with the model",
+                "adapter incompatible avec le modèle",
+            ),
+            &problems,
+        ));
     }
     let rank = rank.unwrap_or(0);
 
@@ -171,7 +209,8 @@ fn prepare(req: &MergeRequest) -> Result<Prepared> {
     };
     let effective_scale = req.scale * alpha / divisor;
     if !(effective_scale as f32).is_finite() {
-        return Err(SurgeryError::Usage(format!(
+        return Err(SurgeryError::Usage(tr!(
+            "effective scale not representable: {effective_scale}",
             "échelle effective non représentable : {effective_scale}"
         )));
     }
@@ -179,11 +218,16 @@ fn prepare(req: &MergeRequest) -> Result<Prepared> {
     if let Some(cfg) = &cfg {
         if cfg.has_modules_to_save() {
             warnings.push(
-                "modules_to_save ignoré : seuls les facteurs lora_A/lora_B sont fusionnés".into(),
+                crate::i18n::pick(
+                    "modules_to_save ignored: only the lora_A/lora_B factors are merged",
+                    "modules_to_save ignoré : seuls les facteurs lora_A/lora_B sont fusionnés",
+                )
+                .into(),
             );
         }
         if cfg.r.is_some_and(|r| r != rank) {
-            warnings.push(format!(
+            warnings.push(tr!(
+                "adapter_config.json says r={:?}, the A matrices have {rank} rows (value used)",
                 "adapter_config.json annonce r={:?}, les matrices A ont {rank} lignes (valeur utilisée)",
                 cfg.r
             ));
@@ -212,37 +256,47 @@ fn check_pair(
         (Ok(a), Ok(b)) => (a, b),
         (Err(e), _) | (_, Err(e)) => return Err(e.to_string()),
     };
-    let info = target
-        .info(&pair.target)
-        .ok_or("absent du modèle (aucun tenseur de ce nom)")?;
+    let info = target.info(&pair.target).ok_or(crate::i18n::pick(
+        "missing from the model (no tensor of that name)",
+        "absent du modèle (aucun tenseur de ce nom)",
+    ))?;
     let (&[r, n], &[m, rb], &[tm, tn]) = (&a.info.shape[..], &b.info.shape[..], &info.shape[..])
     else {
-        return Err(format!(
+        return Err(tr!(
+            "2D shapes expected (A {:?}, B {:?}, model {:?})",
             "formes 2D attendues (A {:?}, B {:?}, modèle {:?})",
-            a.info.shape, b.info.shape, info.shape
+            a.info.shape,
+            b.info.shape,
+            info.shape
         ));
     };
     if r != rb || r == 0 {
-        return Err(format!("rangs incohérents (A [{r}, {n}], B [{m}, {rb}])"));
+        return Err(tr!(
+            "inconsistent ranks (A [{r}, {n}], B [{m}, {rb}])",
+            "rangs incohérents (A [{r}, {n}], B [{m}, {rb}])"
+        ));
     }
     let first = *rank.get_or_insert(r);
     if first != r {
-        return Err(format!(
+        return Err(tr!(
+            "rank {r} differs from {first}: per-module ranks not supported",
             "rang {r} différent de {first} : rangs par module non supportés"
         ));
     }
     if (tm, tn) != (m, n) {
-        return Err(format!(
+        return Err(tr!(
+            "shape {tm}x{tn} in the model, B A gives {m}x{n} (A [{r}, {n}], B [{m}, {r}])",
             "forme {tm}x{tn} dans le modèle, B A donne {m}x{n} (A [{r}, {n}], B [{m}, {r}])"
         ));
     }
     for (what, dtype) in [
         ("A", &a.info.dtype),
         ("B", &b.info.dtype),
-        ("modèle", &info.dtype),
+        (crate::i18n::pick("model", "modèle"), &info.dtype),
     ] {
         if dtype.size_of().is_none() {
-            return Err(format!(
+            return Err(tr!(
+                "unsupported dtype {dtype} for {what} (BF16, F16, F32)",
                 "dtype {dtype} non supporté pour {what} (BF16, F16, F32)"
             ));
         }
@@ -250,7 +304,10 @@ fn check_pair(
     for (what, view) in [("A", &a), ("B", &b)] {
         let values = decode_vec(&view.info.dtype, view.bytes).map_err(|e| e.to_string())?;
         if values.iter().any(|x| !x.is_finite()) {
-            return Err(format!("{what} contient une valeur non finie"));
+            return Err(tr!(
+                "{what} holds a non-finite value",
+                "{what} contient une valeur non finie"
+            ));
         }
     }
     Ok((m, n, info.dtype.clone()))
@@ -334,7 +391,8 @@ fn execute(
         }
         Err(e) => match guard.rollback() {
             Ok(()) => Err(e),
-            Err(rb) => Err(SurgeryError::Failed(format!(
+            Err(rb) => Err(SurgeryError::Failed(tr!(
+                "{e}; rollback failed: {rb}",
                 "{e} ; rollback impossible : {rb}"
             ))),
         },
@@ -401,9 +459,12 @@ fn write_all(
             &req.cancel,
         )?;
         if stats.nan_or_inf_produced > 0 {
-            return Err(SurgeryError::Failed(format!(
+            return Err(SurgeryError::Failed(tr!(
+                "{}: {} weights become NaN or Inf ({} overflow), merge cancelled",
                 "{} : {} poids deviennent NaN ou Inf (dépassement de {}), fusion annulée",
-                item.pair.target, stats.nan_or_inf_produced, item.dtype
+                item.pair.target,
+                stats.nan_or_inf_produced,
+                item.dtype
             )));
         }
         out.push(tensor_report(item, stats));
@@ -521,7 +582,10 @@ pub fn core_merge(args: &LoraMergeArgs, deps: &AppDeps, sink: &mut dyn ProgressS
                     .join(", ");
                 Err(Outcome::fail(
                     exit::CRITICAL,
-                    format!("{e} ; restauration impossible ({why}), backups : {files}"),
+                    tr!(
+                        "{e}; restore failed ({why}), backups: {files}",
+                        "{e} ; restauration impossible ({why}), backups : {files}"
+                    ),
                 )
                 .with_kind("critical"))
             }
@@ -539,16 +603,22 @@ pub fn core_merge(args: &LoraMergeArgs, deps: &AppDeps, sink: &mut dyn ProgressS
 }
 
 fn outcome(report: &MergeReport, backups: &[PathBuf]) -> Outcome {
-    let human = match report.dry_run {
-        true => format!(
+    let human =
+        match report.dry_run {
+            true => tr!(
+            "dry run: {} tensor(s) checked (rank {}, effective scale {}), no byte written\n",
             "dry-run : {} tenseur(s) vérifiés (rang {}, échelle effective {}), aucun octet écrit\n",
             report.tensors, report.rank, report.effective_scale
         ),
-        false => format!(
-            "{} tenseur(s) fusionnés (rang {}, échelle effective {}), max |delta| {:.6}\n",
-            report.tensors, report.rank, report.effective_scale, report.max_abs_delta
-        ),
-    };
+            false => tr!(
+                "{} tensor(s) merged (rank {}, effective scale {}), max |delta| {:.6}\n",
+                "{} tenseur(s) fusionnés (rang {}, échelle effective {}), max |delta| {:.6}\n",
+                report.tensors,
+                report.rank,
+                report.effective_scale,
+                report.max_abs_delta
+            ),
+        };
     let mut outcome = Outcome::ok(
         json!({ "lora": report, "backups": backups, "warnings": report.warnings }),
         human,

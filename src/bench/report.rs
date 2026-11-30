@@ -623,7 +623,7 @@ pub(super) fn pct(rate: f64) -> String {
 fn verdict_line(ui: &Ui, verdict: Verdict, threshold_warnings: &[String]) -> String {
     let text = match (verdict, threshold_warnings.first()) {
         (Verdict::Warn, Some(w)) => tr!("warning: {w}", "avertissement : {w}"),
-        (Verdict::Warn, None) => "avertissement".to_owned(),
+        (Verdict::Warn, None) => crate::i18n::pick("warning", "avertissement").to_owned(),
         (Verdict::Ok, _) => {
             crate::i18n::pick("ok · thresholds met", "ok · seuils respectés").to_owned()
         }

@@ -2584,7 +2584,7 @@ fn extract_end_to_end_is_deterministic_and_readable() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|w| w.as_str().unwrap().contains("recommandés"))
+        .filter(|w| w.as_str().unwrap().contains("recommended"))
         .count();
     assert_eq!(few, 2, "fewer than 8 prompts per set");
 
@@ -2831,7 +2831,7 @@ fn extract_never_leaves_a_partial_or_clobbered_file() {
     assert!(v["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("dossier de sortie"));
+        .contains("output folder"));
 
     let (code, _) = run_args(&deps(), &f.args("taken.safetensors", &["--overwrite"]));
     assert_eq!(code, 0, "--overwrite replaces it");
@@ -2899,7 +2899,7 @@ fn extract_errors_are_typed() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|w| w.as_str().unwrap().contains("tronqué")),
+            .any(|w| w.as_str().unwrap().contains("truncated")),
         "{v}"
     );
     let (_, meta) = read_direction(&g.dir.path().join("ok.safetensors"));
@@ -2997,7 +2997,7 @@ fn extract_human_ui_golden_and_json_without_ui_bytes() {
         .map_or("∞".to_owned(), |d| format!("{d:.2}"));
     // The dtype line is a log on stderr: the report on stdout stays the golden.
     assert!(
-        strip_ansi(&err).contains("[INFO]     dtype f32 (auto) : RAM libre "),
+        strip_ansi(&err).contains("[INFO]     dtype f32 (auto): free RAM "),
         "{err}"
     );
     let expected = [
@@ -3312,20 +3312,20 @@ fn tui_inspector_render_contains_list_metrics_and_histogram() {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 32);
     assert!(lines.iter().all(|l| l.chars().count() <= 100));
-    assert!(lines[1].contains("1 Inspecteur de poids") && lines[1].contains("2 Steering vector"));
+    assert!(lines[1].contains("1 Weight inspector") && lines[1].contains("2 Steering vector"));
     for expected in [
-        "Couches (4)",
+        "Layers (4)",
         "[gate]",
         "▶L0",
-        "tenseur         model.layers.0.mlp.gate_proj.weight",
-        "dtype · shape   F32 · [32, 16] · 2048 octets",
+        "tensor          model.layers.0.mlp.gate_proj.weight",
+        "dtype · shape   F32 · [32, 16] · 2048 bytes",
         "min · max       0.000000 · 6.000000",
-        "moyenne         2.625000e0",
-        "écart-type      2.117634e0 (population)",
-        "sparsité        25.000 % de zéros exacts",
+        "mean            2.625000e0",
+        "std dev         2.117634e0 (population)",
+        "sparsity        25.000 % exact zeros",
         "NaN · ±Inf      0 NaN · 0 +Inf · 0 -Inf",
-        "éléments finis  8 / 8",
-        "Distribution des valeurs finies (linéaire)",
+        "finite elements 8 / 8",
+        "Distribution of the finite values (linear)",
     ] {
         assert!(text.contains(expected), "missing {expected:?} in\n{text}");
     }
@@ -3335,7 +3335,7 @@ fn tui_inspector_render_contains_list_metrics_and_histogram() {
             .any(|b| text.contains(b)),
         "histogram blocks"
     );
-    assert!(lines[31].contains("↑↓ couche") && lines[31].contains("prêt"));
+    assert!(lines[31].contains("↑↓ layer") && lines[31].contains("ready"));
 }
 
 #[test]
@@ -3343,12 +3343,12 @@ fn tui_small_terminal_and_resize() {
     let mut app = tui_app(ColorMode::Plain, 2);
     let small = tui::render_snapshot(&app, 79, 23).unwrap();
     assert!(
-        small.contains("Terminal trop petit (80×24 minimum)"),
+        small.contains("Terminal too small (80×24 minimum)"),
         "{small}"
     );
     assert!(!tui::render_snapshot(&app, 80, 24)
         .unwrap()
-        .contains("trop petit"));
+        .contains("too small"));
     app.dirty = false;
     tui::update(&mut app, TuiMsg::Resize(120, 40));
     assert_eq!((app.size, app.dirty), ((120, 40), true));
@@ -3369,7 +3369,7 @@ fn tui_nan_alert_blinks_color_not_text() {
         3,
         "no NaN/Inf in the bins"
     );
-    let alert = "⚠ NaN/Inf DÉTECTÉ : 12 NaN · 3 +Inf · 0 -Inf";
+    let alert = "⚠ NaN/Inf DETECTED: 12 NaN · 3 +Inf · 0 -Inf";
     for mode in [ColorMode::TrueColor, ColorMode::Plain] {
         let mut app = tui_app(mode, 2);
         app.computation = TuiComputation::Done(Ok(stats.clone()));
@@ -3425,7 +3425,7 @@ impl StatsProvider for SpyProvider {
     ) -> Result<estats::TensorStats, TuiError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         match self.fail {
-            true => Err(TuiError::Stats(format!("tenseur introuvable : {name}"))),
+            true => Err(TuiError::Stats(format!("tensor not found: {name}"))),
             false => Ok(stats_of(&[1.0, -1.0, 0.5], bins)),
         }
     }
@@ -3488,7 +3488,7 @@ impl StatsProvider for SlowProvider {
             while begin.elapsed() < Duration::from_secs(10) {
                 if cancel.load(Ordering::SeqCst) {
                     self.saw_cancel.store(true, Ordering::SeqCst);
-                    return Err(TuiError::Stats("annulé".into()));
+                    return Err(TuiError::Stats("cancelled".into()));
                 }
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -3547,7 +3547,7 @@ fn tui_worker_caches_cancels_and_reports_errors() {
     worker.request(request(1, "nope"));
     let reply = wait_reply(&worker);
     let message = reply.result.clone().unwrap_err();
-    assert!(message.contains("introuvable"), "{message}");
+    assert!(message.contains("not found"), "{message}");
     let mut app = tui_app(ColorMode::Plain, 2);
     app.start();
     let generation = app.generation;
@@ -3561,7 +3561,7 @@ fn tui_worker_caches_cancels_and_reports_errors() {
     );
     assert!(tui::render_snapshot(&app, 100, 32)
         .unwrap()
-        .contains("erreur : statistiques : tenseur introuvable : nope"));
+        .contains("error: statistics: tensor not found: nope"));
 }
 
 /// Vector file (`direction` + metadata) and optional companion.
@@ -3629,15 +3629,15 @@ fn tui_steering_tab_with_and_without_companion() {
     );
     let text = steering_text(VectorView::load(&path).unwrap(), None);
     for expected in [
-        "taille          16",
-        "norme L2        1.000  normalisé ✓",
-        "d′ (séparation)",
+        "size            16",
+        "L2 norm         1.000  normalized ✓",
+        "d′ (separation)",
         "2.50",
         "90 %",
         "cos(μ₊, μ₋)     0.1234",
         "proj. μ₊ · μ₋   1.1500 · -0.3500",
-        "couche · site   2 · resid_post",
-        "seuil 0.5000",
+        "layer · site    2 · resid_post",
+        "threshold 0.5000",
     ] {
         assert!(text.contains(expected), "missing {expected:?} in\n{text}");
     }
@@ -3652,8 +3652,8 @@ fn tui_steering_tab_with_and_without_companion() {
     let bare = write_vector(dir.path(), "bare.safetensors", &values, None);
     let text = steering_text(VectorView::load(&bare).unwrap(), None);
     assert!(
-        text.contains("projections indisponibles : relancer `surgeon")
-            && text.contains("extract` (v4.0+)"),
+        text.contains("projections unavailable: run `surgeon extract`")
+            && text.contains("again (v4.0+)"),
         "wrapped, not cut:\n{text}"
     );
     let unknown = write_vector(
@@ -3663,20 +3663,21 @@ fn tui_steering_tab_with_and_without_companion() {
         Some(companion_json(2)),
     );
     assert!(steering_text(VectorView::load(&unknown).unwrap(), None)
-        .contains("fichier compagnon ignoré : schema 2 inconnu"));
+        .contains("companion file ignored: unknown schema 2"));
     std::fs::write(weight_surgeon::extract::companion_path(&unknown), "{oops").unwrap();
-    assert!(steering_text(VectorView::load(&unknown).unwrap(), None)
-        .contains("fichier compagnon ignoré"));
+    assert!(
+        steering_text(VectorView::load(&unknown).unwrap(), None).contains("companion file ignored")
+    );
 
     let half: Vec<f32> = values.iter().map(|v| v * 0.5).collect();
     let half_path = write_vector(dir.path(), "half.safetensors", &half, None);
     assert!(steering_text(VectorView::load(&half_path).unwrap(), None)
-        .contains("0.500  non normalisé ⚠"));
+        .contains("0.500  not normalized ⚠"));
     let mut broken = values.clone();
     broken[3] = f32::NAN;
     let nan_path = write_vector(dir.path(), "nan.safetensors", &broken, None);
     assert!(steering_text(VectorView::load(&nan_path).unwrap(), None)
-        .contains("⚠ NaN/Inf DÉTECTÉ : 1 NaN · 0 +Inf · 0 -Inf"));
+        .contains("⚠ NaN/Inf DETECTED: 1 NaN · 0 +Inf · 0 -Inf"));
 
     let big = write_vector(dir.path(), "big.safetensors", &vec![0.01; 4096], None);
     let model = ModelView::from_entries(Path::new("m"), &tui_entries(2, 16));
@@ -3819,7 +3820,7 @@ fn tui_cli_snapshot_non_tty_json_and_bad_paths() {
     let (code, out, err) = run(&deps(), &["tui", "--model", s(&m)]);
     assert_eq!(code, 1, "{err}");
     assert!(out.is_empty());
-    assert!(err.contains("nécessite un terminal interactif") && err.contains("--snapshot"));
+    assert!(err.contains("needs an interactive terminal") && err.contains("--snapshot"));
 
     let (code, out, err) = run(
         &ui_deps(ColorMode::TrueColor, true),
@@ -3829,15 +3830,15 @@ fn tui_cli_snapshot_non_tty_json_and_bad_paths() {
     assert!(!out.contains('\x1b'));
     assert_eq!(out.lines().count(), 30);
     assert!(out.lines().all(|l| l.chars().count() <= 90));
-    assert!(out.contains("Couches (1)") && out.contains("min · max"));
+    assert!(out.contains("Layers (1)") && out.contains("min · max"));
 
     let (code, out, _) = run(&deps(), &["tui", "--snapshot"]);
     assert_eq!(code, 0);
-    assert!(out.contains("Aucun modèle ni vecteur chargé"));
+    assert!(out.contains("No model or vector loaded"));
 
     let (code, out, err) = run(&deps(), &["--json", "tui", "--snapshot"]);
     assert_eq!(code, exit::INVALID_INPUT);
-    assert!(out.is_empty() && err.contains("pas de sortie JSON"));
+    assert!(out.is_empty() && err.contains("has no JSON output"));
     let (code, _, err) = run(
         &deps(),
         &[
@@ -5409,7 +5410,7 @@ fn extract_svd_writes_one_direction_and_method_diagnostics() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|w| w.as_str().unwrap().contains("paires")));
+        .any(|w| w.as_str().unwrap().contains("pairs")));
 
     // mean_diff stays as in prompt 8: no method key, no diagnostics in the companion.
     let (code, _) = run_args(&deps(), &f.args("md.safetensors", &[]));
@@ -5455,10 +5456,10 @@ fn extract_leace_writes_the_eraser_atomically_and_deterministically() {
     let warnings = v["warnings"].as_array().unwrap();
     assert!(warnings
         .iter()
-        .any(|w| w.as_str().unwrap().contains("--holdout-frac ignoré")));
+        .any(|w| w.as_str().unwrap().contains("--holdout-frac ignored")));
     assert!(warnings
         .iter()
-        .any(|w| w.as_str().unwrap().contains("généralise")));
+        .any(|w| w.as_str().unwrap().contains("generalizes")));
     assert_eq!(tensor_names(&out), ["direction"]);
     let leace = leace_of(&out);
     assert_eq!(v["data"]["leace_path"], s(&leace));

@@ -39,7 +39,8 @@ pub struct CacheKey {
 
 impl CacheKey {
     pub fn as_string(&self) -> Result<String> {
-        serde_json::to_string(self).map_err(|e| GraphError::Compute(format!("clé de cache : {e}")))
+        serde_json::to_string(self)
+            .map_err(|e| GraphError::Compute(tr!("cache key: {e}", "clé de cache : {e}")))
     }
 }
 
@@ -108,7 +109,7 @@ impl Cache {
             key: key.to_owned(),
             analysis: analysis.clone(),
         })
-        .map_err(|e| GraphError::Compute(format!("cache {} : {e}", path.display())))?;
+        .map_err(|e| GraphError::Compute(tr!("cache {}: {e}", "cache {} : {e}", path.display())))?;
         file.write_all(line.as_bytes())
             .and_then(|()| file.write_all(b"\n"))
             .and_then(|()| file.flush())
@@ -160,7 +161,8 @@ pub fn read_vector(path: &Path, hidden: usize) -> Result<Vec<f32>> {
         .is_some_and(|e| e.eq_ignore_ascii_case("bin") || e.eq_ignore_ascii_case("f32"));
     let values = if is_binary {
         if bytes.len() % 4 != 0 {
-            return Err(GraphError::Usage(format!(
+            return Err(GraphError::Usage(tr!(
+                "--vector {}: {} bytes, multiple of 4 expected",
                 "--vector {} : {} octets, multiple de 4 attendu",
                 path.display(),
                 bytes.len()
@@ -172,27 +174,31 @@ pub fn read_vector(path: &Path, hidden: usize) -> Result<Vec<f32>> {
             .collect()
     } else {
         let text = String::from_utf8(bytes).map_err(|e| {
-            GraphError::Usage(format!(
+            GraphError::Usage(tr!(
+                "--vector {}: invalid UTF-8 ({e})",
                 "--vector {} : UTF-8 invalide ({e})",
                 path.display()
             ))
         })?;
         serde_json::from_str::<Vec<f32>>(&text).map_err(|e| {
-            GraphError::Usage(format!(
+            GraphError::Usage(tr!(
+                "--vector {}: JSON array of numbers expected ({e})",
                 "--vector {} : tableau JSON de nombres attendu ({e})",
                 path.display()
             ))
         })?
     };
     if values.len() != hidden {
-        return Err(GraphError::Usage(format!(
+        return Err(GraphError::Usage(tr!(
+            "--vector {}: {} values for hidden = {hidden}",
             "--vector {} : {} valeurs pour hidden = {hidden}",
             path.display(),
             values.len()
         )));
     }
     if values.iter().any(|v| !v.is_finite()) {
-        return Err(GraphError::Usage(format!(
+        return Err(GraphError::Usage(tr!(
+            "--vector {}: non-finite values",
             "--vector {} : valeurs non finies",
             path.display()
         )));

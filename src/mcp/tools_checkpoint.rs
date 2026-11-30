@@ -204,7 +204,7 @@ pub(super) fn definitions() -> Vec<Value> {
             ),
             "inputSchema": schema::<SweepToolArgs>(),
             "annotations": {
-                "title": "Balayage Pareto",
+                "title": crate::i18n::pick("Pareto sweep", "Balayage Pareto"),
                 "readOnlyHint": false,
                 "destructiveHint": true,
                 "idempotentHint": false,
@@ -302,7 +302,8 @@ fn checkpoint(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
                 .iter()
                 .map(|c| {
                     let m = &c.manifest;
-                    format!(
+                    tr!(
+                        "{} {:<24} parent {:<4} {} MiB exclusive\n",
                         "{} {:<24} parent {:<4} {} Mio exclusifs\n",
                         m.id,
                         m.label,

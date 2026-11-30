@@ -16,7 +16,8 @@ pub fn top_right_singular(
     max_iter: usize,
 ) -> Result<(Vec<f64>, Vec<f64>)> {
     if x.len() != n * d || k > n.min(d) {
-        return Err(LinalgError::Shape(format!(
+        return Err(LinalgError::Shape(tr!(
+            "{k} vectors requested for a {n}×{d} matrix",
             "{k} vecteurs demandés pour une matrice {n}×{d}"
         )));
     }

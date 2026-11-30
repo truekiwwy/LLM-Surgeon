@@ -223,25 +223,25 @@ pub struct Sidecar {
 #[derive(Debug, thiserror::Error)]
 pub enum PluginError {
     /// Bad `params` (exit code 2).
-    #[error("paramètres invalides : {0}")]
+    #[error("{}", tr!("invalid parameters: {0}", "paramètres invalides : {0}", .0))]
     InvalidParams(String),
     /// The computation failed (exit code 7).
     #[error("{0}")]
     Failed(String),
     /// Stopped on request; nothing is written (exit code 1).
-    #[error("extraction annulée")]
+    #[error("{}", tr!("extraction cancelled", "extraction annulée"))]
     Cancelled,
     /// The method returned something the engine cannot write (exit code 7).
-    #[error("sortie de la méthode invalide : {0}")]
+    #[error("{}", tr!("invalid method output: {0}", "sortie de la méthode invalide : {0}", .0))]
     InvalidOutput(String),
     /// [`Registry::register`]: the identifier breaks `[a-z][a-z0-9_]{1,31}`.
-    #[error("identifiant invalide {0:?} : attendu [a-z][a-z0-9_]{{1,31}}")]
+    #[error("{}", tr!("invalid identifier {0:?}: expected [a-z][a-z0-9_]{{1,31}}", "identifiant invalide {0:?} : attendu [a-z][a-z0-9_]{{1,31}}", .0))]
     InvalidId(String),
     /// [`Registry::register`]: the identifier belongs to a built-in method.
-    #[error("identifiant réservé à une méthode intégrée : {0}")]
+    #[error("{}", tr!("identifier reserved for a built-in method: {0}", "identifiant réservé à une méthode intégrée : {0}", .0))]
     ReservedId(String),
     /// [`Registry::register`]: the identifier is already registered.
-    #[error("identifiant déjà enregistré : {0}")]
+    #[error("{}", tr!("identifier already registered: {0}", "identifiant déjà enregistré : {0}", .0))]
     DuplicateId(String),
     /// An engine error, kept as is (the built-in methods use it).
     #[error(transparent)]
