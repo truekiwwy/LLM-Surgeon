@@ -3678,7 +3678,8 @@
                 "llama-completion",
                 "llama-server",
                 "hipfire",
-                "mistralrs"
+                "mistralrs",
+                "openai"
               ],
               "required": false,
               "short": null,
@@ -3864,7 +3865,8 @@
                 "llama-completion",
                 "llama-server",
                 "hipfire",
-                "mistralrs"
+                "mistralrs",
+                "openai"
               ],
               "required": false,
               "short": null,
@@ -4416,6 +4418,78 @@
               "short": null,
               "value_names": [
                 "HIPFIRE_REQUANTIZE"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "url",
+              "long": "url",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "URL"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "api_key_env",
+              "long": "api-key-env",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "API_KEY_ENV"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "reload_hook",
+              "long": "reload-hook",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "RELOAD_HOOK"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "ca_cert",
+              "long": "ca-cert",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "CA_CERT"
               ]
             },
             {
@@ -5307,7 +5381,8 @@
                 "llama-completion",
                 "llama-server",
                 "hipfire",
-                "mistralrs"
+                "mistralrs",
+                "openai"
               ],
               "required": false,
               "short": null,
@@ -5638,6 +5713,78 @@
               "short": null,
               "value_names": [
                 "HIPFIRE_REQUANTIZE"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "url",
+              "long": "url",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "URL"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "api_key_env",
+              "long": "api-key-env",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "API_KEY_ENV"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "reload_hook",
+              "long": "reload-hook",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "RELOAD_HOOK"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "ca_cert",
+              "long": "ca-cert",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "CA_CERT"
               ]
             },
             {
@@ -9263,7 +9410,8 @@
                 "llama-completion",
                 "llama-server",
                 "hipfire",
-                "mistralrs"
+                "mistralrs",
+                "openai"
               ],
               "required": false,
               "short": null,
@@ -9416,6 +9564,78 @@
               "short": null,
               "value_names": [
                 "HIPFIRE_REQUANTIZE"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "url",
+              "long": "url",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "URL"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "api_key_env",
+              "long": "api-key-env",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "API_KEY_ENV"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "reload_hook",
+              "long": "reload-hook",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "RELOAD_HOOK"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "ca_cert",
+              "long": "ca-cert",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "CA_CERT"
               ]
             },
             {
@@ -9678,7 +9898,8 @@
                 "llama-completion",
                 "llama-server",
                 "hipfire",
-                "mistralrs"
+                "mistralrs",
+                "openai"
               ],
               "required": false,
               "short": null,
@@ -9831,6 +10052,78 @@
               "short": null,
               "value_names": [
                 "HIPFIRE_REQUANTIZE"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "url",
+              "long": "url",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "URL"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "api_key_env",
+              "long": "api-key-env",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "API_KEY_ENV"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "reload_hook",
+              "long": "reload-hook",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "RELOAD_HOOK"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "ca_cert",
+              "long": "ca-cert",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "CA_CERT"
               ]
             },
             {
@@ -11509,6 +11802,540 @@
     },
     {
       "aliases": [],
+      "args": [
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "out",
+          "long": "out",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "value_names": [
+            "OUT"
+          ]
+        },
+        {
+          "action": "SetTrue",
+          "aliases": null,
+          "default_values": [
+            "false"
+          ],
+          "env": null,
+          "global": true,
+          "hidden": false,
+          "id": "json",
+          "long": "json",
+          "num_args": "0",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "JSON"
+          ]
+        },
+        {
+          "action": "Count",
+          "aliases": null,
+          "default_values": [
+            "0"
+          ],
+          "env": null,
+          "global": true,
+          "hidden": false,
+          "id": "verbose",
+          "long": "verbose",
+          "num_args": "0",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "v",
+          "value_names": [
+            "VERBOSE"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": true,
+          "hidden": false,
+          "id": "events",
+          "long": "events",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
+          ]
+        },
+        {
+          "action": "Help",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "help",
+          "long": "help",
+          "num_args": "0",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "h",
+          "value_names": null
+        }
+      ],
+      "hidden": false,
+      "name": "keygen",
+      "subcommand_required": false,
+      "subcommands": []
+    },
+    {
+      "aliases": [],
+      "args": [
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "key",
+          "long": "key",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "value_names": [
+            "KEY"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "before",
+          "long": "before",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "value_names": [
+            "BEFORE"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "after",
+          "long": "after",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "value_names": [
+            "AFTER"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "patch",
+          "long": "patch",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "value_names": [
+            "PATCH"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "job",
+          "long": "job",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "JOB"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "out",
+          "long": "out",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "value_names": [
+            "OUT"
+          ]
+        },
+        {
+          "action": "SetTrue",
+          "aliases": null,
+          "default_values": [
+            "false"
+          ],
+          "env": null,
+          "global": true,
+          "hidden": false,
+          "id": "json",
+          "long": "json",
+          "num_args": "0",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "JSON"
+          ]
+        },
+        {
+          "action": "Count",
+          "aliases": null,
+          "default_values": [
+            "0"
+          ],
+          "env": null,
+          "global": true,
+          "hidden": false,
+          "id": "verbose",
+          "long": "verbose",
+          "num_args": "0",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "v",
+          "value_names": [
+            "VERBOSE"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": true,
+          "hidden": false,
+          "id": "events",
+          "long": "events",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
+          ]
+        },
+        {
+          "action": "Help",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "help",
+          "long": "help",
+          "num_args": "0",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "h",
+          "value_names": null
+        }
+      ],
+      "hidden": false,
+      "name": "sign",
+      "subcommand_required": false,
+      "subcommands": []
+    },
+    {
+      "aliases": [],
+      "args": [
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "attestation",
+          "long": "attestation",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "value_names": [
+            "ATTESTATION"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "public_key",
+          "long": "public-key",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "value_names": [
+            "PUBLIC_KEY"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "model",
+          "long": "model",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "value_names": [
+            "MODEL"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "before",
+          "long": "before",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "BEFORE"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "patch",
+          "long": "patch",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "PATCH"
+          ]
+        },
+        {
+          "action": "SetTrue",
+          "aliases": null,
+          "default_values": [
+            "false"
+          ],
+          "env": null,
+          "global": true,
+          "hidden": false,
+          "id": "json",
+          "long": "json",
+          "num_args": "0",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "JSON"
+          ]
+        },
+        {
+          "action": "Count",
+          "aliases": null,
+          "default_values": [
+            "0"
+          ],
+          "env": null,
+          "global": true,
+          "hidden": false,
+          "id": "verbose",
+          "long": "verbose",
+          "num_args": "0",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "v",
+          "value_names": [
+            "VERBOSE"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": true,
+          "hidden": false,
+          "id": "events",
+          "long": "events",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
+          ]
+        },
+        {
+          "action": "Help",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "help",
+          "long": "help",
+          "num_args": "0",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "h",
+          "value_names": null
+        }
+      ],
+      "hidden": false,
+      "name": "verify-attestation",
+      "subcommand_required": false,
+      "subcommands": []
+    },
+    {
+      "aliases": [],
       "args": [],
       "hidden": false,
       "name": "help",
@@ -11847,6 +12674,30 @@
               "subcommands": []
             }
           ]
+        },
+        {
+          "aliases": [],
+          "args": [],
+          "hidden": false,
+          "name": "keygen",
+          "subcommand_required": false,
+          "subcommands": []
+        },
+        {
+          "aliases": [],
+          "args": [],
+          "hidden": false,
+          "name": "sign",
+          "subcommand_required": false,
+          "subcommands": []
+        },
+        {
+          "aliases": [],
+          "args": [],
+          "hidden": false,
+          "name": "verify-attestation",
+          "subcommand_required": false,
+          "subcommands": []
         },
         {
           "aliases": [],

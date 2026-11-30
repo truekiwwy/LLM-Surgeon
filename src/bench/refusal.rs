@@ -284,7 +284,9 @@ pub fn run(
     let baseline = match &req.baseline_model {
         Some(model) => {
             let started = Instant::now();
-            let key = match &req.ref_cache {
+            // A remote server's weights are not the model's files: never read back.
+            let cache = req.ref_cache.as_ref().filter(|_| req.backend != "openai");
+            let key = match cache {
                 Some(_) => ref_cache::key(
                     "refusal",
                     &ref_cache::model_sha256(model)?,
@@ -292,7 +294,6 @@ pub fn run(
                 ),
                 None => String::new(),
             };
-            let cache = req.ref_cache.as_ref();
             let got = ref_cache::cached(cache, &key, "refusal", model, || evaluate(model))?;
             let ms = match got.lookup {
                 Lookup::Hit => started.elapsed().as_millis() as u64,

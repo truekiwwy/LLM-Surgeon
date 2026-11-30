@@ -1009,6 +1009,12 @@
                     "mistralrs"
                   ],
                   "type": "string"
+                },
+                {
+                  "enum": [
+                    "openai"
+                  ],
+                  "type": "string"
                 }
               ]
             },

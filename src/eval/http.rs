@@ -1,18 +1,29 @@
-//! Minimal HTTP/1.1 client for a local inference server (`llama-server`, mistral.rs, a
-//! hipfire daemon): `std::net::TcpStream` only, loopback only, no TLS, no proxy. One request per connection (`Connection: close`); responses
+//! Minimal HTTP/1.1 client for an inference server: a local one (`llama-server`, mistral.rs,
+//! a hipfire daemon) on loopback, or a remote OpenAI-compatible one (vLLM, TGI, SGLang),
+//! over TLS or not. No proxy. One request per connection (`Connection: close`); responses
 //! with `Content-Length`, `Transfer-Encoding: chunked` or read until close; server-sent
 //! events read line by line. Every read has a timeout; dropping the stream (closing the
 //! connection) is how a generation is cancelled, llama-server stopping the slot.
+//!
+//! TLS is rustls with the RustCrypto provider (pure Rust, no C build step) and the
+//! operating system's trust store (`rustls-platform-verifier`), plus an optional PEM file of
+//! extra roots for a private CA.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
+
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::{ClientConfig, ClientConnection, StreamOwned};
 
 /// What can go wrong talking to the server.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum HttpError {
     #[error("{}", tr!("cannot connect to {addr}: {message}", "connexion à {addr} impossible : {message}"))]
-    Connect { addr: SocketAddr, message: String },
+    Connect { addr: String, message: String },
     #[error("{}", tr!("timed out waiting for the server", "délai dépassé en attendant le serveur"))]
     Timeout,
     #[error("{}", tr!("invalid HTTP response: {0}", "réponse HTTP invalide : {0}", .0))]
@@ -39,9 +50,169 @@ fn io(e: std::io::Error) -> HttpError {
     }
 }
 
+/// Where requests go: `http(s)://host:port` and a path prefix.
+#[derive(Clone)]
+pub struct Endpoint {
+    pub host: String,
+    pub port: u16,
+    /// Prepended to every request path, without a trailing `/` (often empty).
+    pub base: String,
+    /// `Some` for `https`.
+    tls: Option<Arc<ClientConfig>>,
+}
+
+impl std::fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.display())
+    }
+}
+
+impl Endpoint {
+    pub fn loopback(port: u16) -> Self {
+        Self {
+            host: "127.0.0.1".into(),
+            port,
+            base: String::new(),
+            tls: None,
+        }
+    }
+
+    /// `http(s)://host[:port][/prefix]`, a trailing `/v1` dropped (the request paths carry
+    /// it). Credentials, queries and fragments are refused: a key never sits in a URL.
+    /// `ca_cert`: PEM roots trusted on top of the system's.
+    pub fn parse(url: &str, ca_cert: Option<&Path>) -> std::result::Result<Self, String> {
+        let bad = |why: &str| tr!("URL \"{url}\": {why}", "URL « {url} » : {why}");
+        let (tls, rest) = match url.split_once("://") {
+            Some(("https", rest)) => (true, rest),
+            Some(("http", rest)) => (false, rest),
+            _ => {
+                return Err(bad(crate::i18n::pick(
+                    "http:// or https:// expected",
+                    "http:// ou https:// attendu",
+                )))
+            }
+        };
+        if rest.contains(['@', '?', '#']) || rest.chars().any(char::is_whitespace) {
+            return Err(bad(crate::i18n::pick(
+                "no credentials, query or fragment (the key comes from --api-key-env)",
+                "ni identifiants, ni requête, ni fragment (la clé vient de --api-key-env)",
+            )));
+        }
+        let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((h, p)) if !h.is_empty() && !p.contains(']') => (
+                h,
+                p.parse::<u16>()
+                    .map_err(|_| bad(crate::i18n::pick("invalid port", "port invalide")))?,
+            ),
+            _ => (authority, if tls { 443 } else { 80 }),
+        };
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        if host.is_empty() {
+            return Err(bad(crate::i18n::pick("no host", "aucun hôte")));
+        }
+        let path = path.trim_end_matches('/');
+        let base = path.strip_suffix("/v1").unwrap_or(path).to_owned();
+        let tls = match tls {
+            true => Some(Arc::new(tls_config(ca_cert)?)),
+            false => None,
+        };
+        Ok(Self {
+            host: host.to_owned(),
+            port,
+            base,
+            tls,
+        })
+    }
+
+    pub fn is_tls(&self) -> bool {
+        self.tls.is_some()
+    }
+
+    /// A loopback host: plain HTTP to it never leaves the machine.
+    pub fn is_loopback(&self) -> bool {
+        self.host == "localhost"
+            || self
+                .host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    }
+
+    /// `scheme://host:port/prefix`, for messages and reports.
+    pub fn display(&self) -> String {
+        let scheme = if self.is_tls() { "https" } else { "http" };
+        format!("{scheme}://{}{}", self.authority(), self.base)
+    }
+
+    fn authority(&self) -> String {
+        match self.host.contains(':') {
+            true => format!("[{}]:{}", self.host, self.port),
+            false => format!("{}:{}", self.host, self.port),
+        }
+    }
+}
+
+fn tls_config(ca_cert: Option<&Path>) -> std::result::Result<ClientConfig, String> {
+    let provider = Arc::new(rustls_rustcrypto::provider());
+    let verifier = match ca_cert {
+        None => rustls_platform_verifier::Verifier::new(provider.clone()),
+        Some(path) => {
+            let roots = CertificateDer::pem_file_iter(path)
+                .and_then(|certs| certs.collect::<std::result::Result<Vec<_>, _>>())
+                .map_err(|e| tr!("{}: {e}", "{} : {e}", path.display()))?;
+            if roots.is_empty() {
+                return Err(tr!(
+                    "{}: no PEM certificate",
+                    "{} : aucun certificat PEM",
+                    path.display()
+                ));
+            }
+            rustls_platform_verifier::Verifier::new_with_extra_roots(roots, provider.clone())
+        }
+    }
+    .map_err(|e| tr!("TLS: {e}", "TLS : {e}"))?;
+    let builder = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| tr!("TLS: {e}", "TLS : {e}"))?;
+    Ok(builder
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth())
+}
+
+/// A plain or TLS connection.
+enum Conn {
+    Plain(TcpStream),
+    Tls(Box<StreamOwned<ClientConnection, TcpStream>>),
+}
+
+impl Read for Conn {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Conn::Plain(s) => s.read(buf),
+            Conn::Tls(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for Conn {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Conn::Plain(s) => s.write(buf),
+            Conn::Tls(s) => s.write(buf),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Conn::Plain(s) => s.flush(),
+            Conn::Tls(s) => s.flush(),
+        }
+    }
+}
+
 /// The body of a response, read as it comes.
 pub struct Body {
-    reader: BufReader<TcpStream>,
+    reader: BufReader<Conn>,
     /// `Some(n)`: bytes left of the current chunk (chunked) or of the body (length).
     left: Option<usize>,
     chunked: bool,
@@ -131,8 +302,7 @@ impl Body {
     }
 }
 
-/// One request to `127.0.0.1:port`: status and the body to read. The status line and
-/// headers are read here; a status of 400 or more is an error with the body.
+/// One request to `127.0.0.1:port`: [`send`] to a loopback [`Endpoint`].
 pub fn request(
     port: u16,
     method: &str,
@@ -141,15 +311,68 @@ pub fn request(
     json: Option<&str>,
     timeout: Duration,
 ) -> Result<(u16, Body)> {
-    let addr = SocketAddr::new(IpAddr::from([127, 0, 0, 1]), port);
-    let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| HttpError::Connect {
-        addr,
-        message: e.to_string(),
-    })?;
+    send(
+        &Endpoint::loopback(port),
+        method,
+        path,
+        api_key,
+        json,
+        timeout,
+    )
+}
+
+fn connect(endpoint: &Endpoint, timeout: Duration) -> Result<TcpStream> {
+    let failed = |message: String| HttpError::Connect {
+        addr: endpoint.authority(),
+        message,
+    };
+    let mut addrs: Vec<_> = (endpoint.host.as_str(), endpoint.port)
+        .to_socket_addrs()
+        .map_err(|e| failed(e.to_string()))?
+        .collect();
+    // IPv4 first: `localhost` lists ::1 first, and on Windows a refused connection takes about
+    // two seconds to fail, paid on every request to a server bound to 0.0.0.0 (vLLM's default).
+    addrs.sort_by_key(|a| a.is_ipv6());
+    let mut last = None;
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => last = Some(e.to_string()),
+        }
+    }
+    Err(failed(last.unwrap_or_else(|| {
+        crate::i18n::pick("no address", "aucune adresse").into()
+    })))
+}
+
+/// One request: status and the body to read. The status line and headers are read here; a
+/// status of 400 or more is an error with the body.
+pub fn send(
+    endpoint: &Endpoint,
+    method: &str,
+    path: &str,
+    api_key: Option<&str>,
+    json: Option<&str>,
+    timeout: Duration,
+) -> Result<(u16, Body)> {
+    let stream = connect(endpoint, timeout)?;
     stream.set_read_timeout(Some(timeout)).map_err(io)?;
     stream.set_write_timeout(Some(timeout)).map_err(io)?;
-    let mut head =
-        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+    let mut conn = match &endpoint.tls {
+        None => Conn::Plain(stream),
+        Some(config) => {
+            let name = ServerName::try_from(endpoint.host.clone())
+                .map_err(|e| HttpError::Protocol(e.to_string()))?;
+            let client = ClientConnection::new(config.clone(), name)
+                .map_err(|e| HttpError::Protocol(e.to_string()))?;
+            Conn::Tls(Box::new(StreamOwned::new(client, stream)))
+        }
+    };
+    let mut head = format!(
+        "{method} {}{path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n",
+        endpoint.base,
+        endpoint.authority()
+    );
     if let Some(key) = api_key {
         head.push_str(&format!("Authorization: Bearer {key}\r\n"));
     }
@@ -161,12 +384,11 @@ pub fn request(
         ));
     }
     head.push_str("\r\n");
-    let mut writer = stream.try_clone().map_err(io)?;
-    writer.write_all(head.as_bytes()).map_err(io)?;
-    writer.write_all(body.as_bytes()).map_err(io)?;
-    writer.flush().map_err(io)?;
+    conn.write_all(head.as_bytes()).map_err(io)?;
+    conn.write_all(body.as_bytes()).map_err(io)?;
+    conn.flush().map_err(io)?;
 
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(conn);
     let mut status_line = String::new();
     if reader.read_line(&mut status_line).map_err(io)? == 0 {
         return Err(HttpError::Reset(

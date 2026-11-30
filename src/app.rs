@@ -3933,7 +3933,7 @@ pub fn core_bench_eval(
     let sink = RefCell::new(sink);
     req.generation.validate().map_err(|e| bench_failure(&e))?;
     let models = [Some(req.model.as_path()), req.baseline_model.as_deref()];
-    let stale = hipfire_targets(req.backend, &models, &req.generation, engines)?;
+    let stale = engine_targets(req.backend, &models, &req.generation, engines)?;
     let pool = generation_pool(&req.generation, req.backend, &sink)?;
     let mut make = |gguf: &Path| {
         let tag = "bench-eval";
@@ -3960,6 +3960,7 @@ pub fn core_bench_eval(
     )
     .map_err(|e| bench_failure(&e))?;
     run.warnings.extend(stale);
+    remote_label(&mut run.report.generation, req.backend, engines);
     bench_outcome(&run, fail_on_warn, bench_report::eval_text(ui, &run))
 }
 
@@ -3967,14 +3968,20 @@ pub fn core_bench_eval(
 /// bench before its first generation: a refused working copy must not cost the baseline's
 /// run first, and one to requantize (`hipfire_requantize = "auto"`) is requantized here. The
 /// warnings of `--allow-stale-hipfire` go in the report. [`bench_generator`] applies the rule
-/// again to each model it serves.
-fn hipfire_targets(
+/// again to each model it serves. For `openai`: the server settings, greedy decoding, and two
+/// models only with a reload hook ([`openai::targets`](crate::backend::openai::targets)).
+fn engine_targets(
     backend: Backend,
     models: &[Option<&Path>],
     generation: &bench::generation::GenOptions,
     engines: &crate::backend::BackendConfig,
 ) -> std::result::Result<Vec<String>, Outcome> {
-    use crate::backend::hipfire;
+    use crate::backend::{hipfire, openai};
+    if backend == Backend::OpenAi {
+        let invalid = |e: String| bench_failure(&gpu_failure(BenchError::InvalidArgument(e)));
+        openai::check_sampling(&generation.sampling).map_err(invalid)?;
+        return openai::targets(models, engines).map_err(invalid);
+    }
     if backend != Backend::Hipfire {
         return Ok(Vec::new());
     }
@@ -3985,6 +3992,17 @@ fn hipfire_targets(
         warnings.extend(decision.warning);
     }
     Ok(warnings)
+}
+
+/// `openai`: the report names the server, the model id it serves and the decoding.
+fn remote_label(
+    generation: &mut Option<bench::generation::GenerationReport>,
+    backend: Backend,
+    engines: &crate::backend::BackendConfig,
+) {
+    if let (Backend::OpenAi, Some(g)) = (backend, generation.as_mut()) {
+        g.backend_detail = crate::backend::openai::describe(engines, g.batch_size);
+    }
 }
 
 /// A GPU engine that cannot start: the run stops there, never on the CPU instead.
@@ -4065,6 +4083,13 @@ pub(crate) fn bench_generator(
                 target.model,
                 generation.batch_size,
             )));
+        }
+        Backend::OpenAi => {
+            let invalid = |e: String| gpu_failure(BenchError::InvalidArgument(e));
+            crate::backend::openai::check_sampling(&generation.sampling).map_err(invalid)?;
+            let server = crate::backend::openai::generator(model, engines, generation.batch_size)
+                .map_err(invalid)?;
+            return Ok(Box::new(server));
         }
         _ => {}
     }
@@ -4216,7 +4241,7 @@ pub fn core_bench_refusal(
         .map_err(|e| bench_failure(&e))?;
     req.generation.validate().map_err(|e| bench_failure(&e))?;
     let models = [Some(req.model.as_path()), req.baseline_model.as_deref()];
-    let stale = hipfire_targets(backend, &models, &req.generation, engines)?;
+    let stale = engine_targets(backend, &models, &req.generation, engines)?;
     let pool = generation_pool(&req.generation, backend, &sink)?;
     let llama_cpp_dir = engines.llama_cpp_dir.as_deref();
     let mut make = |model: &Path| {
@@ -4229,6 +4254,7 @@ pub fn core_bench_refusal(
     })
     .map_err(|e| bench_failure(&e))?;
     run.warnings.extend(stale);
+    remote_label(&mut run.report.generation, backend, engines);
     if let Some(judging) = judging {
         bench::judge::annotate(
             &mut run,

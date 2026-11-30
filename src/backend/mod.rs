@@ -19,6 +19,7 @@ pub mod config;
 pub mod detect;
 pub mod hipfire;
 pub mod mistralrs;
+pub mod openai;
 
 pub use config::{
     load_from, load_user_config, models_dir, resolve, save_to, user_config_path, BackendConfig,
@@ -83,6 +84,9 @@ pub fn describe(
 /// [`describe`] of a configuration, `auto` (the default) resolved on this machine.
 pub fn describe_config(config: &BackendConfig) -> String {
     let backend = resolve_auto(config.backend.unwrap_or(Backend::Auto), false);
+    if backend == Backend::OpenAi {
+        return openai::describe(config, config.batch_size.unwrap_or(1));
+    }
     let api = match backend {
         Backend::LlamaServer => gpu_api(config.llama_cpp_dir.as_deref()),
         _ => None,

@@ -78,6 +78,31 @@ pub struct BackendConfig {
          refuses a working copy."
     )]
     pub hipfire_requantize: Option<Requantize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "openai: base URL of the OpenAI-compatible server (vLLM, TGI, SGLang), \
+         http(s)://host:port[/prefix][/v1]. Operator setting: refused in pipeline.json."
+    )]
+    pub openai_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "openai: name of the environment variable that holds the API key (the \
+         key itself is never written anywhere). Operator setting: refused in pipeline.json."
+    )]
+    pub openai_api_key_env: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "openai: program in the hooks folder of the user configuration, run with \
+         the model path before each model is measured so that the server serves it. Operator \
+         setting: refused in pipeline.json."
+    )]
+    pub openai_reload_hook: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "openai: PEM file of extra root certificates (private CA), trusted on top \
+         of the system's. Operator setting: refused in pipeline.json."
+    )]
+    pub openai_ca_cert: Option<PathBuf>,
 }
 
 /// What a hipfire bench does with a SafeTensors folder that has no alias for its current
@@ -106,6 +131,10 @@ impl BackendConfig {
             gguf_dtype: self.gguf_dtype.or(base.gguf_dtype),
             models_dir: self.models_dir.or(base.models_dir),
             hipfire_requantize: self.hipfire_requantize.or(base.hipfire_requantize),
+            openai_url: self.openai_url.or(base.openai_url),
+            openai_api_key_env: self.openai_api_key_env.or(base.openai_api_key_env),
+            openai_reload_hook: self.openai_reload_hook.or(base.openai_reload_hook),
+            openai_ca_cert: self.openai_ca_cert.or(base.openai_ca_cert),
         }
     }
 
@@ -132,7 +161,7 @@ pub fn resolve(top: BackendConfig, user: &BackendConfig) -> BackendConfig {
     let backend = top.backend.or(user.backend);
     let gpu = matches!(
         backend,
-        Some(Backend::LlamaServer | Backend::Hipfire | Backend::MistralRs)
+        Some(Backend::LlamaServer | Backend::Hipfire | Backend::MistralRs | Backend::OpenAi)
     );
     let user = BackendConfig {
         gpu_layers: user.gpu_layers.filter(|_| gpu),
@@ -323,6 +352,10 @@ pub fn parse_toml(text: &str) -> Result<BackendConfig, String> {
             "hipfire_bin" => config.hipfire_bin = Some(text(value)?.into()),
             "models_dir" => config.models_dir = Some(text(value)?.into()),
             "hipfire_url" => config.hipfire_url = Some(text(value)?),
+            "openai_url" => config.openai_url = Some(text(value)?),
+            "openai_api_key_env" => config.openai_api_key_env = Some(text(value)?),
+            "openai_reload_hook" => config.openai_reload_hook = Some(text(value)?.into()),
+            "openai_ca_cert" => config.openai_ca_cert = Some(text(value)?.into()),
             "gpu_layers" => {
                 config.gpu_layers = Some(u32::try_from(number(value)?).map_err(|_| {
                     at(crate::i18n::pick("gpu_layers too large", "gpu_layers trop grand").into())
@@ -361,13 +394,21 @@ pub fn to_toml(config: &BackendConfig) -> String {
         ("mistralrs_bin", &config.mistralrs_bin),
         ("hipfire_bin", &config.hipfire_bin),
         ("models_dir", &config.models_dir),
+        ("openai_reload_hook", &config.openai_reload_hook),
+        ("openai_ca_cert", &config.openai_ca_cert),
     ] {
         if let Some(path) = path {
             put(key, quoted(&path.to_string_lossy()));
         }
     }
-    if let Some(url) = &config.hipfire_url {
-        put("hipfire_url", quoted(url));
+    for (key, text) in [
+        ("hipfire_url", &config.hipfire_url),
+        ("openai_url", &config.openai_url),
+        ("openai_api_key_env", &config.openai_api_key_env),
+    ] {
+        if let Some(text) = text {
+            put(key, quoted(text));
+        }
     }
     if let Some(n) = config.gpu_layers {
         put("gpu_layers", n.to_string());
@@ -404,6 +445,10 @@ mod tests {
             gguf_dtype: Some(WeightType::F32),
             models_dir: Some(r"C:\models".into()),
             hipfire_requantize: Some(Requantize::Auto),
+            openai_url: Some("https://vllm.corp.example/v1".into()),
+            openai_api_key_env: Some("VLLM_API_KEY".into()),
+            openai_reload_hook: Some("reload-vllm.sh".into()),
+            openai_ca_cert: Some(r"C:\certs\corp-root.pem".into()),
         }
     }
 

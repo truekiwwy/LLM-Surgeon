@@ -3,8 +3,12 @@
 //! dependencies included), not from `Cargo.lock`: the workspace's single lockfile also lists
 //! the desktop app's packages (windowing, TLS, the Windows resource compiler) and merges the
 //! features its members ask for, none of which the engine builds.
+//!
+//! TLS (the remote `openai` backend) is allowed through one stack only, [`TLS_STACK`]:
+//! rustls with the RustCrypto provider and the OS trust store. Every native TLS or crypto
+//! backend stays forbidden, `cc` first.
 
-const FORBIDDEN: [&str; 23] = [
+const FORBIDDEN: [&str; 32] = [
     "onig_sys",
     "onig",
     "cmake",
@@ -30,6 +34,29 @@ const FORBIDDEN: [&str; 23] = [
     "lapack-src",
     "netlib-src",
     "cblas-sys",
+    // TLS and crypto backends with C or assembly built by `cc`/`cmake`: rustls's defaults.
+    "ring",
+    "aws-lc-rs",
+    "aws-lc-sys",
+    "aws-lc-fips-sys",
+    "openssl",
+    "openssl-sys",
+    "native-tls",
+    "boring",
+    "boring-sys",
+];
+
+/// The TLS crates the engine may depend on: rustls, its RustCrypto provider, the platform
+/// verifier (with its pure-Rust reader of the system certificates on Linux and its Android
+/// bridge) and their PKI types. Any other crate named like a TLS stack fails the test.
+const TLS_STACK: [&str; 7] = [
+    "rustls",
+    "rustls-rustcrypto",
+    "rustls-platform-verifier",
+    "rustls-platform-verifier-android",
+    "rustls-native-certs",
+    "rustls-webpki",
+    "rustls-pki-types",
 ];
 
 /// One node of the tree: its depth and its package name. A node seen before is not expanded
@@ -109,6 +136,32 @@ fn no_native_build_dependency_in_the_engine() {
     // is native. It must stay a dependency-free pure-Rust build.
     if let Some(deps) = children(&tree, "esaxx-rs") {
         assert!(deps.is_empty(), "esaxx-rs built with native code: {deps:?}");
+    }
+}
+
+#[test]
+fn tls_is_rustls_over_rustcrypto_only() {
+    let tree = engine_tree();
+    for crate_name in ["rustls", "rustls-rustcrypto"] {
+        assert!(
+            tree.iter().any(|n| n.name == crate_name),
+            "{crate_name} missing: the openai backend has no TLS"
+        );
+    }
+    for node in &tree {
+        let tls_like = node.name.contains("rustls") || node.name.contains("tls");
+        assert!(
+            !tls_like || TLS_STACK.contains(&node.name.as_str()),
+            "TLS crate outside the allowed stack: {}",
+            node.name
+        );
+    }
+    let deps = children(&tree, "rustls").unwrap();
+    for backend in ["ring", "aws-lc-rs"] {
+        assert!(
+            !deps.iter().any(|d| d == backend),
+            "rustls built with {backend}: {deps:?}"
+        );
     }
 }
 

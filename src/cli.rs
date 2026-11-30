@@ -277,6 +277,19 @@ pub struct EngineArgs {
     /// (`hipfire_requantize` in the user configuration).
     #[arg(long, value_enum, num_args = 0..=1, default_missing_value = "auto")]
     pub hipfire_requantize: Option<crate::backend::config::Requantize>,
+    /// openai: base URL of the OpenAI-compatible server, http(s)://host:port[/prefix][/v1].
+    #[arg(long)]
+    pub url: Option<String>,
+    /// openai: name of the environment variable holding the API key (never the key).
+    #[arg(long)]
+    pub api_key_env: Option<String>,
+    /// openai: program of the hooks folder of the user configuration, run with each model's
+    /// path before it is measured, to reload the server on it.
+    #[arg(long)]
+    pub reload_hook: Option<PathBuf>,
+    /// openai: PEM file of extra root certificates (private CA).
+    #[arg(long)]
+    pub ca_cert: Option<PathBuf>,
 }
 
 impl EngineArgs {
@@ -289,6 +302,10 @@ impl EngineArgs {
             hipfire_bin: self.hipfire_bin.clone(),
             hipfire_url: self.hipfire_url.clone(),
             hipfire_requantize: self.hipfire_requantize,
+            openai_url: self.url.clone(),
+            openai_api_key_env: self.api_key_env.clone(),
+            openai_reload_hook: self.reload_hook.clone(),
+            openai_ca_cert: self.ca_cert.clone(),
             ..Default::default()
         }
     }
@@ -300,6 +317,10 @@ impl EngineArgs {
         self.hipfire_bin.clone_from(&config.hipfire_bin);
         self.hipfire_url.clone_from(&config.hipfire_url);
         self.hipfire_requantize = config.hipfire_requantize;
+        self.url.clone_from(&config.openai_url);
+        self.api_key_env.clone_from(&config.openai_api_key_env);
+        self.reload_hook.clone_from(&config.openai_reload_hook);
+        self.ca_cert.clone_from(&config.openai_ca_cert);
     }
 }
 

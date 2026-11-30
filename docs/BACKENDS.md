@@ -17,6 +17,7 @@ Silicon, `mistralrs`; no GPU, `native` (CPU). `native` also has the alias `cpu`.
 | `llama-server` | GPU (Vulkan, CUDA, Metal...) or CPU | A local `llama.cpp` server for the whole run. A Qwen2, Llama, Mistral, Gemma, Gemma 2 or Phi-3 SafeTensors folder is converted to GGUF by `surgeon` itself (pure Rust, no Python). | Never recommended: only with `--backend llama-server` or a file that names it. |
 | `hipfire` | AMD GPU, HIP/ROCm | External daemon [`warpfront/hipfire`](https://github.com/warpfront/hipfire), already running or started by `surgeon-gui`. | Engine of `auto` for an AMD GPU; any system, Windows included through WSL2 (section 7). |
 | `native` | CPU | `surgeon`'s own pure Rust generator (Qwen2, Llama/Mistral, Qwen3 in SafeTensors). No external program. | Engine of `auto` with no GPU, or forced by `--backend native` (alias `cpu`). Never a fallback: see section 2. |
+| `openai` | the remote server's | A remote OpenAI-compatible server (vLLM, TGI, SGLang) run by someone else; `surgeon` connects to it and never starts it (section 10). | Never recommended by `backend detect`: only with `--backend openai` (or `default_backend = "openai"`). |
 
 All of them share the `TextGenerator` interface (`src/eval/generator.rs`): a bench does not know
 which one it uses. The three servers go through the same client (`src/eval/server.rs`), which
@@ -29,7 +30,8 @@ machine probe and the labels of the reports. The GGUF converter is `src/eval/saf
 `BackendConfig` (`src/backend/config.rs`): `backend`, `gpu_layers`, `batch_size`, `llama_cpp_dir`,
 `mistralrs_dir`, `mistralrs_bin`, `hipfire_bin`, `hipfire_url`, `gguf_dtype`, `models_dir`
 (model folder that surgeon-gui opens read-only to its agents), `hipfire_requantize`
-(`auto` or `off`, section 7). Every field is optional; a layer only says what it knows.
+(`auto` or `off`, section 7), `openai_url`, `openai_api_key_env`, `openai_reload_hook`, `openai_ca_cert`
+(section 10). Every field is optional; a layer only says what it knows.
 
 ```text
 command-line option  >  "backend" of pipeline.json  >  user config.toml  >  default
@@ -56,8 +58,8 @@ its backend. Four rules:
   stops instead of taking another one from the `PATH`.
 
 Options concerned: `--backend`, `--gpu-layers`, `--batch-size`, `--llama-cpp-dir`,
-`--mistralrs-dir`, `--mistralrs-bin`, `--hipfire-bin`, `--hipfire-url`, `--hipfire-requantize`
-(`bench eval`, `bench refusal`, `pipeline plan`, `pipeline run`) and `--gguf-dtype` (`bench eval`,
+`--mistralrs-dir`, `--mistralrs-bin`, `--hipfire-bin`, `--hipfire-url`, `--hipfire-requantize`,
+`--url`, `--api-key-env`, `--reload-hook`, `--ca-cert` (`bench eval`, `bench refusal`, `pipeline plan`, `pipeline run`) and `--gguf-dtype` (`bench eval`,
 `bench refusal`).
 
 ## 3. Persistent configuration
@@ -80,6 +82,10 @@ batch_size = 1
 gguf_dtype = "f16"
 models_dir = "C:\\models"
 hipfire_requantize = "auto"
+openai_url = "https://llm.example.com:8000"
+openai_api_key_env = "VLLM_API_KEY"
+openai_reload_hook = "reload-vllm.sh"
+openai_ca_cert = "C:\\certs\\private-ca.pem"
 ```
 
 A flat subset of TOML (`key = "text"` or `key = 123`, `#` comments, `'...'` strings without
@@ -346,9 +352,11 @@ with no binary or URL). The reports of `bench eval` and `bench refusal` add
 
 **MCP.** The `surgeon_bench` and `surgeon_pipeline` tools apply the operator's user file, never a
 binary path given by the agent: `llama_cpp_dir` from an argument or a `pipeline.json` stays
-subject to the sandbox; `mistralrs_dir`, `mistralrs_bin`, `hipfire_bin` and `hipfire_url` are not
-MCP arguments. The agent leaves `backend` empty (`auto`) and never passes `native` on a machine
-with a GPU; it may choose `backend: "mistralrs"`.
+subject to the sandbox; `mistralrs_dir`, `mistralrs_bin`, `hipfire_bin`, `hipfire_url`,
+`openai_url`, `openai_api_key_env`, `openai_reload_hook` and `openai_ca_cert` are not MCP
+arguments. The agent leaves `backend` empty (`auto`) and never passes `native` on a machine
+with a GPU; it may choose `backend: "mistralrs"`, or `backend: "openai"`, which then uses the
+operator's server, key, hook and CA from the user file.
 
 ## 9. Real measurement (2026-11-13)
 
@@ -379,3 +387,54 @@ once.
 The 0.87 of the original model is that of the GPU bench ([validation](validation/qwen2.5-0.5b-validation.md),
 section 11): the pipeline and `bench eval` measure the same thing on the same engine. The `gsm8k`
 evaluation of a model takes 35 to 40 s (see section 11), under a minute.
+
+## 10. `openai`: a remote OpenAI-compatible server
+
+`--backend openai` measures on a server that someone else runs (vLLM, TGI, SGLang). `surgeon`
+only connects to it. It uses `/v1/completions` (the raw prompt) when the server has it, and
+`/v1/chat/completions` as a fallback. `backend detect` never recommends it.
+
+```bash
+surgeon bench eval --backend openai --url https://llm.example.com:8000 --api-key-env VLLM_API_KEY --reload-hook reload-vllm.sh --model ./patched --dataset gsm8k.jsonl
+```
+
+- **URL.** `--url` (or `openai_url`): `http(s)://host:port[/prefix][/v1]`. A trailing `/v1` is
+  dropped. Credentials, a query string and a fragment are refused. Without a URL the run stops.
+- **TLS.** `https` goes through rustls with the RustCrypto provider (pure Rust, no C code) and the
+  operating system's trust store (rustls-platform-verifier). `--ca-cert` (or `openai_ca_cert`) adds
+  the root certificates of a PEM file, for a private CA.
+- **API key.** `--api-key-env NAME` (or `openai_api_key_env`) names an environment variable:
+  `surgeon` reads `$NAME`, which must be set and not empty. The key is never written to a file, a
+  log or a report. It is refused over plain `http://` to a host that is not loopback.
+- **Reload hook.** `--reload-hook` (or `openai_reload_hook`) is a program that lives in
+  `<user config folder>/hooks/`, next to `config.toml` (`%APPDATA%\weight-surgeon\hooks` on
+  Windows, `~/.config/weight-surgeon/hooks` elsewhere). A path that resolves outside this folder
+  is refused. Before each model is measured, it runs with the model's absolute path as its first
+  argument and the variables `SURGEON_MODEL` (the same path) and `SURGEON_OPENAI_URL`. It must
+  exit 0; `surgeon` then waits for `/v1/models` to answer again, 30 minutes at most for the whole
+  reload. A generic hook for vLLM:
+
+  ```sh
+  #!/bin/sh
+  # <user config folder>/hooks/reload-vllm.sh: serve the folder given by surgeon
+  set -e
+  systemctl stop vllm
+  sed -i "s|^MODEL=.*|MODEL=$1|" /etc/vllm/env
+  systemctl start vllm
+  ```
+- **Without a hook** the server's weights are not tied to the files given: one model is measured
+  with a warning, two models (a baseline and a patched copy) are refused, and a pipeline is
+  refused.
+- **Model id.** The only id listed by `/v1/models`; otherwise the id named like the model
+  folder; otherwise the run is refused.
+- **Decoding.** Greedy only: `temperature = 0` and the bench seed 42. Sampling is refused, since
+  a sampled run cannot be replayed on a remote server.
+- **Traceability.** The label `openai (<url>, model=<id>, temperature=0, seed=42, batch=N)` goes
+  in `generation.backend_detail` of the `bench eval` and `bench refusal` reports, and in
+  `results.backend` and `manifest.backend` of a pipeline, so also in a signed attestation.
+- **Reference cache.** The bench reference cache is never read on this backend.
+- **Security.** `openai_url`, `openai_api_key_env`, `openai_reload_hook` and `openai_ca_cert` are
+  operator settings: command-line flags or the user `config.toml`. They are refused in
+  `pipeline.json` and are not MCP arguments. An agent over MCP may pick `backend: "openai"`; it
+  then uses the operator's server, key, hook and CA.
+

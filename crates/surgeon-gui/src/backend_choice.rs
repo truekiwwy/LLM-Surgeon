@@ -41,11 +41,11 @@ pub fn main_vendor<'a>(gpus: impl IntoIterator<Item = &'a str>) -> Vendor {
 
 /// Whether the app picks the backend: always while the choice is automatic, and over a file
 /// that names none or a backend the app no longer offers (llama.cpp). A Rust engine saved by
-/// hand stays.
+/// hand stays, and so does the operator's remote OpenAI server.
 pub fn automatic(saved: Option<Backend>, auto: bool) -> bool {
     auto || !matches!(
         saved,
-        Some(Backend::MistralRs | Backend::Hipfire | Backend::Native)
+        Some(Backend::MistralRs | Backend::Hipfire | Backend::Native | Backend::OpenAi)
     )
 }
 
@@ -141,6 +141,10 @@ mod tests {
             "llama.cpp is not offered"
         );
         assert!(!automatic(Some(Backend::Native), false), "saved by hand");
+        assert!(
+            !automatic(Some(Backend::OpenAi), false),
+            "the operator's server"
+        );
         assert!(automatic(Some(Backend::Native), true), "still automatic");
     }
 

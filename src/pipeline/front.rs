@@ -206,8 +206,22 @@ pub fn worker_command(
             cmd.arg(flag).arg(path);
         }
     }
-    if let Some(url) = &flags.hipfire_url {
-        cmd.arg("--hipfire-url").arg(url);
+    for (flag, text) in [
+        ("--hipfire-url", &flags.hipfire_url),
+        ("--url", &flags.openai_url),
+        ("--api-key-env", &flags.openai_api_key_env),
+    ] {
+        if let Some(text) = text {
+            cmd.arg(flag).arg(text);
+        }
+    }
+    for (flag, path) in [
+        ("--reload-hook", &flags.openai_reload_hook),
+        ("--ca-cert", &flags.openai_ca_cert),
+    ] {
+        if let Some(path) = path {
+            cmd.arg(flag).arg(path);
+        }
     }
     if watch_stdin {
         cmd.arg("--watch-stdin");

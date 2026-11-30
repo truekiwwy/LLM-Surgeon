@@ -505,6 +505,10 @@ pub enum Backend {
     /// SafeTensors folder directly (or a GGUF), GPU depending on the build.
     #[value(name = "mistralrs")]
     MistralRs,
+    /// A remote OpenAI-compatible server (vLLM, TGI, SGLang) at `--url`, run by someone else;
+    /// `--reload-hook` points it at each model measured.
+    #[value(name = "openai")]
+    OpenAi,
 }
 
 impl Backend {
@@ -517,6 +521,7 @@ impl Backend {
             Backend::LlamaServer => "llama-server",
             Backend::Hipfire => "hipfire",
             Backend::MistralRs => "mistralrs",
+            Backend::OpenAi => "openai",
         }
     }
 
@@ -663,7 +668,12 @@ pub fn run(
     let baseline = match &req.baseline_model {
         Some(model) => {
             let started = Instant::now();
-            let key = match &req.ref_cache {
+            // A remote server's weights are not the model's files: never read back.
+            let cache = req
+                .ref_cache
+                .as_ref()
+                .filter(|_| req.backend != Backend::OpenAi);
+            let key = match cache {
                 Some(_) => ref_cache::key(
                     "eval",
                     &ref_cache::model_sha256(model)?,
@@ -671,7 +681,6 @@ pub fn run(
                 ),
                 None => String::new(),
             };
-            let cache = req.ref_cache.as_ref();
             let got = ref_cache::cached(cache, &key, "eval", model, || {
                 evaluate(model, "bench-eval-base")
             })?;

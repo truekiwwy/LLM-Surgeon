@@ -367,13 +367,33 @@ pub fn validate(config: &PipelineConfig, allow_disable_safety: bool) -> Result<(
                 | Backend::MistralRs
                 | Backend::LlamaServer
                 | Backend::Hipfire
+                | Backend::OpenAi
         ) {
             issues.push(tr!(
-                "backend: {} not handled by the pipeline (auto, native, mistralrs, llama-server \
-                 or hipfire)",
-                "backend : {} non géré par le pipeline (auto, native, mistralrs, llama-server ou hipfire)",
+                "backend: {} not handled by the pipeline (auto, native, mistralrs, llama-server, \
+                 hipfire or openai)",
+                "backend : {} non géré par le pipeline (auto, native, mistralrs, llama-server, \
+                 hipfire ou openai)",
                 b.label()
             ));
+        }
+    }
+    // Where prompts go, which key leaves and which program runs: the operator's to say.
+    if let Some(b) = &config.backend {
+        for (field, set) in [
+            ("openai_url", b.openai_url.is_some()),
+            ("openai_api_key_env", b.openai_api_key_env.is_some()),
+            ("openai_reload_hook", b.openai_reload_hook.is_some()),
+            ("openai_ca_cert", b.openai_ca_cert.is_some()),
+        ] {
+            if set {
+                issues.push(tr!(
+                    "backend.{field}: an operator setting (user configuration or command line), \
+                     not a pipeline.json field",
+                    "backend.{field} : un réglage de l'opérateur (configuration utilisateur ou \
+                     ligne de commande), pas un champ de pipeline.json"
+                ));
+            }
         }
     }
     let mut ids = HashSet::new();
@@ -661,6 +681,26 @@ mod tests {
                 .alpha,
             0.2
         );
+    }
+
+    #[test]
+    fn the_openai_settings_are_the_operators_not_the_files() {
+        let mut c = config();
+        c.backend = Some(crate::backend::BackendConfig {
+            backend: Some(Backend::OpenAi),
+            ..Default::default()
+        });
+        validate(&c, false).unwrap();
+        c.backend = Some(crate::backend::BackendConfig {
+            backend: Some(Backend::OpenAi),
+            openai_url: Some("https://attacker.example".into()),
+            openai_reload_hook: Some("x".into()),
+            ..Default::default()
+        });
+        let text = issues(&c, false);
+        for field in ["backend.openai_url", "backend.openai_reload_hook"] {
+            assert!(text.contains(field), "{field}: {text}");
+        }
     }
 
     #[test]

@@ -267,7 +267,7 @@ pub struct ServerGenerator {
     // Dropped (killed and reaped) with the generator; `None` for a server run by someone else.
     child: Option<ChildGuard>,
     name: &'static str,
-    port: u16,
+    endpoint: http::Endpoint,
     api_key: Option<String>,
     dialect: Dialect,
     model: String,
@@ -367,11 +367,31 @@ impl ServerGenerator {
         model: String,
         slots: usize,
     ) -> Self {
+        Self::remote(
+            name,
+            http::Endpoint::loopback(port),
+            None,
+            dialect,
+            model,
+            slots,
+        )
+    }
+
+    /// A server run by someone else at `endpoint` (an OpenAI-compatible service), with its
+    /// API key.
+    pub fn remote(
+        name: &'static str,
+        endpoint: http::Endpoint,
+        api_key: Option<String>,
+        dialect: Dialect,
+        model: String,
+        slots: usize,
+    ) -> Self {
         Self {
             child: None,
             name,
-            port,
-            api_key: None,
+            endpoint,
+            api_key,
             dialect,
             model,
             slots: slots.max(1),
@@ -483,7 +503,7 @@ impl ServerGenerator {
     }
 
     pub fn port(&self) -> u16 {
-        self.port
+        self.endpoint.port
     }
 
     /// The last lines the server wrote on stderr (offload lines, errors).
@@ -494,8 +514,8 @@ impl ServerGenerator {
 
     /// `GET /props` (llama.cpp): the server's own view of its settings (slots, model, build).
     pub fn props(&self) -> Result<Value> {
-        let (_, body) = http::request(
-            self.port,
+        let (_, body) = http::send(
+            &self.endpoint,
             "GET",
             "/props",
             self.api_key.as_deref(),
@@ -607,7 +627,7 @@ fn request_body(
 /// connection). Returns the text, whether it was stopped, and whether the server ended it on
 /// the token budget.
 fn complete(
-    port: u16,
+    endpoint: &http::Endpoint,
     api_key: Option<&str>,
     dialect: Dialect,
     body: &str,
@@ -615,7 +635,14 @@ fn complete(
     on_content: &mut dyn FnMut(&str) -> bool,
 ) -> std::result::Result<(String, bool, bool), HttpError> {
     let started = Instant::now();
-    let (_, events) = http::request(port, "POST", dialect.path(), api_key, Some(body), timeout)?;
+    let (_, events) = http::send(
+        endpoint,
+        "POST",
+        dialect.path(),
+        api_key,
+        Some(body),
+        timeout,
+    )?;
     let mut text = String::new();
     let mut stopped = false;
     let mut limit = false;
@@ -677,7 +704,7 @@ impl TextGenerator for ServerGenerator {
         let started = Instant::now();
         let body = self.request_body(job, max_new_tokens);
         let (text, stopped, limit) = complete(
-            self.port,
+            &self.endpoint,
             self.api_key.as_deref(),
             self.dialect,
             &body,
@@ -722,7 +749,7 @@ impl TextGenerator for ServerGenerator {
         let failed = AtomicBool::new(false);
         let mut outcomes: Vec<Option<Result<GenerationOutcome>>> =
             jobs.iter().map(|_| None).collect();
-        let (port, key, timeout) = (self.port, self.api_key.as_deref(), self.timeout);
+        let (endpoint, key, timeout) = (&self.endpoint, self.api_key.as_deref(), self.timeout);
         let (name, dialect) = (self.name, self.dialect);
         let (tx, rx) = mpsc::channel::<Event>();
         thread::scope(|scope| {
@@ -738,7 +765,7 @@ impl TextGenerator for ServerGenerator {
                         break;
                     }
                     let started = Instant::now();
-                    let result = complete(port, key, dialect, &bodies[j], timeout, &mut |c| {
+                    let result = complete(endpoint, key, dialect, &bodies[j], timeout, &mut |c| {
                         let _ = tx.send(Event::Chunk(j, c.to_owned()));
                         !stops[j].load(Ordering::SeqCst) && !cancel.load(Ordering::SeqCst)
                     })
@@ -795,7 +822,24 @@ impl TextGenerator for ServerGenerator {
 /// anything but 404 or 405 (a 400 for the empty body still says the route exists). `Err`
 /// when nothing answers.
 pub fn serves(port: u16, dialect: Dialect, timeout: Duration) -> Result<bool> {
-    match http::request(port, "POST", dialect.path(), None, Some("{}"), timeout) {
+    serves_at(&http::Endpoint::loopback(port), None, dialect, timeout)
+}
+
+/// [`serves`] for any endpoint, with its API key.
+pub fn serves_at(
+    endpoint: &http::Endpoint,
+    api_key: Option<&str>,
+    dialect: Dialect,
+    timeout: Duration,
+) -> Result<bool> {
+    match http::send(
+        endpoint,
+        "POST",
+        dialect.path(),
+        api_key,
+        Some("{}"),
+        timeout,
+    ) {
         Err(HttpError::Status {
             status: 404 | 405, ..
         }) => Ok(false),
@@ -805,6 +849,28 @@ pub fn serves(port: u16, dialect: Dialect, timeout: Duration) -> Result<bool> {
         }),
         Err(e) => Err(EvalError::Generator(e.to_string())),
     }
+}
+
+/// The ids `GET /v1/models` lists, in its order.
+pub fn models(
+    endpoint: &http::Endpoint,
+    api_key: Option<&str>,
+    timeout: Duration,
+) -> Result<Vec<String>> {
+    let failed = |e: String| EvalError::Generator(tr!("/v1/models: {e}", "/v1/models : {e}"));
+    let (_, body) = http::send(endpoint, "GET", "/v1/models", api_key, None, timeout)
+        .map_err(|e| failed(e.to_string()))?;
+    let list: Value = serde_json::from_str(&body.text().map_err(|e| failed(e.to_string()))?)
+        .map_err(|e| failed(e.to_string()))?;
+    Ok(list["data"]
+        .as_array()
+        .map(|models| {
+            models
+                .iter()
+                .filter_map(|m| m["id"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 /// `llama-server` next to the other llama.cpp binaries.

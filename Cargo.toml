@@ -39,6 +39,11 @@ memmap2 = "0.9.12"
 miniz_oxide = "0.8"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache"] }
 rayon = "1.12.0"
+# TLS of the remote OpenAI backend (src/eval/http.rs): rustls without its default aws-lc-rs
+# (C), RustCrypto as the crypto provider, the OS trust store as the verifier.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+rustls-platform-verifier = "0.7"
+rustls-rustcrypto = "0.1.0-pre.0"
 # Already in the graph through tokenizers (same version, default features): no new crate.
 regex = "1.12"
 safetensors = "0.8.0"

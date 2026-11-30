@@ -153,6 +153,13 @@
 //!   schema descriptions are English now, and so are the warnings in the `extract --json`
 //!   stdout: only the `schema` and the three `extract_*` stdout hashes moved; every
 //!   extraction file is byte for byte what it was.
+//! - signed attestations and the remote OpenAI backend: the subcommands `keygen`, `sign` and
+//!   `verify-attestation` (until then listed as additive); the value `openai` of `--backend`
+//!   and of the `backend` of `surgeon_bench`; `--url`,
+//!   `--api-key-env`, `--reload-hook` and `--ca-cert` wherever the engine options are (`bench
+//!   eval`, `bench refusal`, `pipeline plan`, `pipeline run`). The server settings are not
+//!   MCP properties. Only the tool schema hash moved; no existing option, property or output
+//!   changed.
 //!
 //! Apart from that value, no entry changed or disappeared, and the only output hashes that moved are the two
 //! schemas, which list those properties; every extraction file is still byte for byte what
@@ -193,9 +200,9 @@ use weight_surgeon::cli::Cli;
 /// Empty since the references were rewritten for the steering extensions (`o_proj` and
 /// `embed_tokens` patch targets, `bench refusal`, `bench eval --backend`): they now
 /// include `plugins`, the former entry, and `graph` (`surgeon graph`, `schema --kind graph`).
-/// Since then: `keygen`, `sign` and `verify-attestation` (signed attestations, src/audit),
-/// new commands that change no existing one.
-const ADDITIVE_SUBCOMMANDS: [&str; 3] = ["keygen", "sign", "verify-attestation"];
+/// The attestation subcommands, added this way first, are in the references since the
+/// rewrite for the OpenAI backend.
+const ADDITIVE_SUBCOMMANDS: [&str; 0] = [];
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
