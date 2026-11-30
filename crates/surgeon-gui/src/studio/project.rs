@@ -66,7 +66,7 @@ impl ProjectState {
         match self {
             Self::Ready => weight_surgeon::i18n::pick("Ready", "Prêt"),
             Self::Running => weight_surgeon::i18n::pick("Running", "En cours"),
-            Self::Interrupted => "Interrompu",
+            Self::Interrupted => weight_surgeon::i18n::pick("Interrupted", "Interrompu"),
             Self::NeedsAttention => {
                 weight_surgeon::i18n::pick("Attention needed", "Attention requise")
             }
