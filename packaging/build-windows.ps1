@@ -48,6 +48,10 @@ if ($DryRun) {
   Copy-Item (Join-Path $root "target\release\surgeon.exe") $stage
 }
 Copy-Item (Join-Path $PSScriptRoot "windows\README-WINDOWS.txt") $stage
+# The Apache-2.0 license, NOTICE and the licenses of the data and fonts the binaries embed.
+Copy-Item (Join-Path $root "LICENSE"), (Join-Path $root "NOTICE") $stage
+$licenses = New-Item -ItemType Directory -Force (Join-Path $stage "licenses")
+Copy-Item (Join-Path $root "src\bench\builtin\*.LICENSE.txt"), (Join-Path $gui "assets\fonts\*-OFL.txt") $licenses
 
 # --- optional signing -------------------------------------------------------------------
 $signed = $false
@@ -74,7 +78,7 @@ if (-not $DryRun -and $env:SIGN_CERT_BASE64 -and $env:SIGN_CERT_PASSWORD) {
 $base = "weight-surgeon-$Version-windows-x64"
 $zipDir = Join-Path $out $base
 New-Item -ItemType Directory -Force $zipDir | Out-Null
-Copy-Item (Join-Path $stage "*") $zipDir
+Copy-Item (Join-Path $stage "*") $zipDir -Recurse
 "Portable mode: this file makes the app keep everything in .\data" | Set-Content (Join-Path $zipDir "portable.txt")
 Compress-Archive -Path $zipDir -DestinationPath (Join-Path $out "$base.zip")
 Remove-Item $zipDir -Recurse -Force

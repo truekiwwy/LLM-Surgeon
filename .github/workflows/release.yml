@@ -1,9 +1,18 @@
 name: Release
 
-# Builds the Windows distribution when a version tag is pushed: portable ZIP, per-user
-# installer and SHA256SUMS, attached to a DRAFT release that a maintainer publishes after
-# checking it. Code signing is optional: without the two secrets below the binaries are
-# built unsigned (see docs/DESKTOP.md for the SmartScreen warning that comes with that).
+# Builds the distribution when a version tag is pushed and attaches it to a DRAFT release
+# that a maintainer publishes after checking it (install.sh and install.ps1 only see
+# published releases):
+#
+#   weight-surgeon-<version>-windows-x64.zip and -setup.exe   x86_64-pc-windows-msvc
+#   weight-surgeon-<version>-linux-x64.tar.gz                 x86_64-unknown-linux-gnu
+#   weight-surgeon-<version>-linux-arm64.tar.gz               aarch64-unknown-linux-gnu
+#   weight-surgeon-<version>-macos-arm64.tar.gz               aarch64-apple-darwin
+#   SHA256SUMS                                                every file above
+#
+# The Windows names are the ones the desktop app's update check looks for. Code signing is
+# Windows only and optional: without the two secrets below the binaries are built unsigned
+# (see docs/DESKTOP.md for the SmartScreen warning that comes with that).
 #
 #   SIGN_CERT_BASE64    base64 of a code-signing .pfx
 #   SIGN_CERT_PASSWORD  its password
@@ -13,14 +22,31 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  version:
+    name: tag matches the crate versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every manifest has the tag's version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          for manifest in Cargo.toml crates/surgeon-gui/Cargo.toml crates/surgeon-tui/Cargo.toml; do
+            crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -n 1)
+            if [ "$crate" != "$tag" ]; then
+              echo "::error::tag $tag does not match the version $crate of $manifest"
+              exit 1
+            fi
+          done
+
   windows:
     name: windows x86_64
+    needs: version
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -31,13 +57,6 @@ jobs:
           toolchain: "1.97"
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-
-      - name: Tag matches the crate version
-        shell: pwsh
-        run: |
-          $crate = (Select-String -Path crates/surgeon-gui/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          $tag = "${env:GITHUB_REF_NAME}".TrimStart('v')
-          if ($crate -ne $tag) { throw "tag $tag does not match crates/surgeon-gui/Cargo.toml version $crate" }
 
       - name: Engine stays pure (deps_purity)
         run: cargo test --locked --test deps_purity
@@ -62,7 +81,7 @@ jobs:
           }
           $nsis | Out-File -Append -Encoding ascii $env:GITHUB_PATH
 
-      - name: Build ZIP, installer and checksums
+      - name: Build ZIP and installer
         shell: pwsh
         env:
           SIGN_CERT_BASE64: ${{ secrets.SIGN_CERT_BASE64 }}
@@ -79,13 +98,73 @@ jobs:
           Write-Host $out
           if ($LASTEXITCODE -ne 0) { throw "self-test failed" }
 
+      # The release job writes one SHA256SUMS for every platform.
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
-          path: dist/*
+          path: |
+            dist/*.zip
+            dist/*.exe
+          if-no-files-found: error
+
+  unix:
+    name: ${{ matrix.target }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # Ubuntu 22.04 runners: binaries linked against glibc 2.35 also run on older distros.
+          - target: x86_64-unknown-linux-gnu
+            platform: linux-x64
+            os: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            platform: linux-arm64
+            os: ubuntu-22.04-arm
+          - target: aarch64-apple-darwin
+            platform: macos-arm64
+            os: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97"
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the archive
+        run: bash packaging/build-unix.sh "${GITHUB_REF_NAME#v}" "${{ matrix.platform }}"
+
+      - name: The archive is for this target
+        run: test "$(rustc -vV | sed -n 's/^host: //p')" = "${{ matrix.target }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: draft release
+    needs: [windows, unix]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: One SHA256SUMS for every asset
+        working-directory: assets
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
 
       - name: Draft release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${env:GITHUB_REF_NAME}" dist/* --draft --generate-notes --title "${env:GITHUB_REF_NAME}"
+        run: gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --draft --generate-notes --title "$GITHUB_REF_NAME"

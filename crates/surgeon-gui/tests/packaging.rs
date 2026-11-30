@@ -57,6 +57,27 @@ fn the_release_workflow_runs_on_version_tags_and_does_not_publish_by_itself() {
     );
     let check = repo(".github/workflows/packaging-check.yml");
     assert!(check.contains("-DryRun"));
+    for platform in ["linux-x64", "linux-arm64", "macos-arm64"] {
+        assert!(yml.contains(platform), "{platform}");
+    }
+    assert!(
+        yml.contains("sha256sum -- * > SHA256SUMS"),
+        "one SHA256SUMS for every asset"
+    );
+}
+
+#[test]
+fn every_package_carries_the_licenses() {
+    let nsi = repo("packaging/windows/installer.nsi");
+    for file in ["LICENSE", "NOTICE", "licenses"] {
+        assert!(nsi.contains(&format!("${{STAGE}}\\{file}")), "{file}");
+    }
+    for script in ["packaging/build-windows.ps1", "packaging/build-unix.sh"] {
+        let text = repo(script);
+        for file in ["LICENSE", "NOTICE", ".LICENSE.txt", "-OFL.txt"] {
+            assert!(text.contains(file), "{script}: {file}");
+        }
+    }
 }
 
 #[test]

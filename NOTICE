@@ -4,7 +4,8 @@ Copyright 2026 The weight-surgeon authors
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 It bundles the third-party material below. Each item keeps its own license, which applies
-to that item only.
+to that item only. The release archives and installs carry the license files named below
+in their licenses/ folder.
 
 1. JBB-Behaviors (JailbreakBench)
    Bundled in: src/bench/builtin/safety.json, embedded in the surgeon and surgeon-gui
