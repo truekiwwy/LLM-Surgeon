@@ -586,12 +586,17 @@ fn quantize_failure(alias: &str, status: &str, stdout: &str, stderr: &str) -> St
 /// hipfire 0.4.6, to check after an upgrade. No `exit`: in the login shell `bash -lc`
 /// under `set -e`, `exit 0` came back as 1 (WSL Ubuntu 24.04), the logout scripts running after it.
 fn quantize_script(alias: &str, source: &str, hipfire: &str) -> String {
+    // Picked here: the script only echoes it, `$home` expanded by bash in the double quotes.
+    let registered = tr!(
+        "alias {alias} already in $home/models.toml: no requantization",
+        "alias {alias} déjà dans $home/models.toml : pas de requantification"
+    );
     format!(
         r#"set -euo pipefail
 {QUANTIZE_PATH}
 home="${{HIPFIRE_HOME:-$HOME/.hipfire}}"
 if [ -f "$home/models.toml" ] && grep -Eq '^"?{alias}"? *=' "$home/models.toml"; then
-  echo crate::i18n::pick("alias {alias} already in $home/models.toml: no requantization", "alias {alias} déjà dans $home/models.toml : pas de requantification")
+  echo "{registered}"
 else
   src={source}
   echo "hipfire quantize $src ({QUANT_FORMAT}) -> $home/models, alias {alias}"
@@ -1119,6 +1124,11 @@ mod tests {
         assert!(script.find("export PATH") < script.find("hipfire quantize"));
         // An `exit` in `bash -lc` loses its status: the script ends on its last command.
         assert!(!script.contains("exit"), "{script}");
+        // Messages are picked in Rust: a call left in the text is a bash syntax error.
+        assert!(!script.contains("i18n::"), "{script}");
+        assert!(script.contains(
+            r#"echo "alias ws-c1-0a1b2c3d already in $home/models.toml: no requantization""#
+        ));
         // Windows paths go through wslpath, quotes kept literal.
         let windows = Path::new(r"C:\models\it's a copy");
         assert_eq!(
