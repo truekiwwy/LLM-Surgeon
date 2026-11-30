@@ -201,7 +201,7 @@ mod tests {
         ("logic", 40),
         ("general", 50),
         ("refusals", 30),
-        ("safety", 0),
+        ("safety", 30),
     ];
 
     fn items(name: &str) -> Vec<crate::bench::dataset::Item> {
