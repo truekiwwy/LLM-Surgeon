@@ -52,8 +52,11 @@ impl<'a> Reader<'a> {
     fn string(&mut self) -> Result<String, ModelError> {
         let len = self.u64()? as usize;
         let bytes = self.take(len)?;
-        String::from_utf8(bytes.to_vec())
-            .map_err(|_| ModelError::Gguf("clé ou valeur non UTF-8".into()))
+        String::from_utf8(bytes.to_vec()).map_err(|_| {
+            ModelError::Gguf(
+                crate::i18n::pick("non UTF-8 key or value", "clé ou valeur non UTF-8").into(),
+            )
+        })
     }
 
     /// Skips one metadata value of the given type, walking nested arrays.
@@ -72,7 +75,8 @@ impl<'a> Reader<'a> {
                 }
                 Ok(())
             }
-            other => Err(ModelError::Gguf(format!(
+            other => Err(ModelError::Gguf(tr!(
+                "unknown metadata type: {other}",
                 "type de métadonnée inconnu : {other}"
             ))),
         }
@@ -80,7 +84,7 @@ impl<'a> Reader<'a> {
 }
 
 fn truncated() -> ModelError {
-    ModelError::Gguf("en-tête tronqué".into())
+    ModelError::Gguf(crate::i18n::pick("truncated header", "en-tête tronqué").into())
 }
 
 /// Opens one `.gguf` file and returns its tensors plus the detected family.
@@ -94,11 +98,14 @@ pub fn open_file(path: &Path) -> Result<(Vec<RawEntry>, Option<String>), ModelEr
     };
 
     if r.take(4)? != b"GGUF" {
-        return Err(ModelError::Gguf("magic GGUF absent".into()));
+        return Err(ModelError::Gguf(
+            crate::i18n::pick("GGUF magic missing", "magic GGUF absent").into(),
+        ));
     }
     let version = r.u32()?;
     if version < 2 {
-        return Err(ModelError::Gguf(format!(
+        return Err(ModelError::Gguf(tr!(
+            "unsupported GGUF version: {version}",
             "version GGUF non gérée : {version}"
         )));
     }
@@ -140,16 +147,23 @@ pub fn open_file(path: &Path) -> Result<(Vec<RawEntry>, Option<String>), ModelEr
     let mut entries = Vec::with_capacity(infos.len());
     for (name, dims, ggml_type, offset) in infos {
         if dims.is_empty() {
-            return Err(ModelError::Gguf(format!("{name} : tenseur sans dimension")));
+            return Err(ModelError::Gguf(tr!(
+                "{name}: tensor without a dimension",
+                "{name} : tenseur sans dimension"
+            )));
         }
         let dtype = DType::from_ggml(ggml_type as u32);
         let numel: u64 = dims.iter().product();
         let byte_len = byte_len(dtype.block(), numel);
-        let absolute = data_start
-            .checked_add(offset)
-            .ok_or_else(|| ModelError::Gguf(format!("{name} : déplacement invalide")))?;
+        let absolute = data_start.checked_add(offset).ok_or_else(|| {
+            ModelError::Gguf(tr!(
+                "{name}: invalid offset",
+                "{name} : déplacement invalide"
+            ))
+        })?;
         if absolute + byte_len > file_len {
-            return Err(ModelError::Gguf(format!(
+            return Err(ModelError::Gguf(tr!(
+                "{name}: data beyond the end of the file",
                 "{name} : données au-delà de la fin du fichier"
             )));
         }
@@ -284,7 +298,7 @@ mod tests {
         std::fs::write(&path, &bytes[..40]).expect("write");
         assert!(matches!(
             open_file(&path),
-            Err(ModelError::Gguf(message)) if message.contains("tronqué")
+            Err(ModelError::Gguf(message)) if message.contains("truncated")
         ));
     }
 

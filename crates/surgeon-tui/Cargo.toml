@@ -17,7 +17,7 @@ path = "src/main.rs"
 crossterm = { version = "0.29.0", features = ["event-stream"] }
 half = { version = "2.7.1", features = ["std"] }
 memmap2 = "0.9.12"
-clap = { version = "4.6.7", features = ["derive"] }
+clap = { version = "4.6.7", features = ["derive", "env"] }
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 safetensors = "0.8.0"

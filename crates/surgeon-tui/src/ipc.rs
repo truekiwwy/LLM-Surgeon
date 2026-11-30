@@ -93,14 +93,16 @@ impl IpcCommand {
     /// Parses one JSON document; a typed error string is returned to the agent.
     pub fn from_value(value: &Value) -> Result<IpcCommand, String> {
         let parsed: CommandWire = serde_json::from_value(value.clone())
-            .map_err(|e| format!("commande invalide : {e}"))?;
+            .map_err(|e| tr!("invalid command: {e}", "commande invalide : {e}"))?;
         match parsed {
             CommandWire::Ping => Ok(IpcCommand::Ping),
             CommandWire::HighlightLayer { layer } => Ok(IpcCommand::HighlightLayer { layer }),
             CommandWire::SelectTensor { name } => Ok(IpcCommand::SelectTensor { name }),
             CommandWire::PreviewPatch { tensor, alpha } => {
                 if !alpha.is_finite() {
-                    return Err("alpha doit être fini".into());
+                    return Err(
+                        crate::i18n::pick("alpha must be finite", "alpha doit être fini").into(),
+                    );
                 }
                 Ok(IpcCommand::PreviewPatch { tensor, alpha })
             }
@@ -112,7 +114,11 @@ impl IpcCommand {
                     Ok(IpcCommand::GraphPatch { patch })
                 }
                 Some("update") => Ok(IpcCommand::GraphPatch { patch }),
-                _ => Err("graph_patch : patch de type snapshot (avec report) ou update".into()),
+                _ => Err(crate::i18n::pick(
+                    "graph_patch: a snapshot (with report) or update patch",
+                    "graph_patch : patch de type snapshot (avec report) ou update",
+                )
+                .into()),
             },
             CommandWire::GraphStream => Ok(IpcCommand::GraphStream),
         }
@@ -157,7 +163,11 @@ impl GraphRelay {
             Some("snapshot") => self.patches = vec![patch],
             Some("update") if !self.patches.is_empty() => self.patches.push(patch),
             _ => {
-                return json!({"ok": false, "error": "graph_patch : update sans snapshot préalable"})
+                return json!({"ok": false, "error": crate::i18n::pick(
+                    "graph_patch: update without an earlier \
+                 snapshot",
+                    "graph_patch : update sans snapshot préalable",
+                )})
             }
         }
         json!({"ok": true, "patches": self.patches.len()})
@@ -313,7 +323,11 @@ async fn serve_pipe(
     _name: &str,
     _tx: mpsc::UnboundedSender<IpcRequest>,
 ) -> Result<(), BridgeError> {
-    Err(std::io::Error::other("named pipes : Windows uniquement").into())
+    Err(std::io::Error::other(crate::i18n::pick(
+        "named pipes: Windows only",
+        "named pipes : Windows uniquement",
+    ))
+    .into())
 }
 
 /// One connection: any number of JSON lines, one reply per line.
@@ -341,7 +355,9 @@ async fn process_line(line: &str, tx: &mpsc::UnboundedSender<IpcRequest>) -> Val
     let parsed: Result<Value, _> = serde_json::from_str(line.trim());
     let value = match parsed {
         Ok(value) => value,
-        Err(e) => return json!({"ok": false, "error": format!("json invalide : {e}")}),
+        Err(e) => {
+            return json!({"ok": false, "error": tr!("invalid json: {e}", "json invalide : {e}")})
+        }
     };
     match IpcCommand::from_value(&value) {
         Ok(command) => {
@@ -355,12 +371,14 @@ async fn process_line(line: &str, tx: &mpsc::UnboundedSender<IpcRequest>) -> Val
                     })
                     .is_err()
                 {
-                    return json!({"ok": false, "error": "interface hors ligne"});
+                    return json!({"ok": false, "error": crate::i18n::pick("interface offline", "interface hors ligne")});
                 }
                 match tokio::time::timeout(std::time::Duration::from_secs(5), received).await {
                     Ok(Ok(answer)) if snapshot => json!({"ok": true, "snapshot": answer}),
                     Ok(Ok(reply)) => reply,
-                    _ => json!({"ok": false, "error": "réponse de l'interface expirée"}),
+                    _ => {
+                        json!({"ok": false, "error": crate::i18n::pick("interface answer timed out", "réponse de l'interface expirée")})
+                    }
                 }
             } else {
                 if tx
@@ -370,7 +388,7 @@ async fn process_line(line: &str, tx: &mpsc::UnboundedSender<IpcRequest>) -> Val
                     })
                     .is_err()
                 {
-                    return json!({"ok": false, "error": "interface hors ligne"});
+                    return json!({"ok": false, "error": crate::i18n::pick("interface offline", "interface hors ligne")});
                 }
                 value_ack(&value)
             }
@@ -398,9 +416,11 @@ pub async fn send_commands(
             let stream = tokio::net::UnixStream::connect(path).await?;
             exchange(stream, commands).await
         }
-        IpcTarget::WindowsPipe(_) => {
-            Err(std::io::Error::other("named pipes : Windows uniquement").into())
-        }
+        IpcTarget::WindowsPipe(_) => Err(std::io::Error::other(crate::i18n::pick(
+            "named pipes: Windows only",
+            "named pipes : Windows uniquement",
+        ))
+        .into()),
     }
 }
 
@@ -411,9 +431,11 @@ pub async fn send_commands(
     commands: &[Value],
 ) -> Result<Vec<Value>, BridgeError> {
     match target {
-        IpcTarget::Unix(_) => {
-            Err(std::io::Error::other("sockets unix : Linux/macOS uniquement").into())
-        }
+        IpcTarget::Unix(_) => Err(std::io::Error::other(crate::i18n::pick(
+            "unix sockets: Linux/macOS only",
+            "sockets unix : Linux/macOS uniquement",
+        ))
+        .into()),
         IpcTarget::WindowsPipe(name) => {
             let stream = tokio::net::windows::named_pipe::ClientOptions::new()
                 .open(format!(r"\\.\pipe\{name}"))?;

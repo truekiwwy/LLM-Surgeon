@@ -39,7 +39,7 @@ async fn main() {
                 println!("{reply}");
             }
         }
-        Err(e) => eprintln!("bridge {} injoignable : {e}", target.display()),
+        Err(e) => eprintln!("bridge {} unreachable: {e}", target.display()),
     }
 }
 

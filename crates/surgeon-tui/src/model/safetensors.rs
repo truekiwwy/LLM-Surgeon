@@ -22,7 +22,12 @@ pub fn open_dir(dir: &Path) -> Result<(Vec<RawEntry>, Format), ModelError> {
         let weight_map = json
             .get("weight_map")
             .and_then(|m| m.as_object())
-            .ok_or_else(|| ModelError::Json(serde::de::Error::custom("index sans weight_map")))?;
+            .ok_or_else(|| {
+                ModelError::Json(serde::de::Error::custom(crate::i18n::pick(
+                    "index without weight_map",
+                    "index sans weight_map",
+                )))
+            })?;
         let mut files: Vec<String> = weight_map
             .values()
             .filter_map(|v| v.as_str())

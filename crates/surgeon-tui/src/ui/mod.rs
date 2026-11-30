@@ -78,7 +78,8 @@ fn draw_filter_bar(frame: &mut ratatui::Frame, area: ratatui::prelude::Rect, app
         ]
     } else {
         vec![Span::styled(
-            format!(
+            tr!(
+                "  / search   r role: {}   text filter: {}",
                 "  / recherche   r rôle : {}   filtre texte : {}",
                 filter_label(app),
                 if app.text_filter.is_empty() {
@@ -100,7 +101,10 @@ fn draw_status(frame: &mut ratatui::Frame, area: ratatui::prelude::Rect, app: &A
     let Some(entry) = app.selected() else {
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(
-                " aucun tenseur — vérifiez le chemin du modèle",
+                crate::i18n::pick(
+                    " no tensor — check the model path",
+                    " aucun tenseur — vérifiez le chemin du modèle",
+                ),
                 Style::new().fg(theme::DIM),
             ))),
             area,
@@ -115,8 +119,8 @@ fn draw_status(frame: &mut ratatui::Frame, area: ratatui::prelude::Rect, app: &A
             stats.r_eff,
             crate::model::metrics::BASIS
         ),
-        Some(_) => "métriques indisponibles".to_owned(),
-        None => "métriques en cours…".to_owned(),
+        Some(_) => crate::i18n::pick("metrics unavailable", "métriques indisponibles").to_owned(),
+        None => crate::i18n::pick("metrics in progress…", "métriques en cours…").to_owned(),
     };
     let exactness = app.selected_exactness().map(|e| e.label()).unwrap_or("—");
     frame.render_widget(

@@ -50,7 +50,7 @@ async fn connect(target: &IpcTarget, rx: &mut tokio::sync::mpsc::UnboundedReceiv
             break;
         }
         if std::time::Instant::now() > deadline {
-            panic!("le serveur n'écoute pas sur {}", target.display());
+            panic!("the server does not listen on {}", target.display());
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }

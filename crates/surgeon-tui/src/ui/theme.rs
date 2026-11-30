@@ -43,7 +43,8 @@ pub const fn exactness_color(exactness: crate::model::roles::Exactness) -> Color
 
 /// Severity colors for the event log.
 pub fn log_color(line: &str) -> Color {
-    if line.contains("échec") || line.contains("erreur") || line.contains("impossible") {
+    let failed = ["failed", "error", "cannot", "échec", "erreur", "impossible"];
+    if failed.iter().any(|w| line.contains(w)) {
         Color::Red
     } else if line.contains("agent") {
         Color::Indexed(75)

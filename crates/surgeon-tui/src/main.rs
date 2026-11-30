@@ -15,7 +15,7 @@ use surgeon_tui::terminal;
 #[command(
     name = "surgeon-tui",
     version,
-    about = "Inspection interactive de la topologie spectrale des poids LLM (Safetensors / GGUF)"
+    about = "Interactive inspection of the spectral topology of LLM weights (Safetensors / GGUF)"
 )]
 struct Cli {
     /// Model to inspect: a .safetensors file, a checkpoint directory or a .gguf file.
@@ -29,17 +29,31 @@ struct Cli {
     /// Agent command template; {context} is replaced by the snippet path.
     #[arg(long, default_value = "claude {context}", value_name = "TEMPLATE")]
     agent_command: String,
+
+    /// Language of the messages, as for `surgeon`.
+    #[arg(long, value_enum, env = "SURGEON_LANG", default_value = "en")]
+    lang: Lang,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Lang {
+    En,
+    Fr,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    surgeon_tui::i18n::set_french(cli.lang == Lang::Fr);
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
     {
         Ok(runtime) => runtime,
         Err(e) => {
-            eprintln!("runtime tokio : {e}");
+            eprintln!(
+                "{}",
+                surgeon_tui::tr!("tokio runtime: {e}", "runtime tokio : {e}")
+            );
             return ExitCode::FAILURE;
         }
     };

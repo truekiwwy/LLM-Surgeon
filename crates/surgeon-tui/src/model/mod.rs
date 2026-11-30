@@ -131,17 +131,17 @@ pub(crate) fn map_file(path: &Path) -> Result<Mmap, ModelError> {
 
 #[derive(Debug, Error)]
 pub enum ModelError {
-    #[error("chemin introuvable : {0}")]
+    #[error("{}", tr!("path not found: {0}", "chemin introuvable : {0}", .0))]
     NotFound(String),
-    #[error("format non reconnu (attendu .safetensors, un dossier de checkpoint ou .gguf) : {0}")]
+    #[error("{}", tr!("unrecognized format (expected .safetensors, a checkpoint folder or .gguf): {0}", "format non reconnu (attendu .safetensors, un dossier de checkpoint ou .gguf) : {0}", .0))]
     UnknownFormat(String),
-    #[error("safetensors : {0}")]
+    #[error("{}", tr!("safetensors: {0}", "safetensors : {0}", .0))]
     SafeTensors(#[from] ::safetensors::SafeTensorError),
-    #[error("gguf : {0}")]
+    #[error("{}", tr!("gguf: {0}", "gguf : {0}", .0))]
     Gguf(String),
-    #[error("io : {0}")]
+    #[error("{}", tr!("io: {0}", "io : {0}", .0))]
     Io(#[from] std::io::Error),
-    #[error("json : {0}")]
+    #[error("{}", tr!("json: {0}", "json : {0}", .0))]
     Json(#[from] serde_json::Error),
 }
 

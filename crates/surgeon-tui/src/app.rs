@@ -66,9 +66,9 @@ pub struct PatchPreview {
 
 #[derive(Debug, Error)]
 pub enum AppError {
-    #[error("io : {0}")]
+    #[error("{}", tr!("io: {0}", "io : {0}", .0))]
     Io(#[from] std::io::Error),
-    #[error("rendu : {0}")]
+    #[error("{}", tr!("rendering: {0}", "rendu : {0}", .0))]
     Render(String),
 }
 
@@ -115,7 +115,10 @@ impl App {
             ipc_display,
             quit: false,
         };
-        app.log("prêt — Ctrl+E exporte le contexte, Ctrl+P lance l'agent, / filtre");
+        app.log(crate::i18n::pick(
+            "ready — Ctrl+E exports the context, Ctrl+P starts the agent, / filters",
+            "prêt — Ctrl+E exporte le contexte, Ctrl+P lance l'agent, / filtre",
+        ));
         app
     }
 
@@ -193,8 +196,8 @@ impl App {
         };
         self.refilter();
         self.log(match self.role_filter {
-            Some(r) => format!("filtre rôle : {r}"),
-            None => "filtre rôle : aucun".to_owned(),
+            Some(r) => tr!("role filter: {r}", "filtre rôle : {r}"),
+            None => crate::i18n::pick("role filter: none", "filtre rôle : aucun").to_owned(),
         });
     }
 
@@ -244,12 +247,15 @@ impl App {
             KeyCode::Esc => {
                 if self.preview.is_some() {
                     self.preview = None;
-                    self.log("aperçu patch effacé");
+                    self.log(crate::i18n::pick(
+                        "patch preview cleared",
+                        "aperçu patch effacé",
+                    ));
                 } else if self.role_filter.is_some() || !self.text_filter.is_empty() {
                     self.text_filter.clear();
                     self.role_filter = None;
                     self.refilter();
-                    self.log("filtres effacés");
+                    self.log(crate::i18n::pick("filters cleared", "filtres effacés"));
                 } else {
                     self.quit = true;
                     return Control::Quit;
@@ -286,7 +292,10 @@ impl App {
             }
             KeyCode::Enter => {
                 if self.focus == Focus::Layers {
-                    self.log("tenseur épinglé pour l'inspecteur");
+                    self.log(crate::i18n::pick(
+                        "tensor pinned for the inspector",
+                        "tenseur épinglé pour l'inspecteur",
+                    ));
                 }
                 Control::Continue
             }
@@ -321,7 +330,7 @@ impl App {
     pub fn on_ipc(&mut self, request: IpcRequest) {
         let IpcRequest { command, reply } = request;
         match command {
-            IpcCommand::Ping => self.log("agent : ping"),
+            IpcCommand::Ping => self.log(crate::i18n::pick("agent: ping", "agent : ping")),
             IpcCommand::HighlightLayer { layer } => {
                 let layer_u32 = u32::try_from(layer).unwrap_or(u32::MAX);
                 self.highlight = Some((layer_u32, Instant::now()));
@@ -343,14 +352,20 @@ impl App {
                         self.sel = position;
                     }
                 }
-                self.log(format!("agent : couche L{layer} mise en évidence"));
+                self.log(tr!(
+                    "agent: layer L{layer} highlighted",
+                    "agent : couche L{layer} mise en évidence"
+                ));
             }
             IpcCommand::SelectTensor { name } => match self.index.index_of(&name) {
                 Some(index) => {
                     self.jump_to(index);
-                    self.log(format!("agent : sélection {name}"));
+                    self.log(tr!("agent: selected {name}", "agent : sélection {name}"));
                 }
-                None => self.log(format!("agent : tenseur inconnu {name}")),
+                None => self.log(tr!(
+                    "agent: unknown tensor {name}",
+                    "agent : tenseur inconnu {name}"
+                )),
             },
             IpcCommand::PreviewPatch { tensor, alpha } => {
                 if let Some(index) = self.index.index_of(&tensor) {
@@ -361,22 +376,32 @@ impl App {
                     alpha,
                     at: Instant::now(),
                 });
-                self.log(format!("agent : aperçu {tensor} (α = {alpha:.4})"));
+                self.log(tr!(
+                    "agent: preview {tensor} (α = {alpha:.4})",
+                    "agent : aperçu {tensor} (α = {alpha:.4})"
+                ));
             }
             IpcCommand::ClearPreview => {
                 self.preview = None;
-                self.log("agent : aperçu effacé");
+                self.log(crate::i18n::pick(
+                    "agent: preview cleared",
+                    "agent : aperçu effacé",
+                ));
             }
             IpcCommand::SetFilter { role } => match role.as_deref().map(Role::from_filter) {
                 None => {
                     self.set_role_filter(None);
-                    self.log("agent : filtre désactivé");
+                    self.log(crate::i18n::pick(
+                        "agent: filter off",
+                        "agent : filtre désactivé",
+                    ));
                 }
                 Some(Some(r)) => {
                     self.set_role_filter(Some(r));
-                    self.log(format!("agent : filtre {r}"));
+                    self.log(tr!("agent: filter {r}", "agent : filtre {r}"));
                 }
-                Some(None) => self.log(format!(
+                Some(None) => self.log(tr!(
+                    "agent: unknown role {:?}",
                     "agent : rôle inconnu {:?}",
                     role.as_deref().unwrap_or("")
                 )),
@@ -389,8 +414,14 @@ impl App {
             IpcCommand::GraphPatch { patch } => {
                 let answer = self.graph.push(patch);
                 match answer["patches"].as_u64() {
-                    Some(n) => self.log(format!("agent : graphe, {n} patch(s) depuis le snapshot")),
-                    None => self.log("agent : update de graphe sans snapshot, ignoré"),
+                    Some(n) => self.log(tr!(
+                        "agent: graph, {n} patch(es) since the snapshot",
+                        "agent : graphe, {n} patch(s) depuis le snapshot"
+                    )),
+                    None => self.log(crate::i18n::pick(
+                        "agent: graph update without a snapshot, ignored",
+                        "agent : update de graphe sans snapshot, ignoré",
+                    )),
                 }
                 if let Some(sender) = reply {
                     let _ = sender.send(answer);
@@ -418,7 +449,10 @@ impl App {
     pub fn snapshot(&self) -> Snapshot {
         let entry = self.selected();
         Snapshot {
-            tensor: entry.map_or_else(|| "<aucun>".to_owned(), |e| e.name.clone()),
+            tensor: entry.map_or_else(
+                || crate::i18n::pick("<none>", "<aucun>").to_owned(),
+                |e| e.name.clone(),
+            ),
             role: entry.map_or_else(|| "none".to_owned(), |e| e.role.label().to_owned()),
             layer: entry.and_then(|e| e.layer),
             shape: entry.map_or_else(Vec::new, |e| e.shape.clone()),
@@ -431,7 +465,7 @@ impl App {
     /// Writes the Markdown snippet for the selection; returns the path.
     pub fn export_context(&mut self) -> Option<String> {
         let Some(entry) = self.selected().cloned() else {
-            self.log("rien à exporter");
+            self.log(crate::i18n::pick("nothing to export", "rien à exporter"));
             return None;
         };
         let info = ContextInfo {
@@ -445,11 +479,14 @@ impl App {
         match info.write_temp() {
             Ok(path) => {
                 let shown = path.display().to_string();
-                self.log(format!("contexte exporté : {shown}"));
+                self.log(tr!(
+                    "context exported: {shown}",
+                    "contexte exporté : {shown}"
+                ));
                 Some(shown)
             }
             Err(e) => {
-                self.log(format!("export impossible : {e}"));
+                self.log(tr!("export failed: {e}", "export impossible : {e}"));
                 None
             }
         }
@@ -590,14 +627,14 @@ pub async fn run(
                                 let detail = run_agent_with_suspend(terminal, &app.agent_command, &info);
                                 app.log(detail);
                             } else {
-                                app.log("aucun tenseur sélectionné pour l'agent");
+                                app.log(crate::i18n::pick("no tensor selected for the agent", "aucun tenseur sélectionné pour l'agent"));
                             }
                         }
                         Control::Quit => app.quit = true,
                     },
                     Some(AppEvent::Ipc(request)) => app.on_ipc(request),
                     Some(AppEvent::Metrics { index, stats }) => app.on_metrics(index, stats),
-                    Some(AppEvent::AgentDone { detail }) => app.log(format!("agent : {detail}")),
+                    Some(AppEvent::AgentDone { detail }) => app.log(tr!("agent: {detail}", "agent : {detail}")),
                     None => break,
                 }
             }
@@ -615,17 +652,27 @@ pub fn run_agent_with_suspend(
 ) -> String {
     let file = match info.write_temp() {
         Ok(path) => path,
-        Err(e) => return format!("lancement impossible : {e}"),
+        Err(e) => return tr!("cannot start: {e}", "lancement impossible : {e}"),
     };
     let argv = agent_argv(template, &file);
     let shown = argv.join(" ");
     if crate::terminal::suspend(terminal).is_err() {
-        return "lancement impossible : terminal non restaurable".into();
+        return crate::i18n::pick(
+            "cannot start: the terminal cannot be restored",
+            "lancement impossible : terminal non restaurable",
+        )
+        .into();
     }
     let result = launch_agent(&argv);
     let _ = crate::terminal::resume(terminal);
     match result {
-        Ok(code) => format!("exécuté ({shown}) → code {code}"),
-        Err(e) => format!("échec du lancement ({shown}) : {e}"),
+        Ok(code) => tr!(
+            "ran ({shown}) → code {code}",
+            "exécuté ({shown}) → code {code}"
+        ),
+        Err(e) => tr!(
+            "start failed ({shown}): {e}",
+            "échec du lancement ({shown}) : {e}"
+        ),
     }
 }

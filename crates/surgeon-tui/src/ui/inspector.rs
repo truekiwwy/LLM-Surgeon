@@ -18,7 +18,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let title = app
         .selected()
         .map(|e| format!(" {} ", e.name))
-        .unwrap_or_else(|| " Inspecteur ".to_owned());
+        .unwrap_or_else(|| crate::i18n::pick(" Inspector ", " Inspecteur ").to_owned());
     let block = Block::bordered()
         .title(Span::styled(
             title,
@@ -50,7 +50,10 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     if rows[1].height >= 1 {
         frame.render_widget(
             Paragraph::new(Span::styled(
-                " profil de magnitude des lignes (échantillon) :",
+                crate::i18n::pick(
+                    " row magnitude profile (sample):",
+                    " profil de magnitude des lignes (échantillon) :",
+                ),
                 theme::dim(),
             )),
             rows[1],
@@ -69,7 +72,7 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, entry: &crate::model::T
     };
     push(
         &mut lines,
-        "rôle",
+        crate::i18n::pick("role", "rôle"),
         Span::styled(
             format!("{} {}", entry.role, moe_label(entry.moe)),
             Style::new().fg(theme::role_color(entry.role)),
@@ -78,7 +81,7 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, entry: &crate::model::T
     if let Some(layer) = entry.layer {
         push(
             &mut lines,
-            "couche",
+            crate::i18n::pick("layer", "couche"),
             Span::styled(format!("L{layer}"), theme::base()),
         );
     }
@@ -93,18 +96,29 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, entry: &crate::model::T
         &mut lines,
         "forme",
         Span::styled(
-            format!("{} ({} éléments)", entry.shape_text(), entry.numel()),
+            tr!(
+                "{} ({} elements)",
+                "{} ({} éléments)",
+                entry.shape_text(),
+                entry.numel()
+            ),
             theme::base(),
         ),
     );
     let dtype_line = entry.dtype.bits_per_weight().map_or_else(
-        || format!("{} (non décodé)", entry.dtype.name()),
-        |bpw| format!("{} ({bpw:.2} bits/poids)", entry.dtype.name()),
+        || tr!("{} (not decoded)", "{} (non décodé)", entry.dtype.name()),
+        |bpw| {
+            tr!(
+                "{} ({bpw:.2} bits/weight)",
+                "{} ({bpw:.2} bits/poids)",
+                entry.dtype.name()
+            )
+        },
     );
     push(&mut lines, "dtype", Span::styled(dtype_line, theme::base()));
     push(
         &mut lines,
-        "octets / déplacement",
+        crate::i18n::pick("bytes / offset", "octets / déplacement"),
         Span::styled(
             format!("{} o @ {}", entry.byte_len, entry.file.display()),
             theme::base(),
@@ -115,14 +129,21 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, entry: &crate::model::T
             &mut lines,
             "ablation (project_out)",
             Span::styled(
-                format!("{} — effacement du résidu", exactness.label()),
+                tr!(
+                    "{} — residual erasure",
+                    "{} — effacement du résidu",
+                    exactness.label()
+                ),
                 Style::new().fg(theme::exactness_color(exactness)),
             ),
         ),
         None => push(
             &mut lines,
             "ablation (project_out)",
-            Span::styled("— (rôle non écrivain)", theme::dim()),
+            Span::styled(
+                crate::i18n::pick("— (not a writer role)", "— (rôle non écrivain)"),
+                theme::dim(),
+            ),
         ),
     }
     lines.push(Line::from(Span::styled("", theme::dim())));
@@ -132,14 +153,15 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, entry: &crate::model::T
             metrics_lines(&mut lines, stats);
         }
         Some(_) => lines.push(Line::from(Span::styled(
-            format!(
+            tr!(
+                "dtype {} not decoded — metrics unavailable",
                 "dtype {} non décodé — métriques indisponibles",
                 entry.dtype.name()
             ),
             Style::new().fg(theme::DIM),
         ))),
         None => lines.push(Line::from(Span::styled(
-            "métriques en cours de calcul…",
+            crate::i18n::pick("metrics being computed…", "métriques en cours de calcul…"),
             theme::dim(),
         ))),
     }
@@ -148,7 +170,12 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, entry: &crate::model::T
 
 fn metrics_lines(lines: &mut Vec<Line<'static>>, stats: &Stats) {
     let sample = if stats.sampled < stats.numel {
-        format!("échantillon {}/{}", stats.sampled, stats.numel)
+        tr!(
+            "sample {}/{}",
+            "échantillon {}/{}",
+            stats.sampled,
+            stats.numel
+        )
     } else {
         "exhaustif".to_owned()
     };
@@ -158,19 +185,23 @@ fn metrics_lines(lines: &mut Vec<Line<'static>>, stats: &Stats) {
             Span::styled(value, theme::base()),
         ]));
     };
-    row("norme L2", format!("{:.4} ({sample})", stats.l2));
+    row(
+        crate::i18n::pick("L2 norm", "norme L2"),
+        format!("{:.4} ({sample})", stats.l2),
+    );
     row("min / max", format!("{:.6} / {:.6}", stats.min, stats.max));
     row(
-        "moyenne / |moyenne|",
+        crate::i18n::pick("mean / |mean|", "moyenne / |moyenne|"),
         format!("{:.6} / {:.6}", stats.mean, stats.abs_mean),
     );
     row(
-        "kurtosis (excès)",
+        crate::i18n::pick("kurtosis (excess)", "kurtosis (excès)"),
         format!("{:.4} — outliers", stats.kurtosis),
     );
     row(
-        "rang effectif approx.",
-        format!(
+        crate::i18n::pick("approx. effective rank", "rang effectif approx."),
+        tr!(
+            "{:.2} / {} (random projection)",
             "{:.2} / {} (projection aléatoire)",
             stats.r_eff,
             crate::model::metrics::BASIS
@@ -220,9 +251,9 @@ fn moe_label(kind: MoeKind) -> &'static str {
     match kind {
         MoeKind::NotMoe => "",
         MoeKind::Dense => "(dense)",
-        MoeKind::Fused => "(experts fusionnés)",
-        MoeKind::Shared => "(expert partagé)",
-        MoeKind::Router => "(routeur)",
+        MoeKind::Fused => crate::i18n::pick("(fused experts)", "(experts fusionnés)"),
+        MoeKind::Shared => crate::i18n::pick("(shared expert)", "(expert partagé)"),
+        MoeKind::Router => crate::i18n::pick("(router)", "(routeur)"),
     }
 }
 

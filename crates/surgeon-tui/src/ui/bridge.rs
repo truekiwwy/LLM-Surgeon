@@ -15,7 +15,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let focused = app.focus == Focus::Bridge;
     let block = Block::bordered()
         .title(Span::styled(
-            " Bridge agents ",
+            crate::i18n::pick(" Agent bridge ", " Bridge agents "),
             Style::new().fg(if focused {
                 theme::BORDER_FOCUS
             } else {
@@ -60,7 +60,7 @@ fn render_log(frame: &mut Frame, area: Rect, app: &App) {
         })
         .collect();
     lines.push(Line::from(Span::styled(
-        format!(" ipc : {}", app.ipc_display),
+        tr!(" ipc: {}", " ipc : {}", app.ipc_display),
         theme::dim(),
     )));
     frame.render_widget(Paragraph::new(lines), area);
@@ -73,20 +73,28 @@ fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
             Line::from(vec![
                 Span::styled(" diff ", Style::new().fg(theme::HIGHLIGHT)),
                 Span::styled(
-                    format!(
+                    tr!(
+                        "{} · α={:.4} · rank 1 · {age} s ago",
                         "{} · α={:.4} · rang 1 · il y a {age} s",
-                        preview.tensor, preview.alpha
+                        preview.tensor,
+                        preview.alpha
                     ),
                     theme::base(),
                 ),
             ])
         }
         None => Line::from(Span::styled(
-            " aucun patch en attente — preview_patch via IPC",
+            crate::i18n::pick(
+                " no pending patch — preview_patch over IPC",
+                " aucun patch en attente — preview_patch via IPC",
+            ),
             theme::dim(),
         )),
     };
-    let block = Block::bordered().title(Span::styled(" Aperçu patch ", theme::dim()));
+    let block = Block::bordered().title(Span::styled(
+        crate::i18n::pick(" Patch preview ", " Aperçu patch "),
+        theme::dim(),
+    ));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     frame.render_widget(Paragraph::new(text), inner);
@@ -95,7 +103,8 @@ fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
 fn render_hints(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
-            format!(
+            tr!(
+                " Ctrl+E export · Ctrl+P run \"{}\" · Tab panel · q quit",
                 " Ctrl+E exporte · Ctrl+P lance « {} » · Tab panneau · q quitter",
                 app.agent_command
             ),

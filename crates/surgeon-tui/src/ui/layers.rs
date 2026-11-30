@@ -16,7 +16,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let focused = app.focus == Focus::Layers;
     let block = Block::bordered()
         .title(Span::styled(
-            format!(" Couches ({}) ", app.filtered.len()),
+            tr!(" Layers ({}) ", " Couches ({}) ", app.filtered.len()),
             Style::new().fg(if focused {
                 theme::BORDER_FOCUS
             } else {
@@ -31,7 +31,10 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height < 1 || app.filtered.is_empty() {
-        frame.render_widget(Paragraph::new(" aucun tenseur").style(theme::dim()), inner);
+        frame.render_widget(
+            Paragraph::new(crate::i18n::pick(" no tensor", " aucun tenseur")).style(theme::dim()),
+            inner,
+        );
         return;
     }
     let visible = inner.height as usize;
@@ -157,8 +160,10 @@ fn truncate_tail(name: &str, width: usize) -> String {
 
 /// The current role filter, for the filter bar.
 pub fn filter_label(app: &App) -> String {
-    app.role_filter
-        .map_or_else(|| "tous".to_owned(), |r| r.label().to_owned())
+    app.role_filter.map_or_else(
+        || crate::i18n::pick("all", "tous").to_owned(),
+        |r| r.label().to_owned(),
+    )
 }
 
 #[cfg(test)]

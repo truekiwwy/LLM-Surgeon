@@ -11,6 +11,10 @@
 //! - [`ui`]: the three-panel Ratatui interface.
 #![deny(unsafe_code)]
 
+// First: `tr!` must be defined before the modules that use it.
+#[macro_use]
+pub mod i18n;
+
 pub mod app;
 pub mod context;
 pub mod ipc;

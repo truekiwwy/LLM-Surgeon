@@ -24,67 +24,93 @@ impl ContextInfo {
     pub fn markdown(&self) -> String {
         let e = &self.entry;
         let mut out = String::new();
-        out.push_str("## Tenseur : `");
+        out.push_str(crate::i18n::pick("## Tensor: `", "## Tenseur : `"));
         out.push_str(&e.name);
         out.push_str("`\n\n");
-        out.push_str("| Propriété | Valeur |\n|---|---|\n");
+        out.push_str(crate::i18n::pick(
+            "| Property | Value |\n|---|---|\n",
+            "| Propriété | Valeur |\n|---|---|\n",
+        ));
         out.push_str(&format!("| Format | {} |\n", self.format));
-        out.push_str(&format!("| Forme | {} |\n", e.shape_text()));
+        out.push_str(&tr!("| Shape | {} |\n", "| Forme | {} |\n", e.shape_text()));
         out.push_str(&format!("| DType | {} |\n", e.dtype.name()));
         if let Some(bpw) = e.dtype.bits_per_weight() {
             out.push_str(&format!("| Bits/weight | {bpw:.2} |\n"));
         }
-        out.push_str(&format!("| Rôle | {} |\n", e.role));
+        out.push_str(&tr!("| Role | {} |\n", "| Rôle | {} |\n", e.role));
         if let Some(layer) = e.layer {
-            out.push_str(&format!("| Couche | {layer} |\n"));
+            out.push_str(&tr!("| Layer | {layer} |\n", "| Couche | {layer} |\n"));
         }
         if let Some(expert) = e.expert {
             out.push_str(&format!("| Expert | {expert} |\n"));
         }
-        out.push_str(&format!("| Taille | {} o |\n", e.byte_len));
+        out.push_str(&tr!("| Size | {} B |\n", "| Taille | {} o |\n", e.byte_len));
         if let Some(family) = &self.family {
-            out.push_str(&format!("| Famille | {family} |\n"));
+            out.push_str(&tr!("| Family | {family} |\n", "| Famille | {family} |\n"));
         }
         if let Some(exactness) = Exactness::for_entry(self.family.as_deref(), e) {
-            out.push_str(&format!(
+            out.push_str(&tr!(
+                "| Ablation exactness | {} |\n",
                 "| Exactitude d'ablation | {} |\n",
                 exactness.label()
             ));
         }
         if let Some(stats) = &self.stats {
-            out.push_str("\n### Métriques statiques\n\n");
+            out.push_str(crate::i18n::pick(
+                "\n### Static metrics\n\n",
+                "\n### Métriques statiques\n\n",
+            ));
             if stats.available {
-                out.push_str(&format!(
+                out.push_str(&tr!(
+                    "- L2 norm: {:.4}{}",
                     "- Norme L2 : {:.4}{}",
                     stats.l2,
                     if stats.sampled < stats.numel {
-                        format!(" (échantillon {}/{})", stats.sampled, stats.numel)
+                        tr!(
+                            " (sample {}/{})",
+                            " (échantillon {}/{})",
+                            stats.sampled,
+                            stats.numel
+                        )
                     } else {
                         String::new()
                     }
                 ));
                 out.push('\n');
-                out.push_str(&format!(
+                out.push_str(&tr!(
+                    "- Min / Max: {:.6} / {:.6}\n",
                     "- Min / Max : {:.6} / {:.6}\n",
-                    stats.min, stats.max
+                    stats.min,
+                    stats.max
                 ));
-                out.push_str(&format!(
+                out.push_str(&tr!(
+                    "- Mean / |mean|: {:.6} / {:.6}\n",
                     "- Moyenne / |moyenne| : {:.6} / {:.6}\n",
-                    stats.mean, stats.abs_mean
+                    stats.mean,
+                    stats.abs_mean
                 ));
-                out.push_str(&format!("- Kurtosis (excès) : {:.4}\n", stats.kurtosis));
-                out.push_str(&format!(
+                out.push_str(&tr!(
+                    "- Kurtosis (excess): {:.4}\n",
+                    "- Kurtosis (excès) : {:.4}\n",
+                    stats.kurtosis
+                ));
+                out.push_str(&tr!(
+                    "- Approx. effective rank: {:.2} / {}\n",
                     "- Rang effectif approx. : {:.2} / {}\n",
                     stats.r_eff,
                     crate::model::metrics::BASIS
                 ));
             } else {
-                out.push_str("- Dtype non décodé : métriques indisponibles.\n");
+                out.push_str(crate::i18n::pick(
+                    "- Dtype not decoded: metrics unavailable.\n",
+                    "- Dtype non décodé : métriques indisponibles.\n",
+                ));
             }
         } else {
-            out.push_str(
+            out.push_str(crate::i18n::pick(
+                "\n### Static metrics\n\n- Metrics unavailable (not computed yet).\n",
                 "\n### Métriques statiques\n\n- Métriques indisponibles (pas encore calculées).\n",
-            );
+            ));
         }
         out
     }
@@ -158,7 +184,10 @@ pub fn agent_argv(template: &str, context_file: &std::path::Path) -> Vec<String>
 /// The caller must have released the terminal (alternate screen off).
 pub fn launch_agent(argv: &[String]) -> Result<i32, std::io::Error> {
     let Some((program, args)) = argv.split_first() else {
-        return Err(std::io::Error::other("commande d'agent vide"));
+        return Err(std::io::Error::other(crate::i18n::pick(
+            "empty agent command",
+            "commande d'agent vide",
+        )));
     };
     let mut command = Command::new(program);
     command.args(args);
@@ -220,25 +249,25 @@ mod tests {
         assert!(md.contains("`model.layers.14.mlp.down_proj.weight`"));
         assert!(md.contains("Q6_K"));
         assert!(md.contains("[1024, 4096]"));
-        assert!(md.contains("| Couche | 14 |"));
+        assert!(md.contains("| Layer | 14 |"));
         assert!(md.contains("Exact"));
         assert!(md.contains("42.5000"));
-        assert!(md.contains("échantillon 16384/4194304"));
+        assert!(md.contains("sample 16384/4194304"));
         assert!(md.contains("8.25"));
-        assert!(!md.contains("échantillon") || md.contains("16384"));
+        assert!(!md.contains("sample") || md.contains("16384"));
     }
 
     #[test]
     fn markdown_reports_unavailable_metrics() {
         let md = info(None).markdown();
-        assert!(md.contains("indisponible"));
+        assert!(md.contains("unavailable"));
     }
 
     #[test]
     fn snippet_lands_in_a_real_temp_file() {
         let path = info(None).write_temp().expect("write");
         let content = std::fs::read_to_string(&path).expect("read back");
-        assert!(content.contains("## Tenseur"));
+        assert!(content.contains("## Tensor"));
         let _ = std::fs::remove_file(path);
     }
 
