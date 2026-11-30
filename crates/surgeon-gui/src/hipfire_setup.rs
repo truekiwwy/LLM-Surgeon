@@ -149,19 +149,37 @@ export PATH="/opt/rocm/bin:$PATH" HSA_ENABLE_DXG_DETECTION=1
 /// and the line goes in between the markers [`cleanup_script`] looks for.
 fn dids_step(w: &Workarounds, conf: &str) -> String {
     let dids = w.dids;
+    // Messages are picked here: the script only echoes them, inside double quotes.
+    let intro = weight_surgeon::tr!(
+        "      {dids} in {conf} (GPU outside the librocdxg matrix)",
+        "      {dids} dans {conf} (GPU hors de la matrice de librocdxg)"
+    );
+    let in_block = weight_surgeon::i18n::pick(
+        "      already there (weight-surgeon block)",
+        "      déjà présente (bloc weight-surgeon)",
+    );
+    let by_hand = weight_surgeon::i18n::pick(
+        "      already there, added outside weight-surgeon: left as is",
+        "      déjà présente, ajoutée hors weight-surgeon : laissée telle quelle",
+    );
+    let backup = weight_surgeon::tr!("      backup: {conf}.bak", "      sauvegarde : {conf}.bak");
+    let added = weight_surgeon::i18n::pick(
+        "      added (removal: surgeon-gui --hipfire-cleanup)",
+        "      ajoutée (retrait : surgeon-gui --hipfire-cleanup)",
+    );
     format!(
-        r#"echo weight_surgeon::i18n::pick("      {dids} in {conf} (GPU outside the librocdxg matrix)", "      {dids} dans {conf} (GPU hors de la matrice de librocdxg)")
+        r#"echo "{intro}"
 if grep -qxF '{BLOCK_START}' {conf} 2>/dev/null; then
-  echo weight_surgeon::i18n::pick("      already there (weight-surgeon block)", "      déjà présente (bloc weight-surgeon)")
+  echo "{in_block}"
 elif grep -qxF '{dids}' {conf} 2>/dev/null; then
-  echo weight_surgeon::i18n::pick("      already there, added outside weight-surgeon: left as is", "      déjà présente, ajoutée hors weight-surgeon : laissée telle quelle")
+  echo "{by_hand}"
 else
   if [ -e {conf} ] && [ ! -e {conf}.bak ]; then
     cp {conf} {conf}.bak
-    echo weight_surgeon::i18n::pick("      backup: {conf}.bak", "      sauvegarde : {conf}.bak")
+    echo "{backup}"
   fi
   printf '%s\n' '{BLOCK_START}' '{dids}' '{BLOCK_END}' >> {conf}
-  echo weight_surgeon::i18n::pick("      added (removal: surgeon-gui --hipfire-cleanup)", "      ajoutée (retrait : surgeon-gui --hipfire-cleanup)")
+  echo "{added}"
 fi
 "#
     )
@@ -170,12 +188,20 @@ fi
 /// `LD_PRELOAD` of `w` when its library is there (another ROCm release puts it elsewhere).
 fn preload_step(w: &Workarounds) -> String {
     let (lib, spec) = (w.preload, w.spec);
+    let found = weight_surgeon::tr!(
+        "      LD_PRELOAD={lib}; the daemon will run with it and with --spec {spec}",
+        "      LD_PRELOAD={lib} ; le démon tournera avec et avec --spec {spec}"
+    );
+    let missing = weight_surgeon::tr!(
+        "      warning: {lib} missing, hipfire may crash on exit (SIGSEGV)",
+        "      attention : {lib} absent, hipfire risque de planter à sa sortie (SIGSEGV)"
+    );
     format!(
         r#"if [ -f {lib} ]; then
   export LD_PRELOAD={lib}
-  echo weight_surgeon::i18n::pick("      LD_PRELOAD={lib}; the daemon will run with it and with --spec {spec}", "      LD_PRELOAD={lib} ; le démon tournera avec et avec --spec {spec}")
+  echo "{found}"
 else
-  echo weight_surgeon::i18n::pick("      warning: {lib} missing, hipfire may crash on exit (SIGSEGV)", "      attention : {lib} absent, hipfire risque de planter à sa sortie (SIGSEGV)")
+  echo "{missing}"
 fi
 "#
     )
@@ -185,14 +211,22 @@ fi
 /// block of `conf` (the `.bak` of the original stays). Nothing else was written: the
 /// `LD_PRELOAD` and `--spec` only live in the commands this module runs.
 pub fn cleanup_script(conf: &str) -> String {
+    let removed = weight_surgeon::tr!(
+        "weight-surgeon block removed from {conf} (original kept: {conf}.bak)",
+        "bloc weight-surgeon retiré de {conf} (original gardé : {conf}.bak)"
+    );
+    let nothing = weight_surgeon::tr!(
+        "nothing to remove: no weight-surgeon block in {conf}",
+        "rien à retirer : aucun bloc weight-surgeon dans {conf}"
+    );
     format!(
         r#"set -euo pipefail
 if grep -qxF '{BLOCK_START}' {conf} 2>/dev/null; then
   # Temp file rather than `sed -i`, whose argument differs between GNU and BSD sed.
   sed '/^# >>> weight-surgeon/,/^# <<< weight-surgeon/d' {conf} > {conf}.tmp && mv {conf}.tmp {conf}
-  echo weight_surgeon::i18n::pick("weight-surgeon block removed from {conf} (original kept: {conf}.bak)", "bloc weight-surgeon retiré de {conf} (original gardé : {conf}.bak)")
+  echo "{removed}"
 else
-  echo weight_surgeon::i18n::pick("nothing to remove: no weight-surgeon block in {conf}", "rien à retirer : aucun bloc weight-surgeon dans {conf}")
+  echo "{nothing}"
 fi
 "#
     )
@@ -385,6 +419,10 @@ mod tests {
             "hipfire setup runs with it"
         );
         assert!(script.contains("weight-surgeon (gfx1102)") && script.contains(".bak"));
+        // Messages are picked in Rust: a call left in the text is a bash syntax error.
+        for text in [&script, &cleanup_script(DIDS_CONF)] {
+            assert!(!text.contains("weight_surgeon::"), "{text}");
+        }
         assert_eq!(
             serve_script(Some(&GFX1102)),
             "export PATH=\"/opt/rocm/bin:$PATH\" HSA_ENABLE_DXG_DETECTION=1 \
@@ -412,7 +450,7 @@ mod tests {
         };
         let read = || std::fs::read_to_string(&conf).unwrap();
 
-        assert!(bash(dids_step(&GFX1102, path)).contains("ajoutée"));
+        assert!(bash(dids_step(&GFX1102, path)).contains("added (removal"));
         let added = read();
         assert_eq!(
             added,
@@ -423,15 +461,15 @@ mod tests {
             original
         );
         // Idempotent and detectable.
-        assert!(bash(dids_step(&GFX1102, path)).contains("bloc weight-surgeon"));
+        assert!(bash(dids_step(&GFX1102, path)).contains("(weight-surgeon block)"));
         assert_eq!(read(), added);
         // Reversible: the block goes, the backup stays.
-        assert!(bash(cleanup_script(path)).contains("retiré"));
+        assert!(bash(cleanup_script(path)).contains("removed"));
         assert_eq!(read(), original);
-        assert!(bash(cleanup_script(path)).contains("rien à retirer"));
+        assert!(bash(cleanup_script(path)).contains("nothing to remove"));
         // A line written by hand is never touched, nor wrapped.
         std::fs::write(&conf, "0x7480,11,0,2\n").unwrap();
-        assert!(bash(dids_step(&GFX1102, path)).contains("hors weight-surgeon"));
+        assert!(bash(dids_step(&GFX1102, path)).contains("outside weight-surgeon"));
         assert_eq!(read(), "0x7480,11,0,2\n");
     }
 
