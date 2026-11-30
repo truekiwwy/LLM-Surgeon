@@ -48,13 +48,25 @@ impl ProviderKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Anthropic => "Anthropic (clé d'API)",
-            Self::OpenAi => "OpenAI (clé d'API)",
+            Self::Anthropic => {
+                weight_surgeon::i18n::pick("Anthropic (API key)", "Anthropic (clé d'API)")
+            }
+            Self::OpenAi => weight_surgeon::i18n::pick("OpenAI (API key)", "OpenAI (clé d'API)"),
             Self::Compatible => "Compatible OpenAI (URL)",
-            Self::ClaudeCode => "Claude Code (CLI installée)",
-            Self::Codex => "Codex CLI (installée)",
-            Self::OpenCode => "OpenCode CLI (installée)",
-            Self::Antigravity => "Antigravity CLI (installée)",
+            Self::ClaudeCode => weight_surgeon::i18n::pick(
+                "Claude Code (installed CLI)",
+                "Claude Code (CLI installée)",
+            ),
+            Self::Codex => {
+                weight_surgeon::i18n::pick("Codex CLI (installed)", "Codex CLI (installée)")
+            }
+            Self::OpenCode => {
+                weight_surgeon::i18n::pick("OpenCode CLI (installed)", "OpenCode CLI (installée)")
+            }
+            Self::Antigravity => weight_surgeon::i18n::pick(
+                "Antigravity CLI (installed)",
+                "Antigravity CLI (installée)",
+            ),
         }
     }
 
@@ -257,12 +269,20 @@ impl Connection {
         Ok(match self.kind {
             ProviderKind::Anthropic => Arc::new(Anthropic::new(
                 self.base(),
-                key.ok_or_else(|| ProviderError::Auth("aucune clé enregistrée".into()))?,
+                key.ok_or_else(|| {
+                    ProviderError::Auth(
+                        weight_surgeon::i18n::pick("no key saved", "aucune clé enregistrée").into(),
+                    )
+                })?,
                 reach,
             )?),
             ProviderKind::OpenAi => Arc::new(OpenAi::new(
                 self.base(),
-                Some(key.ok_or_else(|| ProviderError::Auth("aucune clé enregistrée".into()))?),
+                Some(key.ok_or_else(|| {
+                    ProviderError::Auth(
+                        weight_surgeon::i18n::pick("no key saved", "aucune clé enregistrée").into(),
+                    )
+                })?),
                 reach,
             )?),
             ProviderKind::Compatible => Arc::new(OpenAi::new(self.base(), key, reach)?),
@@ -271,7 +291,11 @@ impl Connection {
             | ProviderKind::OpenCode
             | ProviderKind::Antigravity => {
                 return Err(ProviderError::Blocked(
-                    "un runtime CLI n'est pas un fournisseur par API".into(),
+                    weight_surgeon::i18n::pick(
+                        "a CLI runtime is not an API provider",
+                        "un runtime CLI n'est pas un fournisseur par API",
+                    )
+                    .into(),
                 ))
             }
         })
@@ -318,15 +342,19 @@ impl AgentsConfig {
     pub fn load(path: &Path) -> Result<Self, String> {
         match std::fs::read_to_string(path) {
             Ok(text) => {
-                let cfg: Self =
-                    serde_json::from_str(&text).map_err(|e| format!("{} : {e}", path.display()))?;
+                let cfg: Self = serde_json::from_str(&text)
+                    .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display()))?;
                 match cfg.schema_version {
                     SCHEMA_VERSION => Ok(cfg),
-                    v => Err(format!("{} : schema_version {v} inconnue", path.display())),
+                    v => Err(weight_surgeon::tr!(
+                        "{}: unknown schema_version {v}",
+                        "{} : schema_version {v} inconnue",
+                        path.display()
+                    )),
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(format!("{} : {e}", path.display())),
+            Err(e) => Err(weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display())),
         }
     }
 

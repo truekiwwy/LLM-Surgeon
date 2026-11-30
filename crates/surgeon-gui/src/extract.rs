@@ -25,12 +25,25 @@ pub enum ExtractError {
 impl std::fmt::Display for ExtractError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Archive(e) => write!(f, "archive illisible : {e}"),
-            Self::Unsafe(name) => write!(f, "entrée dangereuse refusée : « {name} »"),
-            Self::TooBig(limit) => {
-                write!(f, "archive trop grosse ou trop fournie (limite {limit})")
+            Self::Archive(e) => {
+                weight_surgeon::trw!(f, "unreadable archive: {e}", "archive illisible : {e}")
             }
-            Self::Cancelled => f.write_str("extraction annulée"),
+            Self::Unsafe(name) => weight_surgeon::trw!(
+                f,
+                "dangerous entry refused: \"{name}\"",
+                "entrée dangereuse refusée : « {name} »"
+            ),
+            Self::TooBig(limit) => {
+                weight_surgeon::trw!(
+                    f,
+                    "archive too large or with too many entries (limit {limit})",
+                    "archive trop grosse ou trop fournie (limite {limit})"
+                )
+            }
+            Self::Cancelled => f.write_str(weight_surgeon::i18n::pick(
+                "extraction cancelled",
+                "extraction annulée",
+            )),
             Self::Io(e) => f.write_str(e),
         }
     }
@@ -73,11 +86,20 @@ pub fn extract_zip(
     dest: &Path,
     cancel: &AtomicBool,
 ) -> Result<usize, ExtractError> {
-    let io_err = |e: io::Error| ExtractError::Io(format!("{} : {e}", archive.display()));
+    let io_err = |e: io::Error| {
+        ExtractError::Io(weight_surgeon::tr!(
+            "{}: {e}",
+            "{} : {e}",
+            archive.display()
+        ))
+    };
     let file = File::open(archive).map_err(io_err)?;
     let mut zip = ZipArchive::new(file).map_err(|e| ExtractError::Archive(e.to_string()))?;
     if zip.len() > MAX_ENTRIES {
-        return Err(ExtractError::TooBig("20000 entrées"));
+        return Err(ExtractError::TooBig(weight_surgeon::i18n::pick(
+            "20000 entries",
+            "20000 entrées",
+        )));
     }
     // Names and sizes are checked for the whole archive before the first byte is written.
     let mut plan = Vec::with_capacity(zip.len());
@@ -103,14 +125,18 @@ pub fn extract_zip(
     if total > MAX_TOTAL_BYTES {
         return Err(ExtractError::TooBig("8 Gio"));
     }
-    fs::create_dir_all(dest).map_err(|e| ExtractError::Io(format!("{} : {e}", dest.display())))?;
+    fs::create_dir_all(dest).map_err(|e| {
+        ExtractError::Io(weight_surgeon::tr!("{}: {e}", "{} : {e}", dest.display()))
+    })?;
     let mut written = 0;
     for (i, rel, is_dir) in plan {
         if cancel.load(Ordering::Relaxed) {
             return Err(ExtractError::Cancelled);
         }
         let target = dest.join(&rel);
-        let io_err = |e: io::Error| ExtractError::Io(format!("{} : {e}", target.display()));
+        let io_err = |e: io::Error| {
+            ExtractError::Io(weight_surgeon::tr!("{}: {e}", "{} : {e}", target.display()))
+        };
         if is_dir {
             fs::create_dir_all(&target).map_err(io_err)?;
             continue;

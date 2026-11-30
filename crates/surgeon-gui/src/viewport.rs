@@ -677,7 +677,13 @@ pub fn show(ui: &mut egui::Ui, view: &View, camera: &mut Orbit, buf: &mut Buffer
     if let Some(layer) = view.layer.filter(|_| wide) {
         caption(job_caption(layer.kind).into(), theme::TEXT);
         if let (Some(metric), Some((lo, hi))) = (layer.kind.metric(), layer.range) {
-            caption(format!("{metric} : {lo:.3e} – {hi:.3e}"), theme::DIM);
+            caption(
+                weight_surgeon::tr!(
+                    "{metric}: {lo:.3e} – {hi:.3e}",
+                    "{metric} : {lo:.3e} – {hi:.3e}"
+                ),
+                theme::DIM,
+            );
         }
         if layer.unmatched > 0 {
             caption(
@@ -1149,7 +1155,7 @@ mod tests {
         let timeline = Timeline::from_report(testkit::graph(0));
         let (frame, lines) = frame(timeline.current().unwrap(), None, None);
         assert_eq!(lines, 0);
-        assert!(frame.texts.iter().any(|t| t.contains("orbite")));
+        assert!(frame.texts.iter().any(|t| t.contains("orbit")));
         assert!(frame.image.ink() > 0.0);
     }
 
@@ -1175,7 +1181,7 @@ mod tests {
             "{lines}"
         );
         assert!(lines >= edge_budget(600), "{lines}");
-        assert!(frame.texts.iter().any(|t| t.starts_with("terminé 600")));
+        assert!(frame.texts.iter().any(|t| t.starts_with("done 600")));
         assert!(frame.texts.iter().any(|t| t.contains("max_abs_delta")));
         assert!(frame.image.ink() > 0.1, "{}", frame.image.ink());
     }
@@ -1186,8 +1192,8 @@ mod tests {
         let step = timeline.current().unwrap();
         let layer = layer_for(step, NodeStatus::Failed);
         let (frame, _) = frame(step, Some(&layer), None);
-        assert!(frame.texts.iter().any(|t| t == "échoué 40"));
-        assert!(frame.texts.iter().any(|t| t == "terminé 0"));
+        assert!(frame.texts.iter().any(|t| t == "failed 40"));
+        assert!(frame.texts.iter().any(|t| t == "done 0"));
         // The red of the failure glyphs is on screen.
         let bad = frame
             .image

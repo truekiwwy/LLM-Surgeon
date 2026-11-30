@@ -84,20 +84,27 @@ pub fn append(path: &Path, entry: &Entry) -> Result<(), String> {
         .append(true)
         .open(path)
         .and_then(|mut f| f.write_all(&line).and_then(|()| f.sync_data()))
-        .map_err(|e| format!("{} : {e}", path.display()))
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display()))
 }
 
 pub fn read(path: &Path) -> Result<Vec<Entry>, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("{} : {e}", path.display())),
+        Err(e) => return Err(weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display())),
     };
     text.lines()
         .filter(|l| !l.trim().is_empty())
         .enumerate()
         .map(|(i, l)| {
-            serde_json::from_str(l).map_err(|e| format!("{} ligne {} : {e}", path.display(), i + 1))
+            serde_json::from_str(l).map_err(|e| {
+                weight_surgeon::tr!(
+                    "{} line {}: {e}",
+                    "{} ligne {} : {e}",
+                    path.display(),
+                    i + 1
+                )
+            })
         })
         .collect()
 }
@@ -107,10 +114,12 @@ pub fn to_json(entries: &[Entry]) -> String {
 }
 
 pub fn to_markdown(entries: &[Entry]) -> String {
-    let mut out = String::from(
+    let mut out = String::from(weight_surgeon::i18n::pick(
+        "| run | tool | label | verdict | code | model | start (unix) | duration (s) \
+         |\n|---|---|---|---|---|---|---|---|\n",
         "| run | outil | libellé | verdict | code | modèle | début (unix) | durée (s) |\n\
          |---|---|---|---|---|---|---|---|\n",
-    );
+    ));
     for e in entries {
         let model = e.hashes.model.as_deref().unwrap_or("-");
         let short = model.get(..model.len().min(17)).unwrap_or(model);

@@ -72,12 +72,16 @@ impl Desktop {
     pub fn new(ctx: &egui::Context, inbox: Option<Inbox>, capture: bool) -> Self {
         let env = Env::current();
         let mut settings = Settings::load(&env.settings).unwrap_or_else(|e| {
-            crate::logging::warn(&format!("settings ignorés : {e}"));
+            crate::logging::warn(&weight_surgeon::tr!(
+                "settings ignored: {e}",
+                "settings ignorés : {e}"
+            ));
             Settings::default()
         });
         if settings.language.is_none() {
             settings.language = Some(Lang::system());
         }
+        settings.lang().apply_to_engine();
         let mut desktop = Self::detached(inbox, settings, env);
         if !capture {
             desktop.refresh_system(ctx);
@@ -124,6 +128,7 @@ impl Desktop {
 
     /// Switches the language and keeps it for the next launch.
     pub fn set_lang(&mut self, lang: Lang) {
+        lang.apply_to_engine();
         self.settings.language = Some(lang);
         self.save_settings();
     }

@@ -36,7 +36,7 @@ pub fn open(path: &Path) -> Result<Input, String> {
             follow: false,
         });
     }
-    let fail = |e: std::io::Error| format!("{} : {e}", path.display());
+    let fail = |e: std::io::Error| weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display());
     if path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("ndjson"))
@@ -49,15 +49,17 @@ pub fn open(path: &Path) -> Result<Input, String> {
     let bytes = std::fs::read(path).map_err(fail)?;
     parse_report(&bytes)
         .map(|r| Input::Report(Box::new(r)))
-        .map_err(|e| format!("{} : {e}", path.display()))
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display()))
 }
 
 fn parse_report(bytes: &[u8]) -> Result<GraphReport, String> {
-    let report: GraphReport =
-        serde_json::from_slice(bytes).map_err(|e| format!("graph.json illisible ({e})"))?;
+    let report: GraphReport = serde_json::from_slice(bytes).map_err(|e| {
+        weight_surgeon::tr!("unreadable graph.json ({e})", "graph.json illisible ({e})")
+    })?;
     match report.schema_version == SCHEMA_VERSION {
         true => Ok(report),
-        false => Err(format!(
+        false => Err(weight_surgeon::tr!(
+            "schema_version {} (expected {SCHEMA_VERSION})",
             "schema_version {} (attendu {SCHEMA_VERSION})",
             report.schema_version
         )),
@@ -78,7 +80,10 @@ pub fn spawn_reader(
             let read = match reader.read_line(&mut line) {
                 Ok(read) => read,
                 Err(e) => {
-                    let _ = tx.send(Err(format!("lecture du flux : {e}")));
+                    let _ = tx.send(Err(weight_surgeon::tr!(
+                        "reading the stream: {e}",
+                        "lecture du flux : {e}"
+                    )));
                     wake();
                     return;
                 }
@@ -90,7 +95,8 @@ pub fn spawn_reader(
             }
             let text = line.trim();
             if !text.is_empty() {
-                let patch = serde_json::from_str(text).map_err(|e| format!("ligne NDJSON : {e}"));
+                let patch = serde_json::from_str(text)
+                    .map_err(|e| weight_surgeon::tr!("NDJSON line: {e}", "ligne NDJSON : {e}"));
                 if tx.send(patch).is_err() {
                     return;
                 }
@@ -216,7 +222,11 @@ impl Timeline {
         let step = match (patch, self.steps.last()) {
             (GraphPatch::Snapshot { report }, _) => Step::new((**report).clone(), BTreeMap::new()),
             (GraphPatch::Update { .. }, None) => {
-                return Err("mise à jour reçue avant le premier snapshot".into())
+                return Err(weight_surgeon::i18n::pick(
+                    "update received before the first snapshot",
+                    "mise à jour reçue avant le premier snapshot",
+                )
+                .into())
             }
             (GraphPatch::Update { nodes, moves, .. }, Some(last)) => {
                 let mut report = last.report.clone();
@@ -313,7 +323,7 @@ mod tests {
         let got: Vec<_> = rx.iter().collect();
         assert_eq!(got.len(), 3);
         assert!(matches!(got[0], Ok(GraphPatch::Snapshot { .. })));
-        assert!(got[1].as_ref().unwrap_err().starts_with("ligne NDJSON"));
+        assert!(got[1].as_ref().unwrap_err().starts_with("NDJSON line"));
         assert!(matches!(got[2], Ok(GraphPatch::Update { .. })));
     }
 

@@ -88,7 +88,13 @@ pub fn ensure_engine(
     settings.save(&env.settings).map_err(InstallError::Io)?;
     let register_error = match &env.config {
         Some(path) => install::register_trusted(path, &installed).err(),
-        None => Some("configuration utilisateur désactivée (WEIGHT_SURGEON_NO_USER_CONFIG)".into()),
+        None => Some(
+            weight_surgeon::i18n::pick(
+                "user configuration disabled (WEIGHT_SURGEON_NO_USER_CONFIG)",
+                "configuration utilisateur désactivée (WEIGHT_SURGEON_NO_USER_CONFIG)",
+            )
+            .into(),
+        ),
     };
     install::collect_garbage(&env.components);
     Ok(EngineOutcome {
@@ -102,17 +108,19 @@ pub fn ensure_engine(
 /// Creates the workspace folder, checks it is writable and remembers it. Idempotent.
 pub fn set_workspace(env: &Env, dir: &Path) -> Result<(), String> {
     if dir.as_os_str().is_empty() {
-        return Err("chemin vide".into());
+        return Err(weight_surgeon::i18n::pick("empty path", "chemin vide").into());
     }
     // The uninstaller may wipe the data folder: a workspace must never live inside it.
     if let Some(data) = env.components.parent().filter(|d| dir.starts_with(d)) {
-        return Err(format!(
+        return Err(weight_surgeon::tr!(
+            "{} is in the data folder of the application ({}): pick another folder",
             "{} est dans le dossier de données de l'application ({}) : choisissez un autre dossier",
             dir.display(),
             data.display()
         ));
     }
-    std::fs::create_dir_all(dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+    std::fs::create_dir_all(dir)
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", dir.display()))?;
     let probe = dir.join(".surgeon-write-test");
     std::fs::write(&probe, b"")
         .map_err(|e| format!("{} n'est pas inscriptible : {e}", dir.display()))?;

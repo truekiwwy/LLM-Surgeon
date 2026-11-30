@@ -47,7 +47,12 @@ impl Executor for EngineExecutor {
         .and_then(|cfg| cfg.with_read_roots(&read));
         let cfg = match cfg {
             Ok(cfg) => cfg,
-            Err(e) => return Outcome::failed(format!("dossiers autorisés : {e}")),
+            Err(e) => {
+                return Outcome::failed(weight_surgeon::tr!(
+                    "allowed folders: {e}",
+                    "dossiers autorisés : {e}"
+                ))
+            }
         };
         let deps = crate::runner::deps(Arc::clone(&ctx.cancel));
         match call_tool(&spec.tool, args.clone(), &deps, &cfg, rec, &self.pipeline) {
@@ -67,10 +72,13 @@ impl Executor for EngineExecutor {
 fn gguf_export(args: &Value, ctx: &RunContext, rec: &mut Recorder) -> Outcome {
     let quant = match serde_json::from_value::<GgufQuant>(args["format"].clone()) {
         Ok(quant) => quant,
-        Err(e) => return Outcome::failed(format!("format : {e}")),
+        Err(e) => return Outcome::failed(weight_surgeon::tr!("format: {e}", "format : {e}")),
     };
     let (Some(model), Some(out)) = (args["model"].as_str(), args["out"].as_str()) else {
-        return Outcome::failed(format!("{EXPORT_TOOL} : model et out requis"));
+        return Outcome::failed(weight_surgeon::tr!(
+            "{EXPORT_TOOL}: model and out required",
+            "{EXPORT_TOOL} : model et out requis"
+        ));
     };
     let made = quantize_safetensors(
         Path::new(model),
@@ -109,7 +117,10 @@ fn gguf_export(args: &Value, ctx: &RunContext, rec: &mut Recorder) -> Outcome {
 /// `studio_copy {"id"?: "..."}`: a working copy of the source model in `copies/<id>/`.
 fn working_copy(args: &Value, ctx: &RunContext, rec: &mut Recorder) -> Outcome {
     let Some(source) = &ctx.source else {
-        return Outcome::failed("le projet n'a pas de modèle d'origine");
+        return Outcome::failed(weight_surgeon::i18n::pick(
+            "the project has no original model",
+            "le projet n'a pas de modèle d'origine",
+        ));
     };
     let id = match args["id"].as_str() {
         Some(id) => id.to_owned(),
@@ -119,7 +130,8 @@ fn working_copy(args: &Value, ctx: &RunContext, rec: &mut Recorder) -> Outcome {
         return Outcome::failed(e);
     }
     let Some(free) = copy::free_space(&ctx.copies_dir) else {
-        return Outcome::failed(format!(
+        return Outcome::failed(weight_surgeon::tr!(
+            "unknown free space for {}",
             "espace libre inconnu pour {}",
             ctx.copies_dir.display()
         ));

@@ -90,8 +90,12 @@ pub fn select(releases: &[Release], target: Target) -> Option<Plan> {
 }
 
 pub fn parse_releases(json: &[u8]) -> Result<Vec<Release>, String> {
-    serde_json::from_slice(json)
-        .map_err(|e| format!("réponse de l'API des releases illisible : {e}"))
+    serde_json::from_slice(json).map_err(|e| {
+        weight_surgeon::tr!(
+            "unreadable answer from the releases API: {e}",
+            "réponse de l'API des releases illisible : {e}"
+        )
+    })
 }
 
 #[cfg(test)]

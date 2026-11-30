@@ -33,7 +33,8 @@ pub const LORA_RANKS: [u32; 4] = [8, 16, 32, 64];
 /// by the next extraction of that rank. The origin is only read.
 pub fn lora_job(project: &Path, origin: &Path, copy: &Path, rank: u32) -> Result<JobSpec, String> {
     let out = project.join("out").join(format!("lora-r{rank}"));
-    std::fs::create_dir_all(&out).map_err(|e| format!("{} : {e}", out.display()))?;
+    std::fs::create_dir_all(&out)
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", out.display()))?;
     Ok(JobSpec {
         tool: "surgeon_lora".into(),
         label: format!("LoRA r{rank}"),

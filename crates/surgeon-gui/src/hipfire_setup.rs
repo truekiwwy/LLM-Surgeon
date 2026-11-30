@@ -150,18 +150,18 @@ export PATH="/opt/rocm/bin:$PATH" HSA_ENABLE_DXG_DETECTION=1
 fn dids_step(w: &Workarounds, conf: &str) -> String {
     let dids = w.dids;
     format!(
-        r#"echo "      {dids} dans {conf} (GPU hors de la matrice de librocdxg)"
+        r#"echo weight_surgeon::i18n::pick("      {dids} in {conf} (GPU outside the librocdxg matrix)", "      {dids} dans {conf} (GPU hors de la matrice de librocdxg)")
 if grep -qxF '{BLOCK_START}' {conf} 2>/dev/null; then
-  echo "      déjà présente (bloc weight-surgeon)"
+  echo weight_surgeon::i18n::pick("      already there (weight-surgeon block)", "      déjà présente (bloc weight-surgeon)")
 elif grep -qxF '{dids}' {conf} 2>/dev/null; then
-  echo "      déjà présente, ajoutée hors weight-surgeon : laissée telle quelle"
+  echo weight_surgeon::i18n::pick("      already there, added outside weight-surgeon: left as is", "      déjà présente, ajoutée hors weight-surgeon : laissée telle quelle")
 else
   if [ -e {conf} ] && [ ! -e {conf}.bak ]; then
     cp {conf} {conf}.bak
-    echo "      sauvegarde : {conf}.bak"
+    echo weight_surgeon::i18n::pick("      backup: {conf}.bak", "      sauvegarde : {conf}.bak")
   fi
   printf '%s\n' '{BLOCK_START}' '{dids}' '{BLOCK_END}' >> {conf}
-  echo "      ajoutée (retrait : surgeon-gui --hipfire-cleanup)"
+  echo weight_surgeon::i18n::pick("      added (removal: surgeon-gui --hipfire-cleanup)", "      ajoutée (retrait : surgeon-gui --hipfire-cleanup)")
 fi
 "#
     )
@@ -173,9 +173,9 @@ fn preload_step(w: &Workarounds) -> String {
     format!(
         r#"if [ -f {lib} ]; then
   export LD_PRELOAD={lib}
-  echo "      LD_PRELOAD={lib} ; le démon tournera avec et avec --spec {spec}"
+  echo weight_surgeon::i18n::pick("      LD_PRELOAD={lib}; the daemon will run with it and with --spec {spec}", "      LD_PRELOAD={lib} ; le démon tournera avec et avec --spec {spec}")
 else
-  echo "      attention : {lib} absent, hipfire risque de planter à sa sortie (SIGSEGV)"
+  echo weight_surgeon::i18n::pick("      warning: {lib} missing, hipfire may crash on exit (SIGSEGV)", "      attention : {lib} absent, hipfire risque de planter à sa sortie (SIGSEGV)")
 fi
 "#
     )
@@ -190,9 +190,9 @@ pub fn cleanup_script(conf: &str) -> String {
 if grep -qxF '{BLOCK_START}' {conf} 2>/dev/null; then
   # Temp file rather than `sed -i`, whose argument differs between GNU and BSD sed.
   sed '/^# >>> weight-surgeon/,/^# <<< weight-surgeon/d' {conf} > {conf}.tmp && mv {conf}.tmp {conf}
-  echo "bloc weight-surgeon retiré de {conf} (original gardé : {conf}.bak)"
+  echo weight_surgeon::i18n::pick("weight-surgeon block removed from {conf} (original kept: {conf}.bak)", "bloc weight-surgeon retiré de {conf} (original gardé : {conf}.bak)")
 else
-  echo "rien à retirer : aucun bloc weight-surgeon dans {conf}"
+  echo weight_surgeon::i18n::pick("nothing to remove: no weight-surgeon block in {conf}", "rien à retirer : aucun bloc weight-surgeon dans {conf}")
 fi
 "#
     )
@@ -257,7 +257,10 @@ pub fn cleanup() -> Result<String, String> {
             .map_err(|e| e.to_string())?;
     match code {
         Some(0) => Ok(out),
-        _ => Err(format!("{DISTRO} : nettoyage en échec ({code:?}) : {out}")),
+        _ => Err(weight_surgeon::tr!(
+            "{DISTRO}: cleanup failed ({code:?}): {out}",
+            "{DISTRO} : nettoyage en échec ({code:?}) : {out}"
+        )),
     }
 }
 
@@ -307,7 +310,8 @@ pub fn restart(handle: &Handle, gpu: &str) -> Result<(), String> {
 fn serve(handle: &Handle, mut command: std::process::Command) -> Result<(), String> {
     handle.report(t("hipfire.step.serve"), 0, None);
     let log = std::env::temp_dir().join("surgeon-hipfire-serve.log");
-    let file = std::fs::File::create(&log).map_err(|e| format!("{} : {e}", log.display()))?;
+    let file = std::fs::File::create(&log)
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", log.display()))?;
     let mut child = command
         .stdin(std::process::Stdio::null())
         .stdout(file.try_clone().map_err(|e| e.to_string())?)
@@ -330,7 +334,10 @@ fn serve(handle: &Handle, mut command: std::process::Command) -> Result<(), Stri
             let out = std::fs::read(&log).unwrap_or_default();
             let out = weight_surgeon::process::decode_windows_output(&out);
             return Err(vm_unavailable(&out).unwrap_or_else(|| {
-                format!("{DISTRO} : hipfire arrêté au démarrage ({status}) : {out}")
+                weight_surgeon::tr!(
+                    "{DISTRO}: hipfire stopped while starting ({status}): {out}",
+                    "{DISTRO} : hipfire arrêté au démarrage ({status}) : {out}"
+                )
             }));
         }
         std::thread::sleep(Duration::from_secs(2));

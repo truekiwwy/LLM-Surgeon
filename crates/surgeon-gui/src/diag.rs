@@ -126,7 +126,9 @@ pub fn probe(dir: &Path) -> SystemReport {
             report.ram_total_mib = ram.total_bytes >> 20;
             report.ram_free_mib = ram.available_bytes >> 20;
         }
-        Err(e) => report.notes.push(format!("RAM : {e}")),
+        Err(e) => report
+            .notes
+            .push(weight_surgeon::tr!("RAM: {e}", "RAM : {e}")),
     }
     if cfg!(windows) {
         let mut cmd = platform::command("powershell");
@@ -138,13 +140,19 @@ pub fn probe(dir: &Path) -> SystemReport {
                     report.gpus = gpus;
                     report.disk_free_mib = disk;
                 }
-                Err(e) => report.notes.push(format!("lecture des GPU : {e}")),
+                Err(e) => report.notes.push(weight_surgeon::tr!(
+                    "reading the GPUs: {e}",
+                    "lecture des GPU : {e}"
+                )),
             },
-            Ok((code, out)) => report.notes.push(format!(
+            Ok((code, out)) => report.notes.push(weight_surgeon::tr!(
+                "PowerShell {code:?}: {}",
                 "PowerShell {code:?} : {}",
                 out.lines().next().unwrap_or("")
             )),
-            Err(e) => report.notes.push(format!("PowerShell : {e}")),
+            Err(e) => report
+                .notes
+                .push(weight_surgeon::tr!("PowerShell: {e}", "PowerShell : {e}")),
         }
     }
     report
@@ -283,7 +291,10 @@ pub fn dependencies(
         detail: format!(
             "{} {}",
             tr(
-                "moteur de chirurgie intégré à l'application",
+                weight_surgeon::i18n::pick(
+                    "surgery engine built into the application",
+                    "moteur de chirurgie intégré à l'application"
+                ),
                 "surgery engine built into the app"
             ),
             env!("CARGO_PKG_VERSION")
@@ -300,14 +311,20 @@ pub fn dependencies(
         (None, _) => Base {
             name: "mistral.rs",
             status: Status::Missing,
-            detail: tr("non installé", "not installed"),
+            detail: tr(
+                weight_surgeon::i18n::pick("not installed", "non installé"),
+                "not installed",
+            ),
             fix: Fix::MistralRs,
         },
         (Some(bin), None) if bin.is_file() => Base {
             name: "mistral.rs",
             status: Status::Ok,
             detail: tr(
-                "binaire externe ou compilé (non géré par l'app)",
+                weight_surgeon::i18n::pick(
+                    "external or self-built binary (not managed by the app)",
+                    "binaire externe ou compilé (non géré par l'app)",
+                ),
                 "external or built binary (not managed by the app)",
             ),
             fix: Fix::MistralRs,
@@ -316,7 +333,10 @@ pub fn dependencies(
             name: "mistral.rs",
             status: Status::Missing,
             detail: tr(
-                "le binaire configuré est introuvable",
+                weight_surgeon::i18n::pick(
+                    "the configured binary is not found",
+                    "le binaire configuré est introuvable",
+                ),
                 "the configured binary is missing",
             ),
             fix: Fix::MistralRs,
@@ -348,14 +368,18 @@ pub fn dependencies(
         true => Base {
             name: "hipfire",
             status: Status::Ok,
-            detail: tr("démon joignable", "daemon reachable"),
+            detail: tr(weight_surgeon::i18n::pick("daemon reachable", "démon joignable"), "daemon reachable"),
             fix: Fix::Hipfire,
         },
         false => Base {
             name: "hipfire",
             status: Status::Missing,
             detail: tr(
-                "démon injoignable : il tourne hors de l'application (Linux ROCm, WSL2), voir l'assistant",
+                weight_surgeon::i18n::pick(
+                    "daemon unreachable: it runs outside the application (Linux ROCm, WSL2), see the \
+                 wizard",
+                    "démon injoignable : il tourne hors de l'application (Linux ROCm, WSL2), voir l'assistant",
+                ),
                 "daemon unreachable: it runs outside the app (Linux ROCm, WSL2), see the wizard",
             ),
             fix: Fix::Hipfire,
@@ -373,7 +397,10 @@ pub fn dependencies(
             name: "workspace",
             status: Status::Missing,
             detail: tr(
-                "dossier d'espace de travail absent",
+                weight_surgeon::i18n::pick(
+                    "workspace folder missing",
+                    "dossier d'espace de travail absent",
+                ),
                 "workspace folder missing",
             ),
             fix: Fix::Workspace,
@@ -384,7 +411,10 @@ pub fn dependencies(
     rows.push(Base {
         name: "Qwen2.5-0.5B-Instruct",
         status: if sample { Status::Ok } else { Status::Missing },
-        detail: tr("modèle d'exemple", "sample model"),
+        detail: tr(
+            weight_surgeon::i18n::pick("sample model", "modèle d'exemple"),
+            "sample model",
+        ),
         fix: Fix::SampleModel,
     });
 
@@ -419,9 +449,9 @@ pub fn dependencies(
 pub fn status_word(status: Status, lang: Lang) -> &'static str {
     match (status, lang) {
         (Status::Ok, _) => "OK",
-        (Status::Missing, Lang::Fr) => "manquant",
+        (Status::Missing, Lang::Fr) => weight_surgeon::i18n::pick("missing", "manquant"),
         (Status::Missing, Lang::En) => "missing",
-        (Status::Outdated, Lang::Fr) => "obsolète",
+        (Status::Outdated, Lang::Fr) => weight_surgeon::i18n::pick("outdated", "obsolète"),
         (Status::Outdated, Lang::En) => "outdated",
     }
 }

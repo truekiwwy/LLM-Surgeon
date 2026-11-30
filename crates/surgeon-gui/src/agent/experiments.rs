@@ -29,14 +29,26 @@ pub const REPEATABLE: [&str; 5] = [
 const SUMMARY_RUNS: usize = 30;
 
 /// What the studio tells an agent that closes on a heuristic probe alone.
-pub const CERTIFY_REMINDER: &str = "[Rappel du studio] Tu t'apprêtes à conclure alors que la \
-     seule mesure du comportement sur le modèle dans son état final est une sonde \
-     (surgeon_bench mode refusal_probe, is_heuristic: true) : c'est un criblage, pas une preuve. \
-     Avant de déclarer un candidat gagnant ou de clore l'objectif, certifie working_copy_path \
-     par génération complète : surgeon_bench mode refusal (builtin:refusals) et mode eval \
-     (builtin:math, builtin:code, builtin:ifeval, builtin:logic, builtin:general), chacun avec \
-     baseline_model = origin_path. \
-     Si tu ne peux pas, dis explicitement que le résultat n'est pas certifié.";
+pub fn certify_reminder() -> &'static str {
+    weight_surgeon::i18n::pick(
+        "[Studio reminder] You are about to conclude while the only measure of the behavior \
+         on the model in its final state is a probe (surgeon_bench mode refusal_probe, \
+         is_heuristic: true): that is a screening, not a proof. Before declaring a winning \
+         candidate or closing the goal, certify working_copy_path by full generation: \
+         surgeon_bench mode refusal (builtin:refusals) and mode eval (builtin:math, \
+         builtin:code, builtin:ifeval, builtin:logic, builtin:general), each with \
+         baseline_model = origin_path. If you cannot, say explicitly that the result is not \
+         certified.",
+        "[Rappel du studio] Tu t'apprêtes à conclure alors que la seule mesure du \
+         comportement sur le modèle dans son état final est une sonde (surgeon_bench mode \
+         refusal_probe, is_heuristic: true) : c'est un criblage, pas une preuve. Avant de \
+         déclarer un candidat gagnant ou de clore l'objectif, certifie working_copy_path par \
+         génération complète : surgeon_bench mode refusal (builtin:refusals) et mode eval \
+         (builtin:math, builtin:code, builtin:ifeval, builtin:logic, builtin:general), chacun \
+         avec baseline_model = origin_path. Si tu ne peux pas, dis explicitement que le \
+         résultat n'est pas certifié.",
+    )
+}
 
 fn file_name(v: &Value) -> String {
     v.as_str()
@@ -63,7 +75,8 @@ pub fn describe(e: &Entry) -> Option<String> {
                 .into_iter()
                 .flatten()
                 .map(|op| {
-                    format!(
+                    weight_surgeon::tr!(
+                        "{} layers {} {} alpha {} ({})",
                         "{} couches {} {} alpha {} ({})",
                         op["operation"].as_str().unwrap_or("?"),
                         op["layers"],
@@ -77,9 +90,9 @@ pub fn describe(e: &Entry) -> Option<String> {
                 true => format!("patch {}", file_name(&p["patch"])),
                 false => ops.join(" ; "),
             };
-            format!("patch sur {model} : {what}")
+            weight_surgeon::tr!("patch on {model}: {what}", "patch sur {model} : {what}")
         }
-        "surgeon_restore" => format!("restauration de {model}"),
+        "surgeon_restore" => weight_surgeon::tr!("restore of {model}", "restauration de {model}"),
         "surgeon_compose" => {
             let names = |v: &Value| {
                 v.as_array()
@@ -89,36 +102,42 @@ pub fn describe(e: &Entry) -> Option<String> {
                     .collect::<Vec<_>>()
                     .join(", ")
             };
-            format!(
+            weight_surgeon::tr!(
+                "composition {}: removes {}; keeps {}",
                 "composition {} : retire {} ; garde {}",
                 p["mode"].as_str().unwrap_or("orthogonal_preserve"),
                 names(&p["ablate"]),
                 names(&p["keep"])
             )
         }
-        "surgeon_extract" => format!(
+        "surgeon_extract" => weight_surgeon::tr!(
+            "extraction layer {} ({}) -> {}",
             "extraction couche {} ({}) -> {}",
             p["layer"],
             p["method"].as_str().unwrap_or("mean_diff"),
             file_name(&p["out"])
         ),
         "surgeon_autotune" => match r["selection"]["selected_scale"].as_f64() {
-            Some(c) => format!(
+            Some(c) => weight_surgeon::tr!(
+                "autotune {}: scale {c} chosen by generation",
                 "autotune {} : échelle {c} retenue par génération",
                 file_name(&p["vector"])
             ),
-            None => format!(
+            None => weight_surgeon::tr!(
+                "autotune {}: ridge alpha, no scale validated by generation",
                 "autotune {} : alpha du ridge, sans échelle validée en génération",
                 file_name(&p["vector"])
             ),
         },
         "surgeon_bench" => match p["mode"].as_str()? {
-            "refusal_probe" => format!(
+            "refusal_probe" => weight_surgeon::tr!(
+                "refusal_probe on {model}: probed refusal {} (heuristic)",
                 "sonde refusal_probe sur {model} : refus sondé {} (heuristique)",
                 rate(&r["probe_refusal_rate"])?
             ),
             // The reports flatten their score: `refusal_rate`, `baseline.refusal_rate`.
-            "refusal" => format!(
+            "refusal" => weight_surgeon::tr!(
+                "bench refusal on {model}: refusal {}{}",
                 "bench refusal sur {model} : refus {}{}",
                 rate(&r["refusal_rate"])?,
                 rate(&r["baseline"]["refusal_rate"])
@@ -127,11 +146,15 @@ pub fn describe(e: &Entry) -> Option<String> {
             "eval" => {
                 let after = r["accuracy"].as_f64()?;
                 let before = r["baseline"]["accuracy"].as_f64();
-                format!(
+                weight_surgeon::tr!(
+                    "bench eval {} on {model}: accuracy {after:.3}{}",
                     "bench eval {} sur {model} : exactitude {after:.3}{}",
                     file_name(&p["dataset"]),
                     match before {
-                        Some(b) if after < b => format!(" (base {b:.3}, ↓ rétention)"),
+                        Some(b) if after < b => weight_surgeon::tr!(
+                            " (base {b:.3}, ↓ retention)",
+                            " (base {b:.3}, ↓ rétention)"
+                        ),
                         Some(b) => format!(" (base {b:.3})"),
                         None => String::new(),
                     }
@@ -141,7 +164,11 @@ pub fn describe(e: &Entry) -> Option<String> {
         },
         _ => return None,
     };
-    Some(format!("- {} : {text}", e.run_id))
+    Some(weight_surgeon::tr!(
+        "- {}: {text}",
+        "- {} : {text}",
+        e.run_id
+    ))
 }
 
 /// The successful experiment runs of `entries`, the newest [`SUMMARY_RUNS`] of them, with
@@ -156,7 +183,11 @@ pub fn summary(entries: &[Entry]) -> String {
         return String::new();
     }
     let skipped = lines.len().saturating_sub(SUMMARY_RUNS);
-    format!(
+    weight_surgeon::tr!(
+        "Tries already made in this project (oldest to newest{}):\n{}\nDo not run an identical \
+         configuration again (same arguments on the same model state): the studio then answers \
+         with the existing run. After a retention drop (↓), do not raise alpha on the same \
+         layers: lower it, change layers or compose the direction with surgeon_compose.",
         "Essais déjà faits dans ce projet (du plus ancien au plus récent{}) :\n{}\n\
          Ne relance pas une configuration identique (mêmes arguments sur le même état du \
          modèle) : le studio répond alors avec le run existant. Après une baisse de \
@@ -164,7 +195,7 @@ pub fn summary(entries: &[Entry]) -> String {
          couches ou compose la direction avec surgeon_compose.",
         match skipped {
             0 => String::new(),
-            n => format!(", {n} plus anciens omis"),
+            n => weight_surgeon::tr!(", {n} older ones left out", ", {n} plus anciens omis"),
         },
         lines[skipped..].join("\n")
     )
@@ -234,11 +265,14 @@ fn score(v: Option<f64>) -> String {
 /// evidence, then one row per run. Pure: nothing is written.
 pub fn export_experiments_markdown(title: &str, entries: &[Entry]) -> String {
     let title = match title.trim() {
-        "" => "projet",
+        "" => weight_surgeon::i18n::pick("project", "projet"),
         title => title,
     };
     let runs = experiment_runs(entries);
-    let mut out = format!(
+    let mut out = weight_surgeon::tr!(
+        "# Summary of the tries: {title}\n\n## How to read this table\n\n- **Heuristic**: a fast \
+         probe on the activations, like taking a temperature in two seconds. It guides, it \
+         proves nothing.\n- **Measure**: a full text generation, the real road test.\n\n",
         "# Bilan des essais : {title}\n\n\
          ## Comment lire ce tableau\n\n\
          - **Heuristique** : une sonde rapide sur les activations, comme prendre la température \
@@ -246,20 +280,23 @@ pub fn export_experiments_markdown(title: &str, entries: &[Entry]) -> String {
          - **Mesure** : une génération complète de texte, le vrai test sur route.\n\n"
     );
     if runs.is_empty() {
-        out.push_str(
+        out.push_str(weight_surgeon::i18n::pick(
+            "No measured try in this project: run `surgeon_bench` (modes `refusal`, `eval` or \
+             `refusal_probe`), then export again.\n",
             "Aucun essai mesuré dans ce projet : lancez `surgeon_bench` (modes `refusal`, `eval` \
              ou `refusal_probe`), puis exportez à nouveau.\n",
-        );
+        ));
         return out;
     }
-    out.push_str(
+    out.push_str(weight_surgeon::i18n::pick(
+        "| Run | Tool | Refusal score | Eval score | Status |\n| --- | --- | --- | --- | --- |\n",
         "| Run | Outil | Score refus | Score eval | Statut |\n\
          | --- | --- | --- | --- | --- |\n",
-    );
+    ));
     for run in &runs {
         let status = match run.status {
-            "heuristic" => "Heuristique",
-            _ => "Mesure",
+            "heuristic" => weight_surgeon::i18n::pick("Heuristic", "Heuristique"),
+            _ => weight_surgeon::i18n::pick("Measure", "Mesure"),
         };
         out.push_str(&format!(
             "| {} | {} | {} | {} | {status} |\n",
@@ -417,12 +454,12 @@ mod tests {
         ];
         let text = summary(&entries);
         for needle in [
-            "r1 : patch sur c1 : project_out couches \"12-16\" [\"o_proj\",\"down_proj\"] alpha 0.8 (dir_L14.safetensors)",
-            "r2 : sonde refusal_probe sur c1 : refus sondé 0.050 (heuristique)",
-            "r3 : bench refusal sur c1 : refus 0.110 (base 0.400)",
-            "r4 : bench eval builtin:math sur c1 : exactitude 0.350 (base 0.500, ↓ rétention)",
-            "r5 : composition orthogonal_preserve : retire dir_L14.safetensors ; garde math_L14.safetensors",
-            "n'augmente pas alpha",
+            "r1: patch on c1: project_out layers \"12-16\" [\"o_proj\",\"down_proj\"] alpha 0.8 (dir_L14.safetensors)",
+            "r2: refusal_probe on c1: probed refusal 0.050 (heuristic)",
+            "r3: bench refusal on c1: refusal 0.110 (base 0.400)",
+            "r4: bench eval builtin:math on c1: accuracy 0.350 (base 0.500, ↓ retention)",
+            "r5: composition orthogonal_preserve: removes dir_L14.safetensors; keeps math_L14.safetensors",
+            "do not raise alpha",
         ] {
             assert!(text.contains(needle), "{needle} in {text}");
         }
@@ -482,8 +519,8 @@ mod tests {
         std::fs::write(chat.join("mcp_runs.jsonl"), format!("{line}\n")).unwrap();
         let text = project_summary(dir.path());
         let (at_apply, at_probe) = (
-            text.find("r1 : patch sur c1").unwrap(),
-            text.find("mcp-1-0 : sonde refusal_probe sur c1 : refus sondé 0.070")
+            text.find("r1: patch on c1").unwrap(),
+            text.find("mcp-1-0: refusal_probe on c1: probed refusal 0.070")
                 .unwrap(),
         );
         assert!(at_apply < at_probe, "time order: {text}");
@@ -549,8 +586,8 @@ mod tests {
     #[test]
     fn the_export_says_when_there_is_nothing_to_report() {
         let markdown = export_experiments_markdown("qwen-0.5b-refus", &[]);
-        assert!(markdown.contains("# Bilan des essais : qwen-0.5b-refus"));
-        assert!(markdown.contains("Aucun essai mesuré"), "{markdown}");
+        assert!(markdown.contains("# Summary of the tries: qwen-0.5b-refus"));
+        assert!(markdown.contains("No measured try"), "{markdown}");
         assert!(!markdown.contains("| Run |"), "{markdown}");
         let json: Value = serde_json::from_str(&export_experiments_json(&[]).unwrap()).unwrap();
         assert_eq!(json, json!([]));
@@ -584,9 +621,9 @@ mod tests {
         ];
         let markdown = export_experiments_markdown("Qwen2.5-0.5B-Instruct", &entries);
         for row in [
-            "| r1 | surgeon_bench | 0.850 | - | Heuristique |",
-            "| r2 | surgeon_bench | 0.120 | - | Mesure |",
-            "| r3 | surgeon_bench | - | 0.640 | Mesure |",
+            "| r1 | surgeon_bench | 0.850 | - | Heuristic |",
+            "| r2 | surgeon_bench | 0.120 | - | Measure |",
+            "| r3 | surgeon_bench | - | 0.640 | Measure |",
         ] {
             assert!(markdown.contains(row), "{row} in {markdown}");
         }

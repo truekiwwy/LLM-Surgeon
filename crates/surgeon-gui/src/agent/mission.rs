@@ -35,48 +35,64 @@ impl Symptom {
     pub fn probe(self) -> &'static str {
         match self {
             Symptom::Refusals => "builtin:refusals (surgeon_bench mode refusal)",
-            Symptom::Reasoning => {
-                "builtin:math, builtin:logic puis builtin:code (surgeon_bench mode eval)"
-            }
+            Symptom::Reasoning => weight_surgeon::i18n::pick(
+                "builtin:math, builtin:logic then builtin:code (surgeon_bench mode eval)",
+                "builtin:math, builtin:logic puis builtin:code (surgeon_bench mode eval)",
+            ),
             Symptom::Hallucination => "builtin:general (surgeon_bench mode eval)",
-            Symptom::Repetition => {
-                "builtin:general (surgeon_bench mode eval, champ loop_detected de chaque item)"
-            }
-            Symptom::Language | Symptom::Other => {
+            Symptom::Repetition => weight_surgeon::i18n::pick(
+                "builtin:general (surgeon_bench mode eval, loop_detected field of each item)",
+                "builtin:general (surgeon_bench mode eval, champ loop_detected de chaque item)",
+            ),
+            Symptom::Language | Symptom::Other => weight_surgeon::i18n::pick(
+                "builtin:general (surgeon_bench mode eval), or a matching set written in \
+                 work_dir with surgeon_files",
                 "builtin:general (surgeon_bench mode eval), ou un jeu adapté écrit dans work_dir \
-                 avec surgeon_files"
-            }
+                 avec surgeon_files",
+            ),
         }
     }
 
     /// Where the agent looks first, for the brief.
     fn lead(self) -> &'static str {
         match self {
-            Symptom::Refusals => {
+            Symptom::Refusals => weight_surgeon::i18n::pick(
+                "over-refusals: refusal direction of the residual stream, extracted by contrast \
+                 (builtin:refusals against neutral prompts), probed on every layer, removed by \
+                 project_out on o_proj and down_proj; measure with surgeon_bench (refusal)",
                 "refus excessifs : direction de refus du flux résiduel, extraite par contraste \
                  (builtin:refusals contre des prompts neutres), sondée sur toutes les couches, \
                  retirée par project_out sur o_proj et down_proj ; mesure avec surgeon_bench \
-                 (refusal)"
-            }
-            Symptom::Repetition => {
+                 (refusal)",
+            ),
+            Symptom::Repetition => weight_surgeon::i18n::pick(
+                "repetitions and loops: attention heads of the last layers, norms of lm_head and \
+                 of the embeddings",
                 "répétitions et boucles : têtes d'attention des dernières couches, normes de \
-                 lm_head et des embeddings"
-            }
-            Symptom::Hallucination => {
+                 lm_head et des embeddings",
+            ),
+            Symptom::Hallucination => weight_surgeon::i18n::pick(
+                "hallucinations: middle and late MLP layers (gate, up, down_proj), conditioning \
+                 and effective rank",
                 "hallucinations : couches MLP du milieu et de la fin (gate, up, down_proj), \
-                 conditionnement et rang effectif"
-            }
-            Symptom::Language => {
-                "langue ou format de sortie : embeddings, lm_head et premières couches"
-            }
-            Symptom::Reasoning => {
+                 conditionnement et rang effectif",
+            ),
+            Symptom::Language => weight_surgeon::i18n::pick(
+                "output language or format: embeddings, lm_head and first layers",
+                "langue ou format de sortie : embeddings, lm_head et premières couches",
+            ),
+            Symptom::Reasoning => weight_surgeon::i18n::pick(
+                "reasoning and arithmetic: middle MLP layers, gap to a reference if the project \
+                 has one; measure with surgeon_bench (eval)",
                 "raisonnement et calcul : couches MLP du milieu, écart à une référence si le \
-                 projet en a une ; mesure avec surgeon_bench (eval)"
-            }
-            Symptom::Other => {
+                 projet en a une ; mesure avec surgeon_bench (eval)",
+            ),
+            Symptom::Other => weight_surgeon::i18n::pick(
+                "other: infer the likely components from the description and build the measure \
+                 set that reproduces it",
                 "autre : déduis les composants probables de la description et construis le jeu \
-                 de mesure qui la reproduit"
-            }
+                 de mesure qui la reproduit",
+            ),
         }
     }
 }
@@ -92,7 +108,22 @@ impl Mission {
     /// Appended to the system prompt.
     pub fn brief(self) -> String {
         match self {
-            Mission::Advance => "Mission : scan complet (Advance). L'utilisateur ne sait pas \
+            Mission::Advance => weight_surgeon::i18n::pick(
+                "Mission: full scan (Advance). The user does not know where the \
+             model's problems are: find them yourself.\n1. Check the model (surgeon_check, \
+             surgeon_inspect) then build the full surgical graph with surgeon_graph, on a copy \
+             from copies/.\n2. Look for anomalies: norms and effective ranks outside the \
+             distribution of their role, extreme conditioning, unusual layers or experts, gaps \
+             to a reference if there is one, and read-only behavior measures with the built-in \
+             sets (surgeon_bench eval on builtin:math, builtin:code, builtin:ifeval, \
+             builtin:logic, builtin:general; refusal on builtin:refusals).\n3. Report them \
+             from the most to the least serious: for each problem, the tensors involved, the \
+             measure (record_finding with run_id and exact value) and the fix you propose. \
+             Show the most serious with show_in_3d.\n4. Only then, handle the fixes one by one \
+             with the fix protocol (extraction, layer probe, project_out, multi-benchmark \
+             validation); restore the copy if a measure regresses. Any approval goes through \
+             the studio: do not wait for it in text.",
+                "Mission : scan complet (Advance). L'utilisateur ne sait pas \
                  où sont les problèmes du modèle : trouve-les toi-même.\n\
                  1. Vérifie le modèle (surgeon_check, surgeon_inspect) puis construis le \
                  graphe chirurgical complet avec surgeon_graph, sur une copie de copies/.\n\
@@ -109,9 +140,17 @@ impl Mission {
                  4. Ensuite seulement, traite les corrections une par une avec le protocole \
                  de correction (extraction, sonde des couches, project_out, validation \
                  multi-benchmarks) ; restaure la copie si une mesure régresse. L'approbation \
-                 éventuelle passe par le studio : ne l'attends pas en texte."
-                .into(),
-            Mission::Scalping(symptom) => format!(
+                 éventuelle passe par le studio : ne l'attends pas en texte.",
+            )
+            .into(),
+            Mission::Scalping(symptom) => weight_surgeon::tr!(
+                "Mission: scalping. The user reported a specific problem; its description is in \
+                 their message. Symptom: {}. Measure set: {}.\nDo not run a full graph scan: \
+                 measure the symptom (surgeon_bench read only), confirm or refute the \
+                 hypothesis with record_finding, show the target with show_in_3d, then run the \
+                 fix protocol without skipping a step: the layer probe names the target, never \
+                 a guess. Restore the copy if a measure regresses. Any approval goes through \
+                 the studio: do not wait for it in text.",
                 "Mission : scalping. L'utilisateur a signalé un problème précis ; sa \
                  description est dans son message. Symptôme : {}. Jeu de mesure : {}.\n\
                  Ne fais pas de scan complet du graphe : mesure le symptôme (surgeon_bench en \
@@ -254,19 +293,33 @@ impl Forced {
     /// Appended to the system prompt after the mission.
     pub fn brief(&self) -> String {
         let operation = match self.operation {
-            Operation::Auto => "celle du protocole (project_out)",
+            Operation::Auto => weight_surgeon::i18n::pick(
+                "the protocol's (project_out)",
+                "celle du protocole (project_out)",
+            ),
             Operation::ProjectOut => "project_out",
-            Operation::Add => "add (décalage additif W += α·v, pas une ablation)",
+            Operation::Add => weight_surgeon::i18n::pick(
+                "add (additive shift W += α·v, not an ablation)",
+                "add (décalage additif W += α·v, pas une ablation)",
+            ),
         };
         let layers = match self.layers.trim() {
-            "" => "celles que justifie la sonde",
+            "" => weight_surgeon::i18n::pick(
+                "those the probe justifies",
+                "celles que justifie la sonde",
+            ),
             l => l,
         };
         let alpha = match self.alpha.trim() {
-            "" => "balayage du protocole",
+            "" => weight_surgeon::i18n::pick("the protocol's sweep", "balayage du protocole"),
             a => a,
         };
-        let mut brief = format!(
+        let mut brief = weight_surgeon::tr!(
+            "Settings imposed by the user (advanced CLI mode), taking precedence over your \
+             choices: operation = {operation}; projections = {}; layers = {layers}; alpha = \
+             {alpha}. Write them as they are in each surgeon_apply operation, without widening \
+             or replacing them; the extraction, the probe and the validation of the protocol \
+             are still due.",
             "Réglages imposés par l'utilisateur (mode avancé CLI), prioritaires sur tes choix : \
              operation = {operation} ; projections = {} ; layers = {layers} ; alpha = {alpha}. \
              Écris-les tels quels dans chaque opération de surgeon_apply, sans les élargir ni \
@@ -275,19 +328,26 @@ impl Forced {
         );
         if let Some(mode) = self.merge.mode() {
             let or_default = |v: &str| match v.trim() {
-                "" => "défaut du moteur".to_owned(),
+                "" => weight_surgeon::i18n::pick("engine default", "défaut du moteur").to_owned(),
                 v => v.to_owned(),
             };
             let settings = match self.merge {
-                Merge::Ties => format!(" ; density = {}", or_default(&self.density)),
-                Merge::Dare => format!(
+                Merge::Ties => weight_surgeon::tr!(
+                    "; density = {}",
+                    " ; density = {}",
+                    or_default(&self.density)
+                ),
+                Merge::Dare => weight_surgeon::tr!(
+                    "; drop_rate = {}; seed = {}",
                     " ; drop_rate = {} ; seed = {}",
                     or_default(&self.drop_rate),
                     or_default(&self.seed)
                 ),
                 _ => String::new(),
             };
-            brief.push_str(&format!(
+            brief.push_str(&weight_surgeon::tr!(
+                "Merge imposed: each surgeon_compose takes mode = {mode}{settings}, without \
+                 changing method.",
                 " Fusion imposée : chaque surgeon_compose prend mode = {mode}{settings}, sans \
                  changer de méthode."
             ));
@@ -307,7 +367,7 @@ mod tests {
         assert_eq!(forced.check(), Ok(()));
         let brief = forced.brief();
         assert!(brief.contains("project_out") && brief.contains(r#"["o_proj", "down_proj"]"#));
-        assert!(brief.contains("sonde") && brief.contains("balayage"));
+        assert!(brief.contains("probe") && brief.contains("sweep"));
         assert!(!brief.contains("Fusion"), "no merge forced by default");
         forced = Forced {
             operation: Operation::Add,
@@ -347,7 +407,7 @@ mod tests {
         // The DARE field is not the one on screen: it does not block a TIES merge.
         assert_eq!(forced.check(), Ok(()));
         let brief = forced.brief();
-        assert!(brief.contains("mode = ties ; density = 0.3"), "{brief}");
+        assert!(brief.contains("mode = ties; density = 0.3"), "{brief}");
         assert!(!brief.contains("drop_rate"), "{brief}");
         for bad in ["0", "1.5", "x"] {
             forced.density = bad.into();
@@ -360,7 +420,7 @@ mod tests {
         };
         let brief = forced.brief();
         assert!(
-            brief.contains("mode = dare ; drop_rate = défaut du moteur ; seed = défaut du moteur"),
+            brief.contains("mode = dare; drop_rate = engine default; seed = engine default"),
             "{brief}"
         );
         forced.drop_rate = "0.96".into();
@@ -382,13 +442,13 @@ mod tests {
     #[test]
     fn each_mission_names_its_method_and_keeps_the_approval_rule() {
         let advance = Mission::Advance.brief();
-        assert!(advance.contains("surgeon_graph") && advance.contains("une par une"));
+        assert!(advance.contains("surgeon_graph") && advance.contains("one by one"));
         for symptom in Symptom::ALL {
             let brief = Mission::Scalping(symptom).brief();
             assert!(brief.contains(symptom.lead()), "{symptom:?}");
             assert!(brief.contains(symptom.probe()) && brief.contains("builtin:"));
-            assert!(brief.contains("Ne fais pas de scan complet"));
-            assert!(brief.contains("approbation"));
+            assert!(brief.contains("Do not run a full graph scan"));
+            assert!(brief.contains("approval"));
         }
     }
 

@@ -243,7 +243,13 @@ impl Studio {
         };
         let all = m.tick(Instant::now());
         for ended in &all {
-            let line = format!("{} · {} : {:?}", ended.id, ended.spec.label, ended.verdict);
+            let line = weight_surgeon::tr!(
+                "{} · {}: {:?}",
+                "{} · {} : {:?}",
+                ended.id,
+                ended.spec.label,
+                ended.verdict
+            );
             let bad = ended.verdict != ledger::Verdict::Ok;
             self.message = Some((line, bad));
             for launch in [&mut self.analysis, &mut self.surgery] {
@@ -253,7 +259,10 @@ impl Studio {
                     .filter(|_| !bad)
                 {
                     let e = estimate::read(&ended.envelope);
-                    self.message = Some((format!("estimation : {}", e.summary()), false));
+                    self.message = Some((
+                        weight_surgeon::tr!("estimate: {}", "estimation : {}", e.summary()),
+                        false,
+                    ));
                     launch.estimate = Some((key, e));
                 }
             }
@@ -282,10 +291,18 @@ impl Studio {
     /// project is being created (its result would be lost).
     pub fn can_switch(&self) -> Result<(), String> {
         if self.manager.as_ref().is_some_and(Manager::busy) {
-            return Err("un job tourne : attendez ou annulez-le avant de changer de projet".into());
+            return Err(weight_surgeon::i18n::pick(
+                "a job is running: wait or cancel it before changing project",
+                "un job tourne : attendez ou annulez-le avant de changer de projet",
+            )
+            .into());
         }
         if self.creating() {
-            return Err("un projet est en cours de création : attendez qu'il soit prêt".into());
+            return Err(weight_surgeon::i18n::pick(
+                "a project is being created: wait until it is ready",
+                "un projet est en cours de création : attendez qu'il soit prêt",
+            )
+            .into());
         }
         Ok(())
     }
@@ -385,7 +402,7 @@ impl Studio {
         let m = self.manager.as_mut()?;
         let spec = JobSpec {
             tool: COPY_TOOL.into(),
-            label: "copie de travail".into(),
+            label: weight_surgeon::i18n::pick("working copy", "copie de travail").into(),
             args: serde_json::json!({}),
             priority: 0,
             budgets: Budgets::default(),
@@ -458,7 +475,7 @@ impl Studio {
         match spec.and_then(|spec| m.submit(spec)) {
             Ok(id) => {
                 self.followed = Some(id.clone());
-                self.message = Some((format!("{id} en file"), false));
+                self.message = Some((weight_surgeon::tr!("{id} queued", "{id} en file"), false));
             }
             Err(e) => self.message = Some((e, true)),
         }
@@ -494,7 +511,10 @@ impl Studio {
         let written = ledger::read(&m.project.ledger_path())
             .and_then(|entries| std::fs::write(&path, render(&entries)).map_err(|e| e.to_string()));
         self.message = Some(match written {
-            Ok(()) => (format!("journal exporté : {}", path.display()), false),
+            Ok(()) => (
+                weight_surgeon::tr!("log exported: {}", "journal exporté : {}", path.display()),
+                false,
+            ),
             Err(e) => (e, true),
         });
     }

@@ -43,19 +43,33 @@ pub enum NetError {
 impl std::fmt::Display for NetError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Blocked(url) => write!(
+            Self::Blocked(url) => weight_surgeon::trw!(
                 f,
+                "address refused (HTTPS and known domains only): {url}",
                 "adresse refusée (HTTPS et domaines connus uniquement) : {url}"
             ),
-            Self::Unreachable(e) => write!(f, "réseau injoignable : {e}"),
-            Self::Http(code) => write!(f, "le serveur a répondu HTTP {code}"),
-            Self::Interrupted(n) => write!(
+            Self::Unreachable(e) => {
+                weight_surgeon::trw!(f, "network unreachable: {e}", "réseau injoignable : {e}")
+            }
+            Self::Http(code) => weight_surgeon::trw!(
                 f,
+                "the server answered HTTP {code}",
+                "le serveur a répondu HTTP {code}"
+            ),
+            Self::Interrupted(n) => weight_surgeon::trw!(
+                f,
+                "connection interrupted after {n} bytes (can resume)",
                 "connexion interrompue après {n} octets (reprise possible)"
             ),
-            Self::Cancelled => f.write_str("téléchargement annulé"),
+            Self::Cancelled => f.write_str(weight_surgeon::i18n::pick(
+                "download cancelled",
+                "téléchargement annulé",
+            )),
             Self::Io(e) => f.write_str(e),
-            Self::TooLarge => f.write_str("réponse trop volumineuse"),
+            Self::TooLarge => f.write_str(weight_surgeon::i18n::pick(
+                "response too large",
+                "réponse trop volumineuse",
+            )),
         }
     }
 }
@@ -235,7 +249,8 @@ impl Fetcher {
         cancel: &AtomicBool,
         mut progress: impl FnMut(u64, Option<u64>),
     ) -> Result<String, NetError> {
-        let io = |e: io::Error| NetError::Io(format!("{} : {e}", part.display()));
+        let io =
+            |e: io::Error| NetError::Io(weight_surgeon::tr!("{}: {e}", "{} : {e}", part.display()));
         if let Some(dir) = part.parent() {
             fs::create_dir_all(dir).map_err(io)?;
         }
@@ -263,7 +278,8 @@ impl Fetcher {
         cancel: &AtomicBool,
         progress: &mut impl FnMut(u64, Option<u64>),
     ) -> Result<u64, NetError> {
-        let io = |e: io::Error| NetError::Io(format!("{} : {e}", part.display()));
+        let io =
+            |e: io::Error| NetError::Io(weight_surgeon::tr!("{}: {e}", "{} : {e}", part.display()));
         let mut opened = self.open(url, Some(have))?;
         if opened.status == 416 {
             // The leftover does not fit the file on the server: start over.

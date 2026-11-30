@@ -87,7 +87,13 @@ fn main() -> ExitCode {
     }
     if cli.reset_settings {
         match Settings::reset(&paths::settings_path()) {
-            Ok(()) => println!("réglages effacés : l'assistant se relancera au prochain démarrage"),
+            Ok(()) => println!(
+                "{}",
+                weight_surgeon::i18n::pick(
+                    "settings cleared: the wizard will run again at the next start",
+                    "réglages effacés : l'assistant se relancera au prochain démarrage"
+                )
+            ),
             Err(e) => {
                 eprintln!("{e}");
                 return ExitCode::FAILURE;
@@ -194,8 +200,11 @@ fn main() -> ExitCode {
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            logging::warn(&format!("fenêtre : {e}"));
-            eprintln!("surgeon-gui : {e}");
+            logging::warn(&weight_surgeon::tr!("window: {e}", "fenêtre : {e}"));
+            eprintln!(
+                "{}",
+                weight_surgeon::tr!("surgeon-gui: {e}", "surgeon-gui : {e}")
+            );
             ExitCode::FAILURE
         }
     }
@@ -215,12 +224,22 @@ fn integration(cli: &Cli) -> Option<ExitCode> {
     }
     let harness = cli.install_skill?;
     let installed = paths::home_dir()
-        .ok_or_else(|| "dossier personnel introuvable (USERPROFILE, HOME)".to_owned())
+        .ok_or_else(|| {
+            weight_surgeon::i18n::pick(
+                "home folder not found (USERPROFILE, HOME)",
+                "dossier personnel introuvable (USERPROFILE, HOME)",
+            )
+            .to_owned()
+        })
         .map(|home| harness.skill_dir(&home))
         .and_then(|dir| i::install_skill(&dir).map(|()| dir));
     Some(match installed {
         Ok(dir) => {
-            logging::info(&format!("skill installé : {}", dir.display()));
+            logging::info(&weight_surgeon::tr!(
+                "skill installed: {}",
+                "skill installé : {}",
+                dir.display()
+            ));
             let _ = writeln!(out, "{}", dir.display());
             ExitCode::SUCCESS
         }
@@ -252,8 +271,12 @@ fn screenshot(cli: &Cli, png: &std::path::Path) -> Result<(), String> {
         "wizard" => (Tab::Agent, Some(part.parse().unwrap_or(1)), false),
         "settings" | "system" | "diagnostics" => (Tab::Agent, None, true),
         name => (
-            Tab::from_name(name)
-                .ok_or_else(|| format!("--screen {name} : agent, graph, settings ou wizard"))?,
+            Tab::from_name(name).ok_or_else(|| {
+                weight_surgeon::tr!(
+                    "--screen {name}: agent, graph, settings or wizard",
+                    "--screen {name} : agent, graph, settings ou wizard"
+                )
+            })?,
             None,
             false,
         ),
@@ -262,7 +285,9 @@ fn screenshot(cli: &Cli, png: &std::path::Path) -> Result<(), String> {
         (false, _) => None,
         (true, "") => Some(Section::General),
         (true, part) => Some(Section::from_name(part).ok_or_else(|| {
-            format!(
+            weight_surgeon::tr!(
+                "--screen settings:{part}: general, providers, harnesses, engine, updates or \
+                 journal",
                 "--screen settings:{part} : general, providers, harnesses, engine, updates ou journal"
             )
         })?),
@@ -272,7 +297,10 @@ fn screenshot(cli: &Cli, png: &std::path::Path) -> Result<(), String> {
     let mut desktop = Desktop::detached(None, settings, actions::Env::current());
     desktop.capture_system(diag::probe(&paths::data_dir()));
     if let Some(n) = wizard {
-        let step = Step::from_number(n).ok_or("--screen wizard:<1 à 4>")?;
+        let step = Step::from_number(n).ok_or(weight_surgeon::i18n::pick(
+            "--screen wizard:<1 to 4>",
+            "--screen wizard:<1 à 4>",
+        ))?;
         desktop.capture_wizard(diag::probe(&paths::data_dir()), step);
     }
     let input = match cli.inputs.first().map(|p| cli::classify(p)) {

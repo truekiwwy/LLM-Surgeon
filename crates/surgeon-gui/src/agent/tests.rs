@@ -824,7 +824,7 @@ fn an_instruction_planted_in_a_tool_result_never_bypasses_an_approval() {
     e.settle();
     assert_eq!(e.runs(), ["surgeon_check"]);
     assert!(e.mock.requests()[2].messages.last().unwrap().blocks.iter().any(
-        |b| matches!(b, Block::ToolResult { content, is_error: true, .. } if content.contains("refusé"))
+        |b| matches!(b, Block::ToolResult { content, is_error: true, .. } if content.contains("refused"))
     ));
 }
 
@@ -1436,7 +1436,7 @@ fn an_api_key_never_lands_in_a_file_an_export_or_an_error() {
         .s
         .error
         .as_deref()
-        .is_some_and(|m| m.contains("authentification")));
+        .is_some_and(|m| m.contains("authentication")));
     assert!(!e.s.error.as_deref().unwrap().contains(KEY));
     // It was really used, in the header only.
     assert!(api
@@ -2024,14 +2024,14 @@ fn the_system_prompt_lays_out_the_funnel_and_the_certification() {
         "surgeon_bench mode refusal_probe",
         "probe_method first-token-prob",
         "refusal_prompts",
-        "surgeon_compose avec ablate",
+        "surgeon_compose with ablate",
         "mode orthogonal-preserve",
-        "Certification obligatoire par génération complète",
-        "ne certifie jamais",
+        "Mandatory certification by full generation",
+        "never certifies",
     ] {
         assert!(system.contains(needle), "{needle} in {system}");
     }
-    assert!(!system.contains("Essais déjà faits"), "nothing tried yet");
+    assert!(!system.contains("Tries already made"), "nothing tried yet");
 }
 
 #[test]
@@ -2039,7 +2039,7 @@ fn closing_on_a_probe_alone_brings_one_reminder_to_certify() {
     let reminded = |r: &Request| {
         r.messages
             .last()
-            .is_some_and(|m| m.text().contains("[Rappel du studio]"))
+            .is_some_and(|m| m.text().contains("[Studio reminder]"))
     };
     let mut e = env(
         vec![
@@ -2061,7 +2061,7 @@ fn closing_on_a_probe_alone_brings_one_reminder_to_certify() {
     // The experiments the agent ran are summarized for its next turns.
     let system = &requests[3].system;
     assert!(
-        system.contains("sonde refusal_probe sur c1 : refus sondé 0.050 (heuristique)"),
+        system.contains("refusal_probe on c1: probed refusal 0.050 (heuristic)"),
         "{system}"
     );
 
@@ -2126,10 +2126,10 @@ fn an_exact_repeat_is_answered_with_the_earlier_run() {
             _ => None,
         })
         .unwrap();
-    assert!(repeat.contains("Non relancé"), "{repeat}");
+    assert!(repeat.contains("Not run again"), "{repeat}");
     assert!(repeat.contains(&format!("run=\"{first}\"")), "{repeat}");
     assert!(
-        repeat.contains("bench refusal sur c1 : refus 0.310"),
+        repeat.contains("bench refusal on c1: refusal 0.310"),
         "{repeat}"
     );
     let events: Vec<Value> = e
@@ -2198,7 +2198,7 @@ fn the_mission_briefs_the_agent_and_stays_with_the_conversation() {
             .unwrap_or_else(|| panic!("{text} in {system}"))
     };
     assert!(at(&mission.brief()) < at(&forced.brief()));
-    assert!(system.contains("Protocole de correction"), "{system}");
+    assert!(system.contains("Fix protocol"), "{system}");
     let path = Dirs::of(&e.m.project.dir).conversation(&e.s.conv.id);
     let saved = Conversation::load(&path).unwrap();
     assert_eq!(saved.mission, Some(mission));

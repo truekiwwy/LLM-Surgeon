@@ -26,16 +26,18 @@ pub fn lock(source: &Path) -> Result<SourceLock, String> {
     while let Some(path) = pending.pop() {
         let dir = path.is_dir();
         if dir {
-            let entries =
-                std::fs::read_dir(&path).map_err(|e| format!("{} : {e}", path.display()))?;
+            let entries = std::fs::read_dir(&path)
+                .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display()))?;
             for entry in entries {
                 pending.push(entry.map_err(|e| e.to_string())?.path());
             }
         } else {
             files += 1;
         }
-        handles
-            .push(open_shared_read(&path, dir).map_err(|e| format!("{} : {e}", path.display()))?);
+        handles.push(
+            open_shared_read(&path, dir)
+                .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display()))?,
+        );
     }
     Ok(SourceLock {
         _handles: handles,
@@ -61,9 +63,10 @@ fn open_shared_read(path: &Path, dir: bool) -> std::io::Result<File> {
 // reports itself absent rather than pretend. Upgrade to a read-only bind mount if Linux ships.
 #[cfg(not(windows))]
 fn open_shared_read(_path: &Path, _dir: bool) -> std::io::Result<File> {
-    Err(std::io::Error::other(
+    Err(std::io::Error::other(weight_surgeon::i18n::pick(
+        "kernel lock available on Windows only",
         "verrou noyau disponible sous Windows seulement",
-    ))
+    )))
 }
 
 #[cfg(all(test, windows))]

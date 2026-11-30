@@ -41,7 +41,8 @@ pub struct Feed {
 }
 
 pub fn channel(file: &Path) -> Result<(Recorder, Feed), String> {
-    let writer = EventWriter::open(file).map_err(|e| format!("{} : {e}", file.display()))?;
+    let writer = EventWriter::open(file)
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", file.display()))?;
     let (tx, rx) = mpsc::sync_channel(CHANNEL_LINES);
     let sampled = Arc::new(AtomicU64::new(0));
     let recorder = Recorder {
@@ -196,7 +197,8 @@ impl RunView {
 /// Every line of an `events.ndjson`. A torn last line (the process died mid-write) is
 /// skipped; any other unreadable line is an error.
 pub fn read_lines(file: &Path) -> Result<Vec<EventLine>, String> {
-    let text = std::fs::read_to_string(file).map_err(|e| format!("{} : {e}", file.display()))?;
+    let text = std::fs::read_to_string(file)
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", file.display()))?;
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let torn_tail = !text.ends_with('\n');
     let mut out = Vec::with_capacity(lines.len());
@@ -204,7 +206,14 @@ pub fn read_lines(file: &Path) -> Result<Vec<EventLine>, String> {
         match parse_line(line) {
             Ok(parsed) => out.push(parsed),
             Err(_) if torn_tail && i + 1 == lines.len() => {}
-            Err(e) => return Err(format!("{} ligne {} : {e}", file.display(), i + 1)),
+            Err(e) => {
+                return Err(weight_surgeon::tr!(
+                    "{} line {}: {e}",
+                    "{} ligne {} : {e}",
+                    file.display(),
+                    i + 1
+                ))
+            }
         }
     }
     Ok(out)
@@ -334,6 +343,6 @@ mod tests {
         std::fs::write(&file, format!("{ok}\n{{\"v\":1,\"se")).unwrap();
         assert_eq!(RunView::replay(&file).unwrap().lines, 1);
         std::fs::write(&file, format!("garbage\n{ok}\n")).unwrap();
-        assert!(RunView::replay(&file).unwrap_err().contains("ligne 1"));
+        assert!(RunView::replay(&file).unwrap_err().contains("line 1"));
     }
 }

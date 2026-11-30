@@ -75,7 +75,7 @@ impl VectorForm {
         };
         layers
             .parse::<LayerSelection>()
-            .map_err(|e| format!("{} : {e}", t("vector.layers")))?;
+            .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", t("vector.layers")))?;
         let (tool, args) = match self.mode {
             VectorMode::Sweep => {
                 super::project::validate_name(self.name.trim())

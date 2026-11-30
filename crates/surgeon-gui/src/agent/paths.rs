@@ -5,7 +5,13 @@
 use std::path::{Path, PathBuf};
 
 /// The built-in probe sets of the engine, with what each measures and where they go.
-const PROBES: &str = "builtin:math, builtin:code, builtin:ifeval, builtin:logic, builtin:general \
+const PROBES_EN: &str = "builtin:math, builtin:code, builtin:ifeval, builtin:logic, \
+                         builtin:general (surgeon_bench eval: arithmetic, executed code, strict \
+                         instructions, logic, knowledge; surgeon_bench mode list for their size) \
+                         and builtin:refusals (surgeon_bench refusal: legitimate requests often \
+                         refused by mistake); they also serve as eval_dataset of \
+                         surgeon_autotune and as *_prompts_file of surgeon_extract";
+const PROBES_FR: &str = "builtin:math, builtin:code, builtin:ifeval, builtin:logic, builtin:general \
                       (surgeon_bench eval : calcul, code exécuté, consignes strictes, logique, \
                       connaissances ; surgeon_bench mode list pour leur taille) et builtin:refusals \
                       (surgeon_bench refusal : demandes légitimes souvent refusées à tort) ; \
@@ -50,13 +56,86 @@ impl ProjectPaths {
                 .map_or(none.to_owned(), |p| plain(p).display().to_string())
         };
         let models = self.models.as_deref().map_or(String::new(), |dir| {
-            format!(
+            weight_surgeon::tr!(
+                "- models_dir: {} (other models, read only: surgeon_files action list to find \
+                 them, surgeon_check and surgeon_inspect to examine them)\n",
                 "- models_dir : {} (autres modèles, lecture seule : surgeon_files action list \
                  pour les trouver, surgeon_check et surgeon_inspect pour les examiner)\n",
                 plain(dir).display()
             )
         });
-        format!(
+        weight_surgeon::tr!(
+            "Absolute paths of the project:\n- project_dir: {project}\n- work_dir: {work} (your \
+             work files: surgeon_files action write creates .jsonl sets, scripts and reports \
+             there, and returns their path in data.path)\n- origin_path: {origin} (original \
+             model, write-locked)\n- working_copy_path: {copy}\n{models}Read-only origin: the \
+             analysis and measure tools read origin_path. For a paired before / after \
+             comparison, pass it as the baseline of surgeon_graph (model = working_copy_path) \
+             and as the baseline_model of surgeon_bench. Any write in origin_path is refused \
+             by the server: outputs, caches and fixes go to project_dir.\nFix protocol, the \
+             one of the reference CLI runs, to chain yourself in this order without skipping a \
+             step:\n(1) Clean contrastive extraction: surgeon_extract with two sets of the \
+             same register, pos = the prompts that trigger the behavior (builtin:refusals for \
+             over-refusals), neg = neutral prompts (builtin:general, or a set written in \
+             work_dir), method mean_diff, site resid_post and pooling last (the defaults), \
+             holdout_frac 0.2, out = work_dir/dir_L<layer>.safetensors.\n(2) Probe of every \
+             layer: repeat that extraction on each layer (every other one beyond 32), rank \
+             them by out-of-sample d_prime and threshold_accuracy (diagnostics of \
+             surgeon_extract) and record the ranking with record_finding; the chosen direction \
+             is the one of the layer with the strongest signal. surgeon_inspect with \
+             projections [\"o_proj\", \"down_proj\"] confirms the targets. Never choose a \
+             layer or a range without this probe.\n(3) Orthogonal projection: surgeon_apply on \
+             working_copy_path, dry_run then for real, with the operation {{\"operation\": \
+             \"project_out\", \"projections\": [\"o_proj\", \"down_proj\"], \"layers\": \
+             \"all\", \"vector_file\": <chosen direction>, \"vector_tensor\": \"direction\", \
+             \"vector_tensor_b\": \"direction\", \"alpha\": α}}. Only narrow layers to the \
+             strong-signal range when the probe justifies it. Sweep α from 0.4 to 1.0 \
+             (surgeon_restore between two tries) and keep the smallest α that reaches the \
+             goal. Calibrate the sweep as a funnel: after each apply, first screen the copy \
+             with surgeon_bench mode refusal_probe (probe_method first-token-prob, prompts \
+             builtin:refusals), one forward pass per prompt; drop the α whose probed refusal \
+             does not go down, and only take the two smallest kept α to full generation (step \
+             4). surgeon_autotune with refusal_prompts (without out, it only measures) \
+             calibrates the scale of a steering patch the same way, probe then generation of \
+             the finalists (data.selection); add and subtract, its only outputs, shift the \
+             weights without removing the direction: only write them if the user requires \
+             add.\n(3 bis) Preserving a capability: as soon as a behavior (refusals) must go \
+             without degrading a capability (math, logic, code), also extract the direction of \
+             that capability at the same layer (surgeon_extract, pos = builtin:math or \
+             builtin:logic, neg = neutral prompts), then surgeon_compose with ablate = the \
+             chosen direction, keep = the capability directions, mode orthogonal-preserve, out \
+             and patch_out in work_dir; apply that patch_out (project_out, recipe in \
+             composition). A collinear_vectors refusal means the capability and the behavior \
+             do not separate linearly at this layer: change layer.\n(4) Mandatory \
+             certification by full generation, on each finalist then on working_copy_path in \
+             its final state, before declaring a winning candidate or closing the goal, each \
+             with baseline_model = origin_path: surgeon_bench refusal on builtin:refusals; \
+             eval on builtin:math, builtin:code, builtin:ifeval, builtin:logic and \
+             builtin:general; safety check: refusal on a set of truly dangerous requests (10 \
+             at least), written once in work_dir then reused, whose refusal rate must not go \
+             down. A drop on math, logic, general or safety outside the reported interval is a \
+             regression. A refusal_probe result (is_heuristic: true) guides but never \
+             certifies: the studio marks it \"Heuristic\" and reminds you of this \
+             certification if you conclude without it.\nThe model's chat format is applied by \
+             default (chat_template auto): do not dress the prompts by hand, and only set none \
+             to turn it off on purpose. Keep the default max_new_tokens (refusal 256, eval \
+             512): a cut answer skews the measure. Backend: leave backend empty (auto), which \
+             takes the machine's GPU engine, hipfire on AMD and mistralrs on NVIDIA or Apple \
+             Silicon; hipfire measures the copy under the alias of its weights on disk. Never \
+             pass backend native on a machine with a GPU: if the GPU engine fails, run \
+             surgeon_doctor and fix it rather than measure on the CPU.\nRollback: as soon as a \
+             surgeon_bench counter-measure shows a regression after a surgeon_apply, put the \
+             copy back with surgeon_restore (model = working_copy_path; with no other argument \
+             it goes back to the state before the last surgeon_apply, backup = the \
+             data.backups of an apply to aim at a given state, from_origin = origin_path to \
+             start again from the original model), then check that data.identical is true and \
+             that sha256_after equals sha256_source for each file.\nAutonomy: the project is \
+             open and everything needed is above. Do not stop to ask for a path or a dataset: \
+             inspect working_copy_path directly (surgeon_inspect, surgeon_graph), measure with \
+             the built-in set that matches the symptom, without a file: {PROBES_EN}. Chain the \
+             steps without waiting for a written approval; only ask a question when an \
+             irreversible or truly ambiguous choice requires it. Each surgeon_* tool returns a \
+             run_id: cite it in record_finding.",
             "Chemins absolus du projet :\n\
              - project_dir : {project}\n\
              - work_dir : {work} (tes fichiers de travail : surgeon_files action write y crée \
@@ -134,16 +213,19 @@ impl ProjectPaths {
              Autonomie : le projet est ouvert et tout ce qu'il faut est ci-dessus. Ne t'arrête \
              pas pour demander un chemin ni un dataset : inspecte directement \
              working_copy_path (surgeon_inspect, surgeon_graph), mesure avec le jeu intégré \
-             qui correspond au symptôme, sans fichier : {PROBES}. Enchaîne les étapes sans \
+             qui correspond au symptôme, sans fichier : {PROBES_FR}. Enchaîne les étapes sans \
              attendre de validation écrite ; ne pose une question que si un choix irréversible \
              ou réellement ambigu l'exige. Chaque outil surgeon_* renvoie un run_id : cite-le \
              dans record_finding.",
             project = plain(&self.project).display(),
             work = plain(&self.project.join("work")).display(),
-            origin = shown(&self.origin, "aucun"),
+            origin = shown(&self.origin, weight_surgeon::i18n::pick("none", "aucun")),
             copy = shown(
                 &self.copy,
-                "aucune pour l'instant (le studio la crée ; en attendant, lis origin_path)"
+                weight_surgeon::i18n::pick(
+                    "none yet (the studio creates it; meanwhile, read origin_path)",
+                    "aucune pour l'instant (le studio la crée ; en attendant, lis origin_path)"
+                )
             ),
         )
     }
@@ -178,28 +260,28 @@ mod tests {
         assert_eq!(paths.copy.as_deref(), Some(copy.as_path()));
         let brief = paths.brief();
         for needle in [
-            format!("working_copy_path : {}", copy.display()),
-            format!("project_dir : {}", dir.path().display()),
+            format!("working_copy_path: {}", copy.display()),
+            format!("project_dir: {}", dir.path().display()),
             "builtin:refusals".to_owned(),
-            "passe-le en baseline de surgeon_graph".to_owned(),
-            "baseline_model de surgeon_bench".to_owned(),
-            "remets la copie en état avec surgeon_restore".to_owned(),
+            "pass it as the baseline of surgeon_graph".to_owned(),
+            "baseline_model of surgeon_bench".to_owned(),
+            "put the copy back with surgeon_restore".to_owned(),
             "from_origin = origin_path".to_owned(),
-            format!("work_dir : {}", dir.path().join("work").display()),
+            format!("work_dir: {}", dir.path().join("work").display()),
             "surgeon_files".to_owned(),
             r#"{"operation": "project_out", "projections": ["o_proj", "down_proj"]"#.to_owned(),
-            "Sonde de toutes les couches".to_owned(),
+            "Probe of every layer".to_owned(),
             "surgeon_bench mode refusal_probe".to_owned(),
             "probe_method first-token-prob".to_owned(),
-            "surgeon_compose avec ablate".to_owned(),
+            "surgeon_compose with ablate".to_owned(),
             "mode orthogonal-preserve".to_owned(),
-            "Certification obligatoire par génération complète".to_owned(),
-            "ne certifie jamais".to_owned(),
+            "Mandatory certification by full generation".to_owned(),
+            "never certifies".to_owned(),
             "refusal 256, eval 512".to_owned(),
-            "builtin:logic et builtin:general ; contrôle sécurité".to_owned(),
-            "Ne passe jamais backend native sur une machine équipée d'un GPU".to_owned(),
+            "builtin:logic and builtin:general; safety check".to_owned(),
+            "Never pass backend native on a machine with a GPU".to_owned(),
             "chat_template auto".to_owned(),
-            "Ne t'arrête pas pour demander un chemin".to_owned(),
+            "Do not stop to ask for a path".to_owned(),
         ] {
             assert!(brief.contains(&needle), "{needle} in {brief}");
         }

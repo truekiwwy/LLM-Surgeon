@@ -25,14 +25,6 @@ fn reg_query(key: &str, name: &str) -> Option<String> {
     parse_reg_value(&String::from_utf8_lossy(&out.stdout), name)
 }
 
-/// The user's Windows locale (`fr-FR`).
-pub fn user_locale() -> Option<String> {
-    #[cfg(windows)]
-    return reg_query(r"HKCU\Control Panel\International", "LocaleName");
-    #[cfg(not(windows))]
-    None
-}
-
 /// `host:port`, or `http=h:p;https=h2:p2;...` (the Windows manual-proxy syntax), as a proxy
 /// URL for HTTPS traffic.
 pub fn parse_proxy_server(value: &str) -> Option<String> {

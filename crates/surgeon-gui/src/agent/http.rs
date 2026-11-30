@@ -30,16 +30,22 @@ pub struct Body {
 impl Endpoint {
     pub fn new(base: &str, reach: Reach, timeouts: Timeouts) -> Result<Self, ProviderError> {
         let base = base.trim().trim_end_matches('/').to_owned();
-        let (scheme, host) = scheme_and_host(&base)
-            .ok_or_else(|| ProviderError::Blocked(format!("adresse invalide : {base}")))?;
+        let (scheme, host) = scheme_and_host(&base).ok_or_else(|| {
+            ProviderError::Blocked(weight_surgeon::tr!(
+                "invalid address: {base}",
+                "adresse invalide : {base}"
+            ))
+        })?;
         let loopback = is_loopback(host);
         if reach == Reach::LocalOnly && !loopback {
-            return Err(ProviderError::Blocked(format!(
+            return Err(ProviderError::Blocked(weight_surgeon::tr!(
+                "local mode only: {host} is not this machine",
                 "mode local seulement : {host} n'est pas cette machine"
             )));
         }
         if !(scheme == "https" || (scheme == "http" && loopback)) {
-            return Err(ProviderError::Blocked(format!(
+            return Err(ProviderError::Blocked(weight_surgeon::tr!(
+                "HTTPS required outside this machine: {base}",
                 "HTTPS obligatoire hors de cette machine : {base}"
             )));
         }

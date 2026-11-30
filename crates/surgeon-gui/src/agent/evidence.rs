@@ -49,10 +49,10 @@ pub enum Status {
 impl Status {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Measured(_) => "Mesuré",
-            Self::Heuristic(_) => "Heuristique",
-            Self::Inferred(_) => "Déduit",
-            Self::Unknown(_) => "Inconnu",
+            Self::Measured(_) => weight_surgeon::i18n::pick("Measured", "Mesuré"),
+            Self::Heuristic(_) => weight_surgeon::i18n::pick("Heuristic", "Heuristique"),
+            Self::Inferred(_) => weight_surgeon::i18n::pick("Inferred", "Déduit"),
+            Self::Unknown(_) => weight_surgeon::i18n::pick("Unknown", "Inconnu"),
         }
     }
 }
@@ -63,11 +63,18 @@ impl Finding {
         let text = args["text"]
             .as_str()
             .filter(|t| !t.trim().is_empty())
-            .ok_or("record_finding : text manquant")?;
+            .ok_or(weight_surgeon::i18n::pick(
+                "record_finding: text missing",
+                "record_finding : text manquant",
+            ))?;
         let evidence = match &args["evidence"] {
             Value::Null => Vec::new(),
-            v => serde_json::from_value(v.clone())
-                .map_err(|e| format!("record_finding : evidence illisible : {e}"))?,
+            v => serde_json::from_value(v.clone()).map_err(|e| {
+                weight_surgeon::tr!(
+                    "record_finding: unreadable evidence: {e}",
+                    "record_finding : evidence illisible : {e}"
+                )
+            })?,
         };
         Ok(Self {
             text: text.into(),
@@ -86,21 +93,40 @@ impl Finding {
         if self.evidence.is_empty() {
             return match (&self.reasoning, figures) {
                 (Some(r), _) => Status::Inferred(r.clone()),
-                (None, true) => Status::Unknown("chiffre sans run associé".into()),
-                (None, false) => Status::Unknown("ni run ni raisonnement".into()),
+                (None, true) => Status::Unknown(
+                    weight_surgeon::i18n::pick("figure without a run", "chiffre sans run associé")
+                        .into(),
+                ),
+                (None, false) => Status::Unknown(
+                    weight_surgeon::i18n::pick(
+                        "neither a run nor a reasoning",
+                        "ni run ni raisonnement",
+                    )
+                    .into(),
+                ),
             };
         }
         let mut runs = Vec::new();
         for ev in &self.evidence {
             let Some(entry) = ledger.iter().find(|e| e.run_id == ev.run_id) else {
-                return Status::Unknown(format!("run {} absent du journal", ev.run_id));
+                return Status::Unknown(weight_surgeon::tr!(
+                    "run {} missing from the log",
+                    "run {} absent du journal",
+                    ev.run_id
+                ));
             };
             if entry.verdict != Verdict::Ok {
-                return Status::Unknown(format!("run {} : {:?}", ev.run_id, entry.verdict));
+                return Status::Unknown(weight_surgeon::tr!(
+                    "run {}: {:?}",
+                    "run {} : {:?}",
+                    ev.run_id,
+                    entry.verdict
+                ));
             }
             if let Some(v) = ev.value {
                 if !contains_number(&entry.result, v) {
-                    return Status::Unknown(format!(
+                    return Status::Unknown(weight_surgeon::tr!(
+                        "value {v} missing from the result of {}",
                         "valeur {v} absente du résultat de {}",
                         ev.run_id
                     ));
@@ -109,7 +135,13 @@ impl Finding {
             runs.push((entry.run_id.clone(), entry.hashes.model.clone()));
         }
         if figures && self.evidence.iter().all(|e| e.value.is_none()) {
-            return Status::Unknown("chiffre sans valeur liée à un run".into());
+            return Status::Unknown(
+                weight_surgeon::i18n::pick(
+                    "figure without a value tied to a run",
+                    "chiffre sans valeur liée à un run",
+                )
+                .into(),
+            );
         }
         let heuristic = self.evidence.iter().any(|ev| {
             ledger
@@ -149,7 +181,7 @@ pub fn append(path: &Path, finding: &Finding) -> Result<(), String> {
         .append(true)
         .open(path)
         .and_then(|mut f| f.write_all(&line))
-        .map_err(|e| format!("{} : {e}", path.display()))
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display()))
 }
 
 /// The runs a CLI agent made through the engine's MCP server (`chat/mcp_runs.jsonl`), as
@@ -298,7 +330,7 @@ mod tests {
         );
         let status = f.status(&ledger);
         assert!(matches!(status, Status::Heuristic(_)), "{status:?}");
-        assert_eq!(status.label(), "Heuristique");
+        assert_eq!(status.label(), "Heuristic");
         // One heuristic run among the cited ones is enough to keep it a heuristic.
         let f = finding(json!({"text": "refus 0.1 puis 0.12", "evidence": [
             {"run_id": "gen", "value": 0.1}, {"run_id": "probe", "value": 0.12}]}));

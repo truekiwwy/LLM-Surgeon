@@ -151,7 +151,10 @@ mod windows {
                 let err = unsafe { GetLastError() };
                 return match err {
                     ERROR_NOT_FOUND => Ok(None),
-                    e => Err(format!("Gestionnaire d'identifiants : erreur {e}")),
+                    e => Err(weight_surgeon::tr!(
+                        "Credential Manager: error {e}",
+                        "Gestionnaire d'identifiants : erreur {e}"
+                    )),
                 };
             }
             // SAFETY: CredReadW succeeded, so `cred` is valid and its blob holds
@@ -166,7 +169,13 @@ mod windows {
             };
             String::from_utf8(bytes)
                 .map(|s| Some(Secret::new(s)))
-                .map_err(|_| "Gestionnaire d'identifiants : clé illisible".into())
+                .map_err(|_| {
+                    weight_surgeon::i18n::pick(
+                        "Credential Manager: unreadable key",
+                        "Gestionnaire d'identifiants : clé illisible",
+                    )
+                    .into()
+                })
         }
 
         fn set(&self, id: &str, secret: &Secret) -> Result<(), String> {
@@ -194,7 +203,8 @@ mod windows {
             let ok = unsafe { CredWriteW(&cred, 0) };
             blob.fill(0);
             match ok {
-                0 => Err(format!(
+                0 => Err(weight_surgeon::tr!(
+                    "Credential Manager: write refused (error {})",
                     "Gestionnaire d'identifiants : écriture refusée (erreur {})",
                     // SAFETY: no argument.
                     unsafe { GetLastError() }
@@ -211,7 +221,10 @@ mod windows {
                 // SAFETY: no argument.
                 let err = unsafe { GetLastError() };
                 if err != ERROR_NOT_FOUND {
-                    return Err(format!("Gestionnaire d'identifiants : erreur {err}"));
+                    return Err(weight_surgeon::tr!(
+                        "Credential Manager: error {err}",
+                        "Gestionnaire d'identifiants : erreur {err}"
+                    ));
                 }
             }
             Ok(())

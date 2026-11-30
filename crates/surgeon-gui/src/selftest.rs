@@ -40,13 +40,20 @@ fn engine() -> Result<String, String> {
     let mut timeline = Timeline::default();
     let mut patches = 0;
     for line in FIXTURE.lines().filter(|l| !l.trim().is_empty()) {
-        let patch: GraphPatch =
-            serde_json::from_str(line).map_err(|e| format!("flux embarqué illisible : {e}"))?;
+        let patch: GraphPatch = serde_json::from_str(line).map_err(|e| {
+            weight_surgeon::tr!(
+                "unreadable embedded stream: {e}",
+                "flux embarqué illisible : {e}"
+            )
+        })?;
         timeline.push(&patch)?;
         patches += 1;
     }
-    let step = timeline.current().ok_or("aucun état")?;
-    Ok(format!(
+    let step = timeline
+        .current()
+        .ok_or(weight_surgeon::i18n::pick("no state", "aucun état"))?;
+    Ok(weight_surgeon::tr!(
+        "weight-surgeon {}: {patches} patches replayed, {} nodes",
         "weight-surgeon {} : {patches} patchs rejoués, {} nœuds",
         env!("CARGO_PKG_VERSION"),
         step.report.nodes.len()
@@ -58,19 +65,29 @@ fn studio() -> Result<String, String> {
     let mut report = Vec::new();
     crate::studio::selftest::run(&mut report)?;
     let lines = String::from_utf8_lossy(&report).lines().count();
-    Ok(format!("{lines} vérifications"))
+    Ok(weight_surgeon::tr!(
+        "{lines} checks",
+        "{lines} vérifications"
+    ))
 }
 
 /// Create, write, read back and delete a file in `dir`.
 fn writable(dir: &Path) -> Result<String, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+    std::fs::create_dir_all(dir)
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", dir.display()))?;
     let probe = dir.join(format!(".selftest-{}", std::process::id()));
-    std::fs::write(&probe, b"surgeon").map_err(|e| format!("{} : {e}", dir.display()))?;
-    let back = std::fs::read(&probe).map_err(|e| format!("{} : {e}", probe.display()))?;
+    std::fs::write(&probe, b"surgeon")
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", dir.display()))?;
+    let back = std::fs::read(&probe)
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", probe.display()))?;
     let _ = std::fs::remove_file(&probe);
     match back == b"surgeon" {
         true => Ok(format!("{} inscriptible", dir.display())),
-        false => Err(format!("{} : relecture différente", dir.display())),
+        false => Err(weight_surgeon::tr!(
+            "{}: different read-back",
+            "{} : relecture différente",
+            dir.display()
+        )),
     }
 }
 
@@ -111,14 +128,19 @@ fn graphics() -> Result<String, String> {
         options,
         Box::new(move |_| Ok(Box::new(probe))),
     )
-    .map_err(|e| format!("aucun contexte OpenGL : {e}"))?;
+    .map_err(|e| weight_surgeon::tr!("no OpenGL context: {e}", "aucun contexte OpenGL : {e}"))?;
     let name = renderer.lock().unwrap_or_else(|e| e.into_inner()).take();
     match name {
-        Some(name) if is_software(&name) => {
-            Ok(format!("{name} (rendu logiciel : lent mais utilisable)"))
-        }
+        Some(name) if is_software(&name) => Ok(weight_surgeon::tr!(
+            "{name} (software rendering: slow but usable)",
+            "{name} (rendu logiciel : lent mais utilisable)"
+        )),
         Some(name) => Ok(name),
-        None => Err("la fenêtre s'est ouverte sans contexte OpenGL".into()),
+        None => Err(weight_surgeon::i18n::pick(
+            "the window opened without an OpenGL context",
+            "la fenêtre s'est ouverte sans contexte OpenGL",
+        )
+        .into()),
     }
 }
 
@@ -140,7 +162,8 @@ pub fn is_software(renderer: &str) -> bool {
 fn interface() -> Result<String, String> {
     let failures = crate::ui::theme::contrast_failures();
     match failures.is_empty() {
-        true => Ok(format!(
+        true => Ok(weight_surgeon::tr!(
+            "{} color pairs above their WCAG threshold",
             "{} paires de couleurs au-dessus de leur seuil WCAG",
             crate::ui::theme::pairs().len()
         )),
@@ -154,7 +177,10 @@ pub fn run(workspace: Option<&Path>) -> bool {
         check("moteur", engine()),
         check("studio", studio()),
         check("agent", crate::agent::selftest::run()),
-        check("données", writable(&crate::paths::data_dir())),
+        check(
+            weight_surgeon::i18n::pick("data", "données"),
+            writable(&crate::paths::data_dir()),
+        ),
         check("interface", interface()),
     ];
     if let Some(dir) = workspace {
@@ -170,14 +196,17 @@ pub fn run(workspace: Option<&Path>) -> bool {
             c.detail
         );
     }
+    let verdict = match all_ok {
+        true => "self-test OK",
+        false => weight_surgeon::i18n::pick("self-test FAILED", "self-test ECHEC"),
+    };
     println!(
-        "surgeon-gui {} : {}",
-        env!("CARGO_PKG_VERSION"),
-        if all_ok {
-            "self-test OK"
-        } else {
-            "self-test ECHEC"
-        }
+        "{}",
+        weight_surgeon::tr!(
+            "surgeon-gui {}: {verdict}",
+            "surgeon-gui {} : {verdict}",
+            env!("CARGO_PKG_VERSION")
+        )
     );
     all_ok
 }
@@ -196,19 +225,19 @@ mod tests {
     #[test]
     fn the_engine_check_replays_the_bundled_stream() {
         let line = engine().unwrap();
-        assert!(line.contains("patchs rejoués"), "{line}");
+        assert!(line.contains("patches replayed"), "{line}");
     }
 
     #[test]
     fn the_studio_check_runs_on_a_throwaway_workspace() {
         let line = studio().unwrap();
-        assert!(line.contains("vérifications"), "{line}");
+        assert!(line.contains("checks"), "{line}");
     }
 
     #[test]
     fn the_agent_check_runs_a_scripted_dialogue_on_the_engine() {
         let line = crate::agent::selftest::run().unwrap();
-        assert!(line.contains("origine intacte"), "{line}");
+        assert!(line.contains("origin intact"), "{line}");
     }
 
     #[test]

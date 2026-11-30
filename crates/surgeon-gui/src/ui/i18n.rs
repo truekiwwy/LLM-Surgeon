@@ -15,7 +15,7 @@ pub const EN: &str = include_str!("locales/en.json");
 
 thread_local! {
     // The interface runs on one thread; each test thread gets its own language.
-    static LANG: Cell<Lang> = const { Cell::new(Lang::Fr) };
+    static LANG: Cell<Lang> = const { Cell::new(Lang::En) };
 }
 
 pub fn set_lang(lang: Lang) {

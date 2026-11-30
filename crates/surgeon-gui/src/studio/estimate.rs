@@ -77,9 +77,10 @@ fn find<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Value> {
 
 impl Estimate {
     pub fn summary(&self) -> String {
-        let time = self
-            .seconds
-            .map_or("durée non estimée".into(), |s| format!("~{s:.1} s"));
+        let time = self.seconds.map_or(
+            weight_surgeon::i18n::pick("duration not estimated", "durée non estimée").into(),
+            |s| format!("~{s:.1} s"),
+        );
         match self.bytes {
             Some(b) => format!("{time} · {:.2} Gio", b as f64 / f64::from(1u32 << 30)),
             None => time,
@@ -99,10 +100,13 @@ pub fn gate(
         return Ok(());
     };
     match estimate.map(|e| e.seconds) {
-        None => Err(format!(
+        None => Err(weight_surgeon::tr!(
+            "budget of {max} s: estimate these parameters first",
             "budget de {max} s : estimez d'abord ces paramètres"
         )),
-        Some(Some(s)) if s > max as f64 => Err(format!(
+        Some(Some(s)) if s > max as f64 => Err(weight_surgeon::tr!(
+            "estimate ~{s:.0} s beyond the budget of {max} s: raise the budget or reduce the \
+             work",
             "estimation ~{s:.0} s au-delà du budget de {max} s : relevez le budget ou réduisez le travail"
         )),
         // An estimate without a duration (uncalibrated) does not block: the budget still
@@ -181,7 +185,10 @@ mod tests {
             (e.seconds, e.bytes, e.warnings.len()),
             (Some(600.0), Some(5), 1)
         );
-        assert_eq!(read(&json!({"data": {}})).summary(), "durée non estimée");
+        assert_eq!(
+            read(&json!({"data": {}})).summary(),
+            "duration not estimated"
+        );
     }
 
     #[test]
@@ -200,7 +207,9 @@ mod tests {
             gate(false, Some(60), None).is_ok(),
             "no preview for this tool"
         );
-        assert!(gate(true, Some(60), None).unwrap_err().contains("estimez"));
+        assert!(gate(true, Some(60), None)
+            .unwrap_err()
+            .contains("estimate these parameters"));
         assert!(gate(true, Some(60), Some(&fits)).is_ok());
         assert!(gate(true, Some(60), Some(&over))
             .unwrap_err()

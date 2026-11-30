@@ -50,30 +50,40 @@ pub fn ui_definitions() -> Vec<ToolDef> {
     vec![
         def(
             ASK_USER,
-            "Pose une question à l'utilisateur et attend sa réponse. En mode « Décider seul », \
+            weight_surgeon::i18n::pick(
+                "Asks the user a question and waits for the answer. In \"Decide alone\" mode, the \
+             answer says to choose the safest option.",
+                "Pose une question à l'utilisateur et attend sa réponse. En mode « Décider seul », \
              la réponse indique de choisir l'option la plus prudente.",
+            ),
             json!({"type": "object", "properties": {"question": {"type": "string"}},
                 "required": ["question"], "additionalProperties": false}),
         ),
         def(
             UPDATE_PLAN,
-            "Remplace le plan affiché à l'utilisateur (étapes courtes, dans l'ordre).",
+            weight_surgeon::i18n::pick("Replaces the plan shown to the user (short steps, in order).", "Remplace le plan affiché à l'utilisateur (étapes courtes, dans l'ordre)."),
             json!({"type": "object", "properties": {"steps": {"type": "array",
                 "items": {"type": "string"}}}, "required": ["steps"],
                 "additionalProperties": false}),
         ),
         def(
             SHOW_IN_3D,
-            "Sélectionne un nœud de la vue 3D (nom de tenseur ou identifiant de nœud du graphe).",
+            weight_surgeon::i18n::pick("Selects a node of the 3D view (a tensor name or a node id of the graph).", "Sélectionne un nœud de la vue 3D (nom de tenseur ou identifiant de nœud du graphe)."),
             json!({"type": "object", "properties": {"target": {"type": "string"}},
                 "required": ["target"], "additionalProperties": false}),
         ),
         def(
             RECORD_FINDING,
-            "Consigne un constat dans le journal des preuves. Tout chiffre doit citer le run qui \
+            weight_surgeon::i18n::pick(
+                "Records a finding in the evidence log. Every figure must cite the run that measured \
+             it (evidence[].run_id, and the exact value of the result in value); without a \
+             run, give the reasoning (reasoning): the finding will be \"Inferred\", otherwise \
+             \"Unknown\".",
+                "Consigne un constat dans le journal des preuves. Tout chiffre doit citer le run qui \
              l'a mesuré (evidence[].run_id, et la valeur exacte du résultat dans value) ; sans \
              run, donner le raisonnement (reasoning) : le constat sera « Déduit », sinon \
              « Inconnu ».",
+            ),
             json!({"type": "object", "properties": {
                 "text": {"type": "string"},
                 "evidence": {"type": "array", "items": {"type": "object", "properties": {
@@ -124,7 +134,8 @@ pub fn summarize(envelope: &Value, dir: &Path, name: &str) -> (String, Option<Pa
         .map(|o| o.keys().map(String::as_str).collect())
         .unwrap_or_default();
     let head: String = full.chars().take(MAX_INLINE / 2).collect();
-    let text = format!(
+    let text = weight_surgeon::tr!(
+        "large result ({} characters); ok={}, exit_code={}, data keys: {}. Start: {head}…",
         "résultat volumineux ({} caractères) ; ok={}, exit_code={}, clés de data : {}. \
          Début : {head}…",
         full.len(),
@@ -134,10 +145,20 @@ pub fn summarize(envelope: &Value, dir: &Path, name: &str) -> (String, Option<Pa
     );
     match saved {
         Ok(()) => (
-            format!("{text}\nJSON complet : {}", path.display()),
+            weight_surgeon::tr!(
+                "{text}\nFull JSON: {}",
+                "{text}\nJSON complet : {}",
+                path.display()
+            ),
             Some(path),
         ),
-        Err(e) => (format!("{text}\n(artefact non écrit : {e})"), None),
+        Err(e) => (
+            weight_surgeon::tr!(
+                "{text}\n(artifact not written: {e})",
+                "{text}\n(artefact non écrit : {e})"
+            ),
+            None,
+        ),
     }
 }
 

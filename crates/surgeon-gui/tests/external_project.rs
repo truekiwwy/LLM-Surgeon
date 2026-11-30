@@ -240,15 +240,15 @@ fn a_project_made_only_through_mcp_opens_in_the_studio() {
     // The evidence: the probe is a heuristic, the full generation a measure.
     let findings = evidence::read(&dirs.findings());
     let statuses: Vec<&str> = findings.iter().map(|f| f.status(&runs).label()).collect();
-    assert_eq!(statuses, ["Heuristique", "Mesuré"]);
+    assert_eq!(statuses, ["Heuristic", "Measured"]);
     assert!(matches!(findings[0].status(&runs), Status::Heuristic(_)));
 
     // The experiments summary the studio's own agent reads when the project goes on there.
     let summary = experiments::project_summary(&project);
     for needle in [
-        "sonde refusal_probe sur copy-1",
-        "(heuristique)",
-        "bench refusal sur copy-1 : refus",
+        "refusal_probe on copy-1",
+        "(heuristic)",
+        "bench refusal on copy-1: refusal",
     ] {
         assert!(summary.contains(needle), "{needle} in {summary}");
     }

@@ -106,13 +106,17 @@ impl std::fmt::Display for ModelError {
         match self {
             Self::Net(e) => e.fmt(f),
             Self::HashMismatch { file, actual } => {
-                write!(
+                weight_surgeon::trw!(
                     f,
+                    "wrong SHA-256 for {file} ({actual}), file deleted",
                     "SHA-256 incorrect pour {file} ({actual}), fichier supprimé"
                 )
             }
             Self::Io(e) => f.write_str(e),
-            Self::Cancelled => f.write_str("téléchargement annulé"),
+            Self::Cancelled => f.write_str(weight_surgeon::i18n::pick(
+                "download cancelled",
+                "téléchargement annulé",
+            )),
         }
     }
 }
@@ -130,7 +134,8 @@ pub fn install(
     cancel: &AtomicBool,
     mut progress: impl FnMut(usize, u64),
 ) -> Result<(), ModelError> {
-    fs::create_dir_all(dest).map_err(|e| ModelError::Io(format!("{} : {e}", dest.display())))?;
+    fs::create_dir_all(dest)
+        .map_err(|e| ModelError::Io(weight_surgeon::tr!("{}: {e}", "{} : {e}", dest.display())))?;
     for (index, file) in model.files.iter().enumerate() {
         let target = dest.join(file.name);
         let complete = crate::net::hash_file(&target).is_ok_and(|h| h == file.sha256);
@@ -153,8 +158,9 @@ pub fn install(
                 actual: sha,
             });
         }
-        fs::rename(&part, &target)
-            .map_err(|e| ModelError::Io(format!("{} : {e}", target.display())))?;
+        fs::rename(&part, &target).map_err(|e| {
+            ModelError::Io(weight_surgeon::tr!("{}: {e}", "{} : {e}", target.display()))
+        })?;
     }
     Ok(())
 }

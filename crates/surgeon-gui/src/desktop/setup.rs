@@ -300,10 +300,16 @@ pub fn cuda_toolchain() -> Result<(), String> {
     let path = std::env::var_os("PATH");
     for (tool, what) in [
         ("cargo", "Rust (rustup.rs)"),
-        ("nvcc", "le CUDA Toolkit NVIDIA"),
+        (
+            "nvcc",
+            weight_surgeon::i18n::pick("the NVIDIA CUDA Toolkit", "le CUDA Toolkit NVIDIA"),
+        ),
     ] {
         if crate::agent::runtime::find_on_path(tool, path.as_deref()).is_none() {
-            return Err(format!("{tool} introuvable : installez {what}"));
+            return Err(weight_surgeon::tr!(
+                "{tool} not found: install {what}",
+                "{tool} introuvable : installez {what}"
+            ));
         }
     }
     Ok(())
@@ -337,7 +343,8 @@ fn run_cuda_build(tag: &str, env: &Env, lang: Lang, handle: &crate::task::Handle
             "--root",
         ])
         .arg(&root);
-    crate::task::run_streamed(cargo, handle).map_err(|last| format!("cargo install : {last}"))?;
+    crate::task::run_streamed(cargo, handle)
+        .map_err(|last| weight_surgeon::tr!("cargo install: {last}", "cargo install : {last}"))?;
     let bin = root.join("bin").join(install::server_name());
     handle.report(t("setup.smoke"), 0, None);
     let smoke = install::smoke_test(&bin)?;
@@ -348,7 +355,13 @@ fn run_cuda_build(tag: &str, env: &Env, lang: Lang, handle: &crate::task::Handle
                 weight_surgeon::backend::config::save_to(path, &cfg)
             })
             .err(),
-        None => Some("configuration utilisateur désactivée (WEIGHT_SURGEON_NO_USER_CONFIG)".into()),
+        None => Some(
+            weight_surgeon::i18n::pick(
+                "user configuration disabled (WEIGHT_SURGEON_NO_USER_CONFIG)",
+                "configuration utilisateur désactivée (WEIGHT_SURGEON_NO_USER_CONFIG)",
+            )
+            .into(),
+        ),
     };
     Ok(EngineSummary {
         tag: tag.to_owned(),

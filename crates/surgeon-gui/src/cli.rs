@@ -9,7 +9,8 @@ use clap::Parser;
 #[command(
     name = "surgeon-gui",
     version,
-    about = "Weight Surgeon : atelier de chirurgie des poids de LLM locaux (graphe 3D, analyses, agents, système)"
+    about = "Weight Surgeon: workshop for weight surgery on local LLMs (3D graph, analyses, \
+     agents, system)"
 )]
 pub struct Cli {
     /// graph.json, graph.ndjson (suivi en direct), `-` (NDJSON sur l'entrée standard), un
@@ -17,7 +18,7 @@ pub struct Cli {
     #[arg(value_name = "PATH")]
     pub inputs: Vec<PathBuf>,
     /// Dossier des projets du Studio (défaut : celui des réglages, sinon ~/Documents/weight-surgeon).
-    #[arg(long, value_name = "DOSSIER")]
+    #[arg(long, value_name = "FOLDER")]
     pub workspace: Option<PathBuf>,
     /// Vérifie le moteur, l'initialisation graphique, l'écriture du workspace et le studio
     /// (projets, copies, jobs, rejeu, journal), puis quitte (code 0 si tout va bien, 1 sinon).
@@ -67,18 +68,24 @@ pub struct Cli {
 
 /// `1440x900` as `[1440, 900]`.
 pub fn parse_size(text: &str) -> Result<[u32; 2], String> {
-    let (w, h) = text
-        .split_once(['x', 'X'])
-        .ok_or_else(|| format!("{text} : LARGEURxHAUTEUR attendu"))?;
+    let (w, h) = text.split_once(['x', 'X']).ok_or_else(|| {
+        weight_surgeon::tr!(
+            "{text}: WIDTHxHEIGHT expected",
+            "{text} : LARGEURxHAUTEUR attendu"
+        )
+    })?;
     let parse = |v: &str| {
         v.trim()
             .parse::<u32>()
-            .map_err(|_| format!("{text} : entier attendu"))
+            .map_err(|_| weight_surgeon::tr!("{text}: integer expected", "{text} : entier attendu"))
     };
     let size = [parse(w)?, parse(h)?];
     match size.iter().all(|v| (320..=7680).contains(v)) {
         true => Ok(size),
-        false => Err(format!("{text} : entre 320 et 7680 pixels")),
+        false => Err(weight_surgeon::tr!(
+            "{text}: between 320 and 7680 pixels",
+            "{text} : entre 320 et 7680 pixels"
+        )),
     }
 }
 

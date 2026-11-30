@@ -218,17 +218,37 @@ fn error_message(body: &str) -> String {
 impl std::fmt::Display for ProviderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Auth(m) => write!(f, "authentification refusée : {m}"),
-            Self::RateLimited { message, .. } => write!(f, "limite de débit atteinte : {message}"),
-            Self::Overloaded(m) => write!(f, "fournisseur surchargé : {m}"),
-            Self::ContextOverflow(m) => write!(f, "fenêtre de contexte dépassée : {m}"),
-            Self::Server(code, m) => write!(f, "erreur serveur HTTP {code} : {m}"),
-            Self::Network(m) => write!(f, "réseau : {m}"),
-            Self::Timeout => f.write_str("délai dépassé"),
-            Self::Cancelled => f.write_str("annulé"),
-            Self::Http(code, m) => write!(f, "HTTP {code} : {m}"),
-            Self::Protocol(m) => write!(f, "réponse illisible : {m}"),
-            Self::Blocked(m) => write!(f, "refusé : {m}"),
+            Self::Auth(m) => weight_surgeon::trw!(
+                f,
+                "authentication refused: {m}",
+                "authentification refusée : {m}"
+            ),
+            Self::RateLimited { message, .. } => weight_surgeon::trw!(
+                f,
+                "rate limit reached: {message}",
+                "limite de débit atteinte : {message}"
+            ),
+            Self::Overloaded(m) => {
+                weight_surgeon::trw!(f, "provider overloaded: {m}", "fournisseur surchargé : {m}")
+            }
+            Self::ContextOverflow(m) => weight_surgeon::trw!(
+                f,
+                "context window exceeded: {m}",
+                "fenêtre de contexte dépassée : {m}"
+            ),
+            Self::Server(code, m) => weight_surgeon::trw!(
+                f,
+                "server error HTTP {code}: {m}",
+                "erreur serveur HTTP {code} : {m}"
+            ),
+            Self::Network(m) => weight_surgeon::trw!(f, "network: {m}", "réseau : {m}"),
+            Self::Timeout => f.write_str(weight_surgeon::i18n::pick("timed out", "délai dépassé")),
+            Self::Cancelled => f.write_str(weight_surgeon::i18n::pick("cancelled", "annulé")),
+            Self::Http(code, m) => weight_surgeon::trw!(f, "HTTP {code}: {m}", "HTTP {code} : {m}"),
+            Self::Protocol(m) => {
+                weight_surgeon::trw!(f, "unreadable answer: {m}", "réponse illisible : {m}")
+            }
+            Self::Blocked(m) => weight_surgeon::trw!(f, "refused: {m}", "refusé : {m}"),
         }
     }
 }
@@ -349,7 +369,7 @@ pub fn read_sse(
         line.clear();
         let n = reader.read_line(&mut line).map_err(|e| match e.kind() {
             std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => ProviderError::Timeout,
-            _ => ProviderError::Network(format!("flux coupé : {e}")),
+            _ => ProviderError::Network(weight_surgeon::tr!("stream cut: {e}", "flux coupé : {e}")),
         })?;
         let text = line.trim_end_matches(['\r', '\n']);
         if n == 0 || text.is_empty() {

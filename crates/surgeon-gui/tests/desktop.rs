@@ -177,7 +177,7 @@ fn a_run_replays_over_the_graph_and_a_bad_event_file_is_refused() {
     std::fs::write(&bad, "garbage\n").unwrap();
     let out = run(dir.path(), &args(bad.to_str().unwrap()));
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("ligne 1"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("line 1"));
 }
 
 #[test]

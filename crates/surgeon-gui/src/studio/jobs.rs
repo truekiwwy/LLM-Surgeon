@@ -250,7 +250,13 @@ impl Manager {
             crashed = true;
             let mut status = run.status.clone();
             status.status = RunStatus::Interrupted;
-            status.note = Some("le studio s'est arrêté pendant ce run".into());
+            status.note = Some(
+                weight_surgeon::i18n::pick(
+                    "the studio stopped during this run",
+                    "le studio s'est arrêté pendant ce run",
+                )
+                .into(),
+            );
             write_status(&project.runs_dir().join(&run.id), &status)?;
             let _ = std::fs::remove_dir_all(project.runs_dir().join(&run.id).join("out.partial"));
             ledger::append(
@@ -315,7 +321,10 @@ impl Manager {
         let dir = self.project.runs_dir().join(id);
         let mut status = read_status(&dir)?;
         if status.status != RunStatus::Interrupted || status.resumed_by.is_some() {
-            return Err(format!("{id} n'est pas un run interrompu à reprendre"));
+            return Err(weight_surgeon::tr!(
+                "{id} is not an interrupted run to resume",
+                "{id} n'est pas un run interrompu à reprendre"
+            ));
         }
         let mut spec = read_params(&dir)?;
         spec.resumed_from = Some(id.into());
@@ -353,7 +362,10 @@ impl Manager {
                 r.cancel.store(true, Ordering::SeqCst);
                 Ok(())
             }
-            None => Err(format!("{id} : ni en file ni en cours")),
+            None => Err(weight_surgeon::tr!(
+                "{id}: neither queued nor running",
+                "{id} : ni en file ni en cours"
+            )),
         }
     }
 
@@ -367,7 +379,8 @@ impl Manager {
         let mut ended = Vec::new();
         while self.busy() {
             if Instant::now() > deadline {
-                return Err(format!(
+                return Err(weight_surgeon::tr!(
+                    "jobs still running after {} s",
                     "jobs encore en cours après {} s",
                     timeout.as_secs()
                 ));
@@ -391,7 +404,10 @@ impl Manager {
                 if run.stopped_by.is_none()
                     && now.duration_since(run.started) > Duration::from_secs(max)
                 {
-                    run.stopped_by = Some(format!("budget max_wall_time ({max} s) dépassé"));
+                    run.stopped_by = Some(weight_surgeon::tr!(
+                        "max_wall_time budget ({max} s) exceeded",
+                        "budget max_wall_time ({max} s) dépassé"
+                    ));
                     run.cancel.store(true, Ordering::SeqCst);
                 }
             }
@@ -399,7 +415,10 @@ impl Manager {
                 Ok(result) => Some(result),
                 Err(TryRecvError::Empty) => None,
                 Err(TryRecvError::Disconnected) => Some((
-                    Outcome::failed("le job s'est arrêté sans résultat (panique)"),
+                    Outcome::failed(weight_surgeon::i18n::pick(
+                        "the job stopped without a result (panic)",
+                        "le job s'est arrêté sans résultat (panique)",
+                    )),
                     Hashes::default(),
                 )),
             };
@@ -441,7 +460,11 @@ impl Manager {
                 .as_array()
                 .is_some_and(|tools| tools.iter().any(|t| t["name"] == spec.tool.as_str()))
         {
-            return Err(format!("outil inconnu : {}", spec.tool));
+            return Err(weight_surgeon::tr!(
+                "unknown tool: {}",
+                "outil inconnu : {}",
+                spec.tool
+            ));
         }
         let args = &spec.args;
         let source = self
@@ -459,7 +482,9 @@ impl Manager {
             let copies = canonical(&self.project.copies_dir());
             let model = resolve(&args["model"]).map(|m| canonical(&m));
             if !model.is_some_and(|m| m.starts_with(&copies) && m != copies) {
-                return Err(format!(
+                return Err(weight_surgeon::tr!(
+                    "{} writes the model in place: pick a working copy (copies/), never the \
+                     original model",
                     "{} écrit le modèle en place : choisissez une copie de travail (copies/), \
                      jamais le modèle d'origine",
                     spec.tool
@@ -470,7 +495,10 @@ impl Manager {
             for key in WRITE_KEYS {
                 if let Some(path) = resolve(&args[key]) {
                     if canonical(&path).starts_with(source) {
-                        return Err(format!("{key} : écriture dans le modèle d'origine refusée"));
+                        return Err(weight_surgeon::tr!(
+                            "{key}: write into the original model refused",
+                            "{key} : écriture dans le modèle d'origine refusée"
+                        ));
                     }
                 }
             }
@@ -478,12 +506,14 @@ impl Manager {
         if let (Some(max), "surgeon_pipeline") = (spec.budgets.max_candidates, spec.tool.as_str()) {
             if let Some(config) = resolve(&args["config"]) {
                 let text = std::fs::read_to_string(&config)
-                    .map_err(|e| format!("{} : {e}", config.display()))?;
+                    .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", config.display()))?;
                 let config: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
                 match config["budgets"]["max_candidates"].as_u64() {
                     Some(n) if n <= u64::from(max) => {}
                     n => {
-                        return Err(format!(
+                        return Err(weight_surgeon::tr!(
+                            "pipeline.json budgets.max_candidates = {n:?}: the job budget is \
+                             {max}",
                             "pipeline.json budgets.max_candidates = {n:?} : le budget du job \
                              est {max}"
                         ))
@@ -543,7 +573,13 @@ impl Manager {
             let outcome = exec.run(&spec, &args, &ctx, &mut rec);
             rec.emit(outcome.terminal());
             if let Some(e) = rec.take_error() {
-                eprintln!("surgeon-gui : events.ndjson incomplet : {e}");
+                eprintln!(
+                    "{}",
+                    weight_surgeon::tr!(
+                        "surgeon-gui: incomplete events.ndjson: {e}",
+                        "surgeon-gui : events.ndjson incomplet : {e}"
+                    )
+                );
             }
             let _ = tx.send((outcome, hashes));
             wake();
@@ -575,7 +611,8 @@ impl Manager {
         if verdict == Verdict::Ok {
             let out = dir.join("out");
             if let Err(e) = std::fs::rename(&partial, &out) {
-                outcome = Outcome::failed(format!("{} : {e}", out.display()));
+                outcome =
+                    Outcome::failed(weight_surgeon::tr!("{}: {e}", "{} : {e}", out.display()));
             } else {
                 outcome.envelope = repoint(&outcome.envelope, &partial, &out);
             }
@@ -605,7 +642,10 @@ impl Manager {
             .or(run.stopped_by.clone());
         e.elapsed_ms = Some(run.started.elapsed().as_millis() as u64);
         if let Err(err) = ledger::append(&self.project.ledger_path(), &e) {
-            eprintln!("surgeon-gui : {err}");
+            eprintln!(
+                "{}",
+                weight_surgeon::tr!("surgeon-gui: {err}", "surgeon-gui : {err}")
+            );
         }
         let t = match (verdict, &run.stopped_by) {
             (Verdict::Ok, _) => Transition::Succeed,
@@ -678,12 +718,14 @@ fn history(project: &Project) -> Vec<RunRecord> {
 
 fn read_params(dir: &Path) -> Result<JobSpec, String> {
     let text = std::fs::read_to_string(dir.join(PARAMS)).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| format!("{} : {e}", dir.display()))
+    serde_json::from_str(&text)
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", dir.display()))
 }
 
 fn read_status(dir: &Path) -> Result<StatusFile, String> {
     let text = std::fs::read_to_string(dir.join(STATUS)).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| format!("{} : {e}", dir.display()))
+    serde_json::from_str(&text)
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", dir.display()))
 }
 
 fn write_status(dir: &Path, status: &StatusFile) -> Result<(), String> {
@@ -699,10 +741,14 @@ fn new_run_id(runs: &Path) -> Result<String, String> {
         match std::fs::create_dir(runs.join(&id)) {
             Ok(()) => return Ok(id),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("{} : {e}", runs.display())),
+            Err(e) => return Err(weight_surgeon::tr!("{}: {e}", "{} : {e}", runs.display())),
         }
     }
-    Err("trop de runs dans la même seconde".into())
+    Err(weight_surgeon::i18n::pick(
+        "too many runs in the same second",
+        "trop de runs dans la même seconde",
+    )
+    .into())
 }
 
 fn absolute(base: &Path, path: &str) -> PathBuf {
@@ -764,7 +810,8 @@ impl ProjectLock {
             .and_then(|t| t.trim().parse::<u32>().ok())
         {
             if pid != own && process_alive(pid) {
-                return Err(format!(
+                return Err(weight_surgeon::tr!(
+                    "{} is already open by process {pid}",
                     "{} est déjà ouvert par le processus {pid}",
                     dir.display()
                 ));

@@ -169,9 +169,12 @@ impl LlmProvider for Anthropic {
                 None => "/v1/models?limit=1000".into(),
             };
             let page = read_json(self.endpoint.get(&path, &self.headers())?)?;
-            let data = page["data"]
-                .as_array()
-                .ok_or_else(|| ProviderError::Protocol("/v1/models sans data".into()))?;
+            let data = page["data"].as_array().ok_or_else(|| {
+                ProviderError::Protocol(
+                    weight_surgeon::i18n::pick("/v1/models without data", "/v1/models sans data")
+                        .into(),
+                )
+            })?;
             ids.extend(
                 data.iter()
                     .filter_map(|m| m["id"].as_str().map(String::from)),
@@ -208,8 +211,9 @@ pub fn parse_stream(
     let mut stop = StopReason::Other;
     let mut complete = false;
     read_sse(reader, cancel, &mut |ev| {
-        let data: Value = serde_json::from_str(&ev.data)
-            .map_err(|e| ProviderError::Protocol(format!("{e} : {}", ev.event)))?;
+        let data: Value = serde_json::from_str(&ev.data).map_err(|e| {
+            ProviderError::Protocol(weight_surgeon::tr!("{e}: {}", "{e} : {}", ev.event))
+        })?;
         let index = data["index"].as_u64().unwrap_or(0);
         match data["type"].as_str().unwrap_or(&ev.event) {
             "message_start" => {
@@ -293,7 +297,10 @@ pub fn parse_stream(
                     _ if super::provider::is_context_overflow(&message.to_lowercase()) => {
                         ProviderError::ContextOverflow(message)
                     }
-                    _ => ProviderError::Protocol(format!("{kind} : {message}")),
+                    _ => ProviderError::Protocol(weight_surgeon::tr!(
+                        "{kind}: {message}",
+                        "{kind} : {message}"
+                    )),
                 });
             }
             _ => {}
@@ -302,7 +309,11 @@ pub fn parse_stream(
     })?;
     if !complete {
         return Err(ProviderError::Network(
-            "flux coupé avant message_stop".into(),
+            weight_surgeon::i18n::pick(
+                "stream cut before message_stop",
+                "flux coupé avant message_stop",
+            )
+            .into(),
         ));
     }
     let blocks = blocks

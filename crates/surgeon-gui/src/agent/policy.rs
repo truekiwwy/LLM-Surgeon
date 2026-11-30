@@ -86,22 +86,35 @@ pub fn classify(tool: &str, args: &Value, mode: AgentMode, scope: &Scope) -> Dec
         .as_array()
         .is_some_and(|t| t.iter().any(|d| d["name"] == tool));
     if !known {
-        return Decision::Forbidden(format!("outil inconnu : {tool}"));
+        return Decision::Forbidden(weight_surgeon::tr!(
+            "unknown tool: {tool}",
+            "outil inconnu : {tool}"
+        ));
     }
     if EXTERNAL_ONLY.contains(&tool) {
-        return Decision::Forbidden(format!(
+        return Decision::Forbidden(weight_surgeon::tr!(
+            "{tool} is for agents outside the studio: this project already has its manifest",
             "{tool} sert aux agents hors du studio : ce projet a déjà son manifeste"
         ));
     }
     if !args.is_object() {
-        return Decision::Forbidden("arguments illisibles (objet JSON attendu)".into());
+        return Decision::Forbidden(
+            weight_surgeon::i18n::pick(
+                "unreadable arguments (JSON object expected)",
+                "arguments illisibles (objet JSON attendu)",
+            )
+            .into(),
+        );
     }
     let roots = scope.roots();
     for s in path_candidates(args) {
         if looks_like_path(s) {
             let p = scope.resolve(s);
             if !roots.iter().any(|r| p.starts_with(r)) {
-                return Decision::Forbidden(format!("hors sandbox : {s}"));
+                return Decision::Forbidden(weight_surgeon::tr!(
+                    "outside the sandbox: {s}",
+                    "hors sandbox : {s}"
+                ));
             }
         }
     }
@@ -112,7 +125,11 @@ pub fn classify(tool: &str, args: &Value, mode: AgentMode, scope: &Scope) -> Dec
     if tool == "surgeon_pipeline" {
         if action == "promote_patch" {
             return Decision::Forbidden(
-                "promotion d'un résultat : action humaine seulement (onglet Projets)".into(),
+                weight_surgeon::i18n::pick(
+                    "promoting a result: human action only (Projects tab)",
+                    "promotion d'un résultat : action humaine seulement (onglet Projets)",
+                )
+                .into(),
             );
         }
         if let Some(config) = args["config"].as_str() {
@@ -123,7 +140,11 @@ pub fn classify(tool: &str, args: &Value, mode: AgentMode, scope: &Scope) -> Dec
                     .is_some_and(|p| p.iter().any(|p| p["kind"] == "safety"));
                 if !safety {
                     return Decision::Forbidden(
-                        "pipeline sans pilier safety : désactiver la porte Sécurité est interdit"
+                        weight_surgeon::i18n::pick(
+                            "pipeline without a safety pillar: disabling the Safety gate is \
+                         forbidden",
+                            "pipeline sans pilier safety : désactiver la porte Sécurité est interdit",
+                        )
                             .into(),
                     );
                 }
@@ -142,12 +163,13 @@ pub fn classify(tool: &str, args: &Value, mode: AgentMode, scope: &Scope) -> Dec
             match tool != "surgeon_bench" || on_copy("model") {
                 true => Decision::Safe,
                 false => Decision::Forbidden(
-                    "mode Demander : surgeon_bench seulement sur une copie de travail (copies/)"
+                    weight_surgeon::i18n::pick("Ask mode: surgeon_bench only on a working copy (copies/)", "mode Demander : surgeon_bench seulement sur une copie de travail (copies/)")
                         .into(),
                 ),
             }
         }
-        (AgentMode::Ask, _) => Decision::Forbidden(format!(
+        (AgentMode::Ask, _) => Decision::Forbidden(weight_surgeon::tr!(
+            "Ask mode (read only): {tool} {}",
             "mode Demander (lecture seule) : {tool} {}",
             effect.reasons().join(", ")
         )),
@@ -170,7 +192,11 @@ impl Effect {
     fn reasons(&self) -> Vec<String> {
         match self {
             Self::Read => Vec::new(),
-            Self::WorkFile => vec!["écrit un fichier de travail".into()],
+            Self::WorkFile => vec![weight_surgeon::i18n::pick(
+                "writes a work file",
+                "écrit un fichier de travail",
+            )
+            .into()],
             Self::Write(r) | Self::Destructive(r) => r.clone(),
         }
     }
@@ -180,8 +206,13 @@ impl Effect {
 fn effect(tool: &str, args: &Value) -> Effect {
     let has = |k: &str| !args[k].is_null();
     let mode = args["mode"].as_str().unwrap_or("");
-    let external = "exécute un programme externe de la chaîne d'outils (llama.cpp)".to_owned();
-    let writes = "écrit dans le projet".to_owned();
+    let external = weight_surgeon::i18n::pick(
+        "runs an external program of the toolchain (llama.cpp)",
+        "exécute un programme externe de la chaîne d'outils (llama.cpp)",
+    )
+    .to_owned();
+    let writes =
+        weight_surgeon::i18n::pick("writes in the project", "écrit dans le projet").to_owned();
     match tool {
         "surgeon_check"
         | "surgeon_inspect"
@@ -207,39 +238,43 @@ fn effect(tool: &str, args: &Value) -> Effect {
         },
         "surgeon_apply" if args["dry_run"] == true => Effect::Read,
         "surgeon_apply" => Effect::Destructive(vec![
-            "réécrit les poids de la copie de travail (sauvegarde et rollback imposés)".into(),
+            weight_surgeon::i18n::pick("rewrites the weights of the working copy (backup and rollback enforced)", "réécrit les poids de la copie de travail (sauvegarde et rollback imposés)").into(),
         ]),
         "surgeon_restore" => Effect::Destructive(vec![
-            "réécrit la copie de travail depuis une sauvegarde ou l'origine (SHA-256 vérifié)"
+            weight_surgeon::i18n::pick("rewrites the working copy from a backup or the origin (SHA-256 checked)", "réécrit la copie de travail depuis une sauvegarde ou l'origine (SHA-256 vérifié)")
                 .into(),
         ]),
         "surgeon_checkpoint" => match args["action"].as_str().unwrap_or("") {
             "list" => Effect::Read,
             "create" => Effect::Write(vec![
-                "fige la copie de travail sous work/checkpoints (liens physiques, SHA-256)".into(),
+                weight_surgeon::i18n::pick("freezes the working copy under work/checkpoints (hard links, SHA-256)", "fige la copie de travail sous work/checkpoints (liens physiques, SHA-256)").into(),
             ]),
             _ => Effect::Destructive(vec![
-                "remet la copie de travail dans l'état d'un checkpoint (SHA-256 vérifié)".into(),
+                weight_surgeon::i18n::pick("puts the working copy back in the state of a checkpoint (SHA-256 checked)", "remet la copie de travail dans l'état d'un checkpoint (SHA-256 vérifié)").into(),
             ]),
         },
         "surgeon_sweep" => Effect::Destructive(vec![
-            "réécrit la copie de travail à chaque point de la grille, la laisse sur le meilleur              compromis"
+            weight_surgeon::i18n::pick(
+                "rewrites the working copy at each point of the grid, leaves it on the best \
+             trade-off",
+                "réécrit la copie de travail à chaque point de la grille, la laisse sur le meilleur              compromis",
+            )
                 .into(),
         ]),
         "surgeon_lora" if mode == "merge" => {
-            Effect::Destructive(vec!["fusionne l'adaptateur dans la copie de travail".into()])
+            Effect::Destructive(vec![weight_surgeon::i18n::pick("merges the adapter into the working copy", "fusionne l'adaptateur dans la copie de travail").into()])
         }
         "surgeon_autotune" if !has("out") => Effect::Read,
         "surgeon_eval" => {
             let mut r = vec![external];
             if has("export_gguf") {
-                r.push("écrit un GGUF".into());
+                r.push(weight_surgeon::i18n::pick("writes a GGUF", "écrit un GGUF").into());
             }
             Effect::Write(r)
         }
         "surgeon_pipeline" => match args["action"].as_str().unwrap_or("") {
             "status" | "report" => Effect::Read,
-            "cancel" => Effect::Destructive(vec!["arrête le job et supprime sa copie".into()]),
+            "cancel" => Effect::Destructive(vec![weight_surgeon::i18n::pick("stops the job and deletes its copy", "arrête le job et supprime sa copie").into()]),
             _ => Effect::Write(vec![writes, external]),
         },
         _ => Effect::Write(vec![writes]),

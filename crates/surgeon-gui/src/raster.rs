@@ -40,7 +40,8 @@ pub struct Image {
 
 impl Image {
     pub fn save_png(&self, path: &Path) -> Result<(), String> {
-        let fail = |e: &dyn std::fmt::Display| format!("{} : {e}", path.display());
+        let fail =
+            |e: &dyn std::fmt::Display| weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display());
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|e| fail(&e))?;
         }

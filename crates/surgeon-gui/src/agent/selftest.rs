@@ -39,7 +39,7 @@ fn checks(root: &Path) -> Result<String, String> {
     )?;
     m.submit(JobSpec {
         tool: COPY_TOOL.into(),
-        label: "copie".into(),
+        label: weight_surgeon::i18n::pick("copy", "copie").into(),
         args: json!({"id": "c1"}),
         priority: 0,
         budgets: Budgets::default(),
@@ -65,7 +65,7 @@ fn checks(root: &Path) -> Result<String, String> {
             blocks: vec![Block::ToolUse {
                 id: "f".into(),
                 name: "record_finding".into(),
-                input: json!({"text": "la copie a 1 couche MLP", "evidence": [{"run_id": run, "value": 1}]}),
+                input: json!({"text": weight_surgeon::i18n::pick("the copy has 1 MLP layer", "la copie a 1 couche MLP"), "evidence": [{"run_id": run, "value": 1}]}),
             }],
             usage: Usage::default(),
             stop: StopReason::ToolUse,
@@ -81,7 +81,7 @@ fn checks(root: &Path) -> Result<String, String> {
             ),
         ]),
         record,
-        mock::say("fin"),
+        mock::say(weight_surgeon::i18n::pick("end", "fin")),
     ]));
     let dirs = Dirs::of(&m.project.dir);
     let conv = Conversation {
@@ -103,7 +103,10 @@ fn checks(root: &Path) -> Result<String, String> {
         Arc::new(|| {}),
     );
     s.consented = true;
-    s.send("inspecte la copie")?;
+    s.send(weight_surgeon::i18n::pick(
+        "inspect the copy",
+        "inspecte la copie",
+    ))?;
     let deadline = Instant::now() + Duration::from_secs(120);
     while s.busy() || m.busy() {
         s.tick(&mut m);
@@ -111,38 +114,58 @@ fn checks(root: &Path) -> Result<String, String> {
             s.on_ended(&e);
         }
         if Instant::now() > deadline {
-            return Err("l'agent n'a pas terminé".into());
+            return Err(weight_surgeon::i18n::pick(
+                "the agent did not finish",
+                "l'agent n'a pas terminé",
+            )
+            .into());
         }
         std::thread::sleep(Duration::from_millis(5));
     }
     if let Some(e) = &s.error {
-        return Err(format!("agent : {e}"));
+        return Err(weight_surgeon::tr!("agent: {e}", "agent : {e}"));
     }
     let runs: Vec<String> = m.history().into_iter().map(|r| r.spec.tool).collect();
     if runs != [COPY_TOOL, "surgeon_inspect"] {
-        return Err(format!("runs inattendus : {runs:?}"));
+        return Err(weight_surgeon::tr!(
+            "unexpected runs: {runs:?}",
+            "runs inattendus : {runs:?}"
+        ));
     }
     let refused = mock.requests()[1].messages.last().is_some_and(|msg| {
         msg.blocks.iter().any(|b| {
-            matches!(b, Block::ToolResult { content, is_error: true, .. } if content.contains("interdit"))
+            matches!(b, Block::ToolResult { content, is_error: true, .. } if content.contains(weight_surgeon::i18n::pick("forbidden", "interdit")))
         })
     });
     if !refused {
-        return Err("l'apply du mode Demander n'a pas été refusé".into());
+        return Err(weight_surgeon::i18n::pick(
+            "the apply of the Ask mode was not refused",
+            "l'apply du mode Demander n'a pas été refusé",
+        )
+        .into());
     }
     let ledger = ledger::read(&m.project.ledger_path())?;
     let findings = evidence::read(&dirs.findings());
     let status = findings.first().map(|f| f.status(&ledger));
     if !matches!(status, Some(Status::Measured(_))) {
-        return Err(format!(
+        return Err(weight_surgeon::tr!(
+            "finding not measured: {status:?} ({})",
             "constat non mesuré : {status:?} ({})",
             inspect_result(&ledger)
         ));
     }
     if sha256_dir(&model).map_err(|e| e.to_string())? != before {
-        return Err("le modèle d'origine a changé".into());
+        return Err(weight_surgeon::i18n::pick(
+            "the original model changed",
+            "le modèle d'origine a changé",
+        )
+        .into());
     }
-    Ok("dialogue scripté : inspect lu, apply refusé, constat mesuré, origine intacte".into())
+    Ok(weight_surgeon::i18n::pick(
+        "scripted dialog: inspect read, apply refused, finding measured, origin intact",
+        "dialogue scripté : inspect lu, apply refusé, constat mesuré, origine intacte",
+    )
+    .into())
 }
 
 fn inspect_result(ledger: &[ledger::Entry]) -> Value {

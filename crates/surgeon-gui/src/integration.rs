@@ -100,7 +100,8 @@ pub fn install_skill(dir: &Path) -> Result<(), String> {
     for (rel, text) in SKILL_FILES {
         let path = dir.join(rel);
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("{} : {e}", parent.display()))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", parent.display()))?;
         }
         write_atomic(&path, text.as_bytes())?;
     }
@@ -146,7 +147,8 @@ pub fn claude_config(home: &Path) -> PathBuf {
 /// is not a JSON object, or whose `mcpServers` is not one, is refused and left untouched. The
 /// `.bak` written first, when the file existed.
 pub fn merge_mcp_config(file: &Path, command: &Path) -> Result<Option<PathBuf>, String> {
-    let shown = |e: &dyn std::fmt::Display| format!("{} : {e}", file.display());
+    let shown =
+        |e: &dyn std::fmt::Display| weight_surgeon::tr!("{}: {e}", "{} : {e}", file.display());
     let existing = match std::fs::read_to_string(file) {
         Ok(text) => Some(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -158,11 +160,21 @@ pub fn merge_mcp_config(file: &Path, command: &Path) -> Result<Option<PathBuf>, 
     };
     let servers = config
         .as_object_mut()
-        .ok_or_else(|| shown(&"pas un objet JSON"))?
+        .ok_or_else(|| {
+            shown(&weight_surgeon::i18n::pick(
+                "not a JSON object",
+                "pas un objet JSON",
+            ))
+        })?
         .entry("mcpServers")
         .or_insert_with(|| json!({}))
         .as_object_mut()
-        .ok_or_else(|| shown(&"mcpServers n'est pas un objet JSON"))?;
+        .ok_or_else(|| {
+            shown(&weight_surgeon::i18n::pick(
+                "mcpServers is not a JSON object",
+                "mcpServers n'est pas un objet JSON",
+            ))
+        })?;
     servers.insert(SERVER_NAME.into(), mcp_entry(command));
     let bytes = serde_json::to_vec_pretty(&config).map_err(|e| shown(&e))?;
     let backup = match existing {
@@ -170,7 +182,8 @@ pub fn merge_mcp_config(file: &Path, command: &Path) -> Result<Option<PathBuf>, 
             let mut bak = file.as_os_str().to_owned();
             bak.push(".bak");
             let bak = PathBuf::from(bak);
-            std::fs::write(&bak, text).map_err(|e| format!("{} : {e}", bak.display()))?;
+            std::fs::write(&bak, text)
+                .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", bak.display()))?;
             Some(bak)
         }
         None => None,

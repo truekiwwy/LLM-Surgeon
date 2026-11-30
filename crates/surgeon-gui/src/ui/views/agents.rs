@@ -1145,6 +1145,7 @@ fn output(content: &str) -> String {
 
 fn legacy_exit(text: &str) -> Option<Option<i32>> {
     let code = text
+        // Data, not a message: the exact line older versions wrote in their logs.
         .strip_prefix("[fin du processus, code ")?
         .strip_suffix(']')?;
     Some(

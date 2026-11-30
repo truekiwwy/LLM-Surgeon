@@ -54,7 +54,7 @@ pub fn body(req: &Request) -> Value {
                     } = b
                     {
                         let content = match is_error {
-                            true => format!("ERREUR : {content}"),
+                            true => weight_surgeon::tr!("ERROR: {content}", "ERREUR : {content}"),
                             false => content.clone(),
                         };
                         messages
@@ -116,7 +116,11 @@ struct Call {
 impl LlmProvider for OpenAi {
     fn list_models(&self) -> Result<Vec<String>, ProviderError> {
         let page = read_json(self.endpoint.get("/models", &self.headers())?)?;
-        model_ids(&page).ok_or_else(|| ProviderError::Protocol("/models sans data".into()))
+        model_ids(&page).ok_or_else(|| {
+            ProviderError::Protocol(
+                weight_surgeon::i18n::pick("/models without data", "/models sans data").into(),
+            )
+        })
     }
 
     fn stream(
@@ -194,7 +198,10 @@ pub fn parse_stream(
         Ok(true)
     })?;
     if !done && finish.is_none() {
-        return Err(ProviderError::Network("flux coupé avant la fin".into()));
+        return Err(ProviderError::Network(
+            weight_surgeon::i18n::pick("stream cut before the end", "flux coupé avant la fin")
+                .into(),
+        ));
     }
     let mut blocks = Vec::new();
     if !text.is_empty() {

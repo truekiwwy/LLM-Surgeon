@@ -58,24 +58,33 @@ impl std::fmt::Display for InstallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Net(e) => e.fmt(f),
-            Self::NoAsset => f.write_str("aucune archive mistral.rs ne correspond à cette machine dans les releases récentes"),
-            Self::HashMismatch { expected, actual } => write!(
+            Self::NoAsset => f.write_str(weight_surgeon::i18n::pick(
+                "no mistral.rs archive matches this machine in the \
+             recent releases",
+                "aucune archive mistral.rs ne correspond à cette machine dans les releases récentes",
+            )),
+            Self::HashMismatch { expected, actual } => weight_surgeon::trw!(
                 f,
+                "wrong SHA-256, archive deleted: expected {expected}, got {actual}",
                 "SHA-256 incorrect, archive supprimée : attendu {expected}, reçu {actual}"
             ),
-            Self::PinMismatch { pinned, actual } => write!(
+            Self::PinMismatch { pinned, actual } => weight_surgeon::trw!(
                 f,
+                "this archive changed since the first download (pinned {pinned}, got {actual}): \
+                 refused",
                 "cette archive a changé depuis le premier téléchargement (épinglé {pinned}, reçu {actual}) : refusée"
             ),
             Self::Extract(e) => e.fmt(f),
-            Self::Quarantined(path) => write!(
+            Self::Quarantined(path) => weight_surgeon::trw!(
                 f,
+                "file blocked or deleted, probably by the antivirus: {path}. Add an exclusion \
+                 for the components folder or install mistral.rs by hand",
                 "fichier bloqué ou supprimé, probablement par l'antivirus : {path}. Ajoutez une exclusion pour le dossier des composants ou installez mistral.rs à la main"
             ),
-            Self::NoServer => f.write_str("mistralrs est absent de l'archive"),
-            Self::Smoke(e) => write!(f, "test de fumée en échec : {e}"),
+            Self::NoServer => f.write_str(weight_surgeon::i18n::pick("mistralrs is missing from the archive", "mistralrs est absent de l'archive")),
+            Self::Smoke(e) => weight_surgeon::trw!(f, "smoke test failed: {e}", "test de fumée en échec : {e}"),
             Self::Io(e) => f.write_str(e),
-            Self::Cancelled => f.write_str("installation annulée"),
+            Self::Cancelled => f.write_str(weight_surgeon::i18n::pick("installation cancelled", "installation annulée")),
         }
     }
 }
@@ -231,7 +240,7 @@ pub fn smoke_test(server: &Path) -> Result<String, String> {
     let mut cmd = platform::command(server);
     cmd.arg("--version");
     let (code, text) = platform::run_capture(cmd, Duration::from_secs(20))
-        .map_err(|e| format!("{} : {e}", server.display()))?;
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", server.display()))?;
     let version = text
         .lines()
         .find(|l| l.trim_start().starts_with("mistralrs"))
@@ -239,11 +248,19 @@ pub fn smoke_test(server: &Path) -> Result<String, String> {
     match (code, version) {
         (Some(0), Some(v)) => Ok(v),
         // STATUS_DLL_NOT_FOUND: a runtime the archive does not carry.
-        (Some(c), _) if c as u32 == 0xC000_0135 => {
-            Err("une DLL manque (runtime Visual C++ ou pilote GPU) : code 0xC0000135".into())
+        (Some(c), _) if c as u32 == 0xC000_0135 => Err(weight_surgeon::i18n::pick(
+            "a DLL is missing (Visual C++ runtime or GPU driver): code 0xC0000135",
+            "une DLL manque (runtime Visual C++ ou pilote GPU) : code 0xC0000135",
+        )
+        .into()),
+        (Some(c), _) => Err(weight_surgeon::tr!(
+            "exit code {c}: {}",
+            "code de sortie {c} : {}",
+            first_line(&text)
+        )),
+        (None, _) => {
+            Err(weight_surgeon::i18n::pick("no answer in 20 s", "aucune réponse en 20 s").into())
         }
-        (Some(c), _) => Err(format!("code de sortie {c} : {}", first_line(&text))),
-        (None, _) => Err("aucune réponse en 20 s".into()),
     }
 }
 
@@ -277,7 +294,7 @@ fn io_message(path: &Path, e: &io::Error) -> InstallError {
         Some(code) if VIRUS_ERRORS.contains(&code) => {
             InstallError::Quarantined(path.display().to_string())
         }
-        _ => InstallError::Io(format!("{} : {e}", path.display())),
+        _ => InstallError::Io(weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display())),
     }
 }
 

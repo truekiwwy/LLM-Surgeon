@@ -19,7 +19,7 @@ pub struct CopyPlan {
 
 /// What a copy of `source` holds (a model directory is flat: config, tokenizer, shards).
 pub fn plan(source: &Path) -> Result<CopyPlan, String> {
-    let io = |e: std::io::Error| format!("{} : {e}", source.display());
+    let io = |e: std::io::Error| weight_surgeon::tr!("{}: {e}", "{} : {e}", source.display());
     let files: Vec<PathBuf> = match source.is_dir() {
         true => {
             let mut files: Vec<PathBuf> = std::fs::read_dir(source)
@@ -40,7 +40,7 @@ fn sized(files: Vec<PathBuf>) -> Result<CopyPlan, String> {
     let mut bytes = 0;
     for f in &files {
         bytes += std::fs::metadata(f)
-            .map_err(|e| format!("{} : {e}", f.display()))?
+            .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", f.display()))?
             .len();
     }
     Ok(CopyPlan { files, bytes })
@@ -83,7 +83,8 @@ pub fn check_space(needed: u64, free: u64) -> Result<(), String> {
     let gib = |b: u64| b as f64 / f64::from(1u32 << 30);
     match needed.saturating_add(MARGIN_BYTES) <= free {
         true => Ok(()),
-        false => Err(format!(
+        false => Err(weight_surgeon::tr!(
+            "not enough disk space: copy of {:.2} GiB + margin {:.2} GiB, {:.2} GiB free",
             "espace disque insuffisant : copie de {:.2} Gio + marge {:.2} Gio, {:.2} Gio libres",
             gib(needed),
             gib(MARGIN_BYTES),
@@ -107,7 +108,11 @@ pub fn make(
     check_space(plan.bytes, free)?;
     let target = copies.join(id);
     if target.exists() {
-        return Err(format!("{} existe déjà", target.display()));
+        return Err(weight_surgeon::tr!(
+            "{} already exists",
+            "{} existe déjà",
+            target.display()
+        ));
     }
     let partial = copies.join(format!("{id}.partial"));
     // A leftover of a killed studio: never part of a finished copy.
@@ -130,13 +135,15 @@ fn fill(
     cancel: &AtomicBool,
     progress: &mut impl FnMut(usize, usize),
 ) -> Result<(), String> {
-    std::fs::create_dir_all(partial).map_err(|e| format!("{} : {e}", partial.display()))?;
+    std::fs::create_dir_all(partial)
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", partial.display()))?;
     for (i, file) in plan.files.iter().enumerate() {
         if cancel.load(Ordering::SeqCst) {
-            return Err("copie annulée".into());
+            return Err(weight_surgeon::i18n::pick("copy cancelled", "copie annulée").into());
         }
         let name = file.file_name().unwrap_or_default();
-        std::fs::copy(file, partial.join(name)).map_err(|e| format!("{} : {e}", file.display()))?;
+        std::fs::copy(file, partial.join(name))
+            .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", file.display()))?;
         progress(i + 1, plan.files.len());
     }
     Ok(())
@@ -247,7 +254,7 @@ mod tests {
         let free = 4096 + MARGIN_BYTES; // the files need 4098 bytes
         let never = AtomicBool::new(false);
         let e = make(&src, &copies, "c", free, &never, |_, _| panic!("copied")).unwrap_err();
-        assert!(e.contains("insuffisant"), "{e}");
+        assert!(e.contains("not enough disk space"), "{e}");
         assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 0);
         check_space(4098, 4098 + MARGIN_BYTES).unwrap();
     }
@@ -263,7 +270,7 @@ mod tests {
             cancel.store(true, Ordering::SeqCst)
         })
         .unwrap_err();
-        assert!(e.contains("annulée"));
+        assert!(e.contains("cancelled"));
         assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 0);
     }
 

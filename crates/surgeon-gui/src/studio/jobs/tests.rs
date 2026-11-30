@@ -340,7 +340,7 @@ fn a_project_open_in_a_live_process_is_refused_and_a_dead_lock_taken_over() {
     let e = Manager::open(&dir, Arc::new(Script::default()), Arc::new(|| {}))
         .err()
         .unwrap();
-    assert!(e.contains("déjà ouvert"), "{e}");
+    assert!(e.contains("already open"), "{e}");
     std::fs::write(dir.join(LOCK), (u32::MAX - 7).to_string()).unwrap();
     let m = open(&dir, Arc::new(Script::default()));
     drop(m);

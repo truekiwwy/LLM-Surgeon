@@ -64,10 +64,12 @@ pub enum Transition {
 impl ProjectState {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Ready => "Prêt",
-            Self::Running => "En cours",
+            Self::Ready => weight_surgeon::i18n::pick("Ready", "Prêt"),
+            Self::Running => weight_surgeon::i18n::pick("Running", "En cours"),
             Self::Interrupted => "Interrompu",
-            Self::NeedsAttention => "Attention requise",
+            Self::NeedsAttention => {
+                weight_surgeon::i18n::pick("Attention needed", "Attention requise")
+            }
         }
     }
 
@@ -80,27 +82,40 @@ impl ProjectState {
             (S::Running, T::Fail) => Ok(S::NeedsAttention),
             (S::Running, T::Crash) => Ok(S::Interrupted),
             (S::Interrupted | S::NeedsAttention, T::Acknowledge) => Ok(S::Ready),
-            (state, t) => Err(format!("{t:?} impossible depuis l'état {}", state.label())),
+            (state, t) => Err(weight_surgeon::tr!(
+                "{t:?} impossible from state {}",
+                "{t:?} impossible depuis l'état {}",
+                state.label()
+            )),
         }
     }
 }
 
 /// Reads a manifest: refuses a corrupt one (with the reason) and a newer version.
 pub fn load_manifest(text: &str) -> Result<Manifest, String> {
-    let value: Value =
-        serde_json::from_str(text).map_err(|e| format!("manifeste illisible : {e}"))?;
+    let value: Value = serde_json::from_str(text).map_err(|e| {
+        weight_surgeon::tr!("unreadable manifest: {e}", "manifeste illisible : {e}")
+    })?;
     let version = value["schema_version"]
         .as_u64()
-        .ok_or("manifeste sans schema_version entier")?;
+        .ok_or(weight_surgeon::i18n::pick(
+            "manifest without an integer schema_version",
+            "manifeste sans schema_version entier",
+        ))?;
     if version > u64::from(MANIFEST_VERSION) {
-        return Err(format!(
+        return Err(weight_surgeon::tr!(
+            "manifest v{version}: this studio reads up to v{MANIFEST_VERSION}, update it",
             "manifeste v{version} : ce studio lit jusqu'à v{MANIFEST_VERSION}, mettez-le à jour"
         ));
     }
     if version != u64::from(MANIFEST_VERSION) {
-        return Err(format!("manifeste v{version} inconnu"));
+        return Err(weight_surgeon::tr!(
+            "unknown manifest v{version}",
+            "manifeste v{version} inconnu"
+        ));
     }
-    serde_json::from_value(value).map_err(|e| format!("manifeste invalide : {e}"))
+    serde_json::from_value(value)
+        .map_err(|e| weight_surgeon::tr!("invalid manifest: {e}", "manifeste invalide : {e}"))
 }
 
 pub fn manifest_schema() -> Value {
@@ -117,7 +132,8 @@ pub fn validate_name(name: &str) -> Result<(), String> {
             .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'));
     match ok {
         true => Ok(()),
-        false => Err(format!(
+        false => Err(weight_surgeon::tr!(
+            "project name \"{name}\": 1 to 64 letters, digits, - _ or ., no leading dot",
             "nom de projet « {name} » : 1 à 64 lettres, chiffres, - _ ou ., sans point initial"
         )),
     }
@@ -130,7 +146,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     tmp.push(".tmp");
     std::fs::write(&tmp, bytes)
         .and_then(|()| std::fs::rename(&tmp, path))
-        .map_err(|e| format!("{} : {e}", path.display()))
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display()))
 }
 
 pub fn now_unix() -> u64 {
@@ -152,11 +168,15 @@ impl Project {
         let source = source.map(source_model).transpose()?;
         let dir = workspace.join(name);
         if dir.exists() {
-            return Err(format!("{} existe déjà", dir.display()));
+            return Err(weight_surgeon::tr!(
+                "{} already exists",
+                "{} existe déjà",
+                dir.display()
+            ));
         }
         for sub in ["runs", "artifacts", "copies", "chat"] {
             std::fs::create_dir_all(dir.join(sub))
-                .map_err(|e| format!("{} : {e}", dir.display()))?;
+                .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", dir.display()))?;
         }
         let project = Self {
             dir,
@@ -175,9 +195,10 @@ impl Project {
 
     pub fn open(dir: &Path) -> Result<Self, String> {
         let path = dir.join(MANIFEST);
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("{} : {e}", path.display()))?;
-        let manifest = load_manifest(&text).map_err(|e| format!("{} : {e}", path.display()))?;
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display()))?;
+        let manifest = load_manifest(&text)
+            .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display()))?;
         Ok(Self {
             dir: dir.to_path_buf(),
             manifest,
@@ -234,7 +255,8 @@ impl Project {
 /// Path, SHA-256 and size of a model file or directory (its top-level files).
 pub fn source_model(path: &Path) -> Result<SourceModel, String> {
     use weight_surgeon::pipeline::job;
-    let path = std::fs::canonicalize(path).map_err(|e| format!("{} : {e}", path.display()))?;
+    let path = std::fs::canonicalize(path)
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display()))?;
     let (sha256, bytes) = match path.is_dir() {
         true => (
             job::sha256_dir(&path).map_err(|e| e.to_string())?,
@@ -335,13 +357,13 @@ mod tests {
         let p = Project::create(ws.path(), "p", None).unwrap();
         let path = p.dir.join(MANIFEST);
         for (text, needle) in [
-            ("{\"schema_version\":1,\"name\":", "illisible"),
+            ("{\"schema_version\":1,\"name\":", "unreadable"),
             ("{\"name\":\"p\"}", "schema_version"),
             ("{\"schema_version\":2,\"name\":\"p\"}", "v2"),
             ("{\"schema_version\":0}", "v0"),
             (
                 "{\"schema_version\":1,\"name\":\"p\",\"created_unix\":1,\"state\":\"ready\",\"x\":1}",
-                "invalide",
+                "invalid",
             ),
         ] {
             std::fs::write(&path, text).unwrap();

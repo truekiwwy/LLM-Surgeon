@@ -53,7 +53,10 @@ pub fn install(ctx: &egui::Context, app: &mut SurgeonApp) -> Result<(), String> 
         .studio
         .manager
         .as_mut()
-        .ok_or("projet de démo non ouvert")?;
+        .ok_or(weight_surgeon::i18n::pick(
+            "demo project not open",
+            "projet de démo non ouvert",
+        ))?;
     let inspect = manager
         .history()
         .into_iter()
@@ -90,11 +93,18 @@ fn build_project(root: &Path, workspace: &Path) -> Result<PathBuf, String> {
         resumed_from: None,
         read_only: false,
     };
-    m.submit(spec(COPY_TOOL, "copie de travail", json!({"id": "c1"})))?;
+    m.submit(spec(
+        COPY_TOOL,
+        weight_surgeon::i18n::pick("working copy", "copie de travail"),
+        json!({"id": "c1"}),
+    ))?;
     m.wait(WAIT)?;
     let all = forms::forms();
     for (tool, label) in [
-        ("surgeon_check", "contrôle c1"),
+        (
+            "surgeon_check",
+            weight_surgeon::i18n::pick("check c1", "contrôle c1"),
+        ),
         ("surgeon_inspect", "inspection c1"),
     ] {
         let form = all.iter().find(|f| f.tool == tool).ok_or(tool)?;
@@ -110,10 +120,17 @@ fn graph(ctx: &egui::Context, app: &mut SurgeonApp) -> Result<(), String> {
     let GraphPatch::Snapshot { report } =
         serde_json::from_str(FIXTURE.trim()).map_err(|e| e.to_string())?
     else {
-        return Err("fixture : instantané attendu".into());
+        return Err(weight_surgeon::i18n::pick(
+            "fixture: snapshot expected",
+            "fixture : instantané attendu",
+        )
+        .into());
     };
     app.set_input(ctx, Input::Report(report));
-    let step = app.timeline.current().ok_or("graphe vide")?;
+    let step = app
+        .timeline
+        .current()
+        .ok_or(weight_surgeon::i18n::pick("empty graph", "graphe vide"))?;
     let changed = step.report.nodes.iter().find(|n| n.id == "L1.attn_out");
     if let Some(node) = changed {
         app.open_layers.insert(node.layer);
@@ -188,7 +205,11 @@ fn session(app: &mut SurgeonApp, project: &Path) -> Result<Session, String> {
     let inspect = Step::Reply(Box::new(|_: &Request| {
         turn(vec![
             Block::Text {
-                text: "Je lis d'abord la copie c1 (lecture seule).".into(),
+                text: weight_surgeon::i18n::pick(
+                    "I read copy c1 first (read only).",
+                    "Je lis d'abord la copie c1 (lecture seule).",
+                )
+                .into(),
             },
             Block::ToolUse {
                 id: "a".into(),
@@ -213,13 +234,17 @@ fn session(app: &mut SurgeonApp, project: &Path) -> Result<Session, String> {
         turn(vec![Block::ToolUse {
             id: "f".into(),
             name: "record_finding".into(),
-            input: json!({"text": "la copie c1 a une couche MLP", "evidence": [{"run_id": run, "value": 1}]}),
+            input: json!({"text": weight_surgeon::i18n::pick("copy c1 has one MLP layer", "la copie c1 a une couche MLP"), "evidence": [{"run_id": run, "value": 1}]}),
         }])
     }));
     let apply = Step::Reply(Box::new(|_: &Request| {
         turn(vec![
             Block::Text {
-                text: "Je propose d'appliquer patch.json sur la copie c1. Rien ne part sans votre accord.".into(),
+                text: weight_surgeon::i18n::pick(
+                    "I propose to apply patch.json to copy c1. Nothing goes out without your \
+                 approval.",
+                    "Je propose d'appliquer patch.json sur la copie c1. Rien ne part sans votre accord.",
+                ).into(),
             },
             Block::ToolUse {
                 id: "b".into(),
@@ -243,12 +268,18 @@ fn session(app: &mut SurgeonApp, project: &Path) -> Result<Session, String> {
     };
     let mut s = Session::new(conv, mock, settings, Vec::new(), dirs, Arc::new(|| {}));
     s.consented = true;
-    s.send("Audite la copie c1 et propose une correction si besoin.")?;
+    s.send(weight_surgeon::i18n::pick(
+        "Audit copy c1 and propose a fix if needed.",
+        "Audite la copie c1 et propose une correction si besoin.",
+    ))?;
     let m = app
         .studio
         .manager
         .as_mut()
-        .ok_or("projet de démo non ouvert")?;
+        .ok_or(weight_surgeon::i18n::pick(
+            "demo project not open",
+            "projet de démo non ouvert",
+        ))?;
     let deadline = Instant::now() + WAIT;
     while s.cards.is_empty() {
         s.tick(m);
@@ -256,10 +287,17 @@ fn session(app: &mut SurgeonApp, project: &Path) -> Result<Session, String> {
             s.on_ended(&e);
         }
         if let Some(e) = &s.error {
-            return Err(format!("agent de démo : {e}"));
+            return Err(weight_surgeon::tr!(
+                "demo agent: {e}",
+                "agent de démo : {e}"
+            ));
         }
         if Instant::now() > deadline {
-            return Err("agent de démo : pas de carte d'approbation".into());
+            return Err(weight_surgeon::i18n::pick(
+                "demo agent: no approval card",
+                "agent de démo : pas de carte d'approbation",
+            )
+            .into());
         }
         std::thread::sleep(Duration::from_millis(5));
     }

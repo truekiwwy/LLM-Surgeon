@@ -154,19 +154,33 @@ impl Form {
             let raw = values.get(&field.name).map(|v| v.trim()).unwrap_or("");
             if raw.is_empty() {
                 if field.required {
-                    return Err(format!("{} : requis", field.name));
+                    return Err(weight_surgeon::tr!(
+                        "{}: required",
+                        "{} : requis",
+                        field.name
+                    ));
                 }
                 continue;
             }
-            let bad = |what: &str| format!("{} : {what} attendu, « {raw} » reçu", field.name);
+            let bad = |what: &str| {
+                weight_surgeon::tr!(
+                    "{}: {what} expected, \"{raw}\" given",
+                    "{} : {what} attendu, « {raw} » reçu",
+                    field.name
+                )
+            };
             let value = match &field.kind {
                 FieldKind::Text => Value::from(raw),
                 FieldKind::Integer => Value::from(raw.parse::<i64>().map_err(|_| bad("entier"))?),
                 FieldKind::Number => {
-                    let n = raw.parse::<f64>().map_err(|_| bad("nombre"))?;
+                    let n = raw
+                        .parse::<f64>()
+                        .map_err(|_| bad(weight_surgeon::i18n::pick("number", "nombre")))?;
                     serde_json::Number::from_f64(n)
                         .map(Value::Number)
-                        .ok_or_else(|| bad("nombre fini"))?
+                        .ok_or_else(|| {
+                            bad(weight_surgeon::i18n::pick("finite number", "nombre fini"))
+                        })?
                 }
                 FieldKind::Bool => Value::from(raw.parse::<bool>().map_err(|_| bad("true/false"))?),
                 FieldKind::Choice(options) => match options.iter().any(|o| o == raw) {

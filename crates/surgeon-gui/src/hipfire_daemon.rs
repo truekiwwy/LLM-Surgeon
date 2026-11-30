@@ -41,7 +41,11 @@ impl HipfireDaemon {
         self.stop();
         self.tried = Some(wanted);
         if let Err(e) = self.launch(serve_command(bin, port), port, wake) {
-            logging::warn(&format!("hipfire serve ({}) : {e}", bin.display()));
+            logging::warn(&weight_surgeon::tr!(
+                "hipfire serve ({}): {e}",
+                "hipfire serve ({}) : {e}",
+                bin.display()
+            ));
         }
     }
 
@@ -64,7 +68,10 @@ impl HipfireDaemon {
         };
         self.waiting = None;
         if !ready {
-            logging::warn("hipfire serve : le port ne répond pas, moteur de repli conservé");
+            logging::warn(weight_surgeon::i18n::pick(
+                "hipfire serve: the port does not answer, fallback engine kept",
+                "hipfire serve : le port ne répond pas, moteur de repli conservé",
+            ));
         }
         ready
     }
@@ -76,7 +83,10 @@ impl HipfireDaemon {
         let child = lock(&self.child).take();
         if let Some(mut child) = child {
             if let Err(e) = weight_surgeon::process::kill_tree(&mut child) {
-                logging::warn(&format!("arrêt de hipfire : {e}"));
+                logging::warn(&weight_surgeon::tr!(
+                    "stopping hipfire: {e}",
+                    "arrêt de hipfire : {e}"
+                ));
             }
         }
     }

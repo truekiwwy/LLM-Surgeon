@@ -54,8 +54,8 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
 
 /// The installer (preferred) or the portable zip of a release, for this platform.
 pub fn pick_update(json: &[u8], current: &str) -> Result<Option<Update>, String> {
-    let release: RawRelease =
-        serde_json::from_slice(json).map_err(|e| format!("réponse illisible : {e}"))?;
+    let release: RawRelease = serde_json::from_slice(json)
+        .map_err(|e| weight_surgeon::tr!("unreadable answer: {e}", "réponse illisible : {e}"))?;
     if !is_newer(&release.tag_name, current) {
         return Ok(None);
     }
@@ -106,13 +106,14 @@ pub fn download(
     match &update.sha256 {
         Some(expected) if *expected != sha => {
             let _ = std::fs::remove_file(&part);
-            Err(format!(
+            Err(weight_surgeon::tr!(
+                "wrong SHA-256, file deleted (expected {expected}, got {sha})",
                 "SHA-256 incorrect, fichier supprimé (attendu {expected}, reçu {sha})"
             ))
         }
         _ => std::fs::rename(&part, &target)
             .map(|()| target.clone())
-            .map_err(|e| format!("{} : {e}", target.display())),
+            .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", target.display())),
     }
 }
 

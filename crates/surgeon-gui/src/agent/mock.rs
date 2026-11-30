@@ -96,7 +96,9 @@ impl LlmProvider for Mock {
         }
         let step = self.steps.lock().ok().and_then(|mut s| s.pop_front());
         match step {
-            None => Err(ProviderError::Protocol("script épuisé".into())),
+            None => Err(ProviderError::Protocol(
+                weight_surgeon::i18n::pick("script exhausted", "script épuisé").into(),
+            )),
             Some(Step::Hang) => {
                 while !cancel.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(2));

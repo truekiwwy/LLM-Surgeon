@@ -183,12 +183,18 @@ pub fn login_command(kind: ProviderKind) -> &'static str {
 /// Antigravity is checked inside its isolated profile, which is removed afterwards. `Ok`
 /// carries the models the check listed (OpenCode, Antigravity), empty for the others.
 pub fn signed_in(kind: ProviderKind, path: Option<&OsStr>) -> Result<Vec<String>, String> {
-    let bin = find_on_path(binary_name(kind), path)
-        .ok_or_else(|| format!("{} introuvable dans le PATH", kind.name()))?;
+    let bin = find_on_path(binary_name(kind), path).ok_or_else(|| {
+        weight_surgeon::tr!(
+            "{} not found in the PATH",
+            "{} introuvable dans le PATH",
+            kind.name()
+        )
+    })?;
     let agy = match kind {
-        ProviderKind::Antigravity => {
-            Some(AgyHome::system().ok_or("dossier personnel introuvable")?)
-        }
+        ProviderKind::Antigravity => Some(AgyHome::system().ok_or(weight_surgeon::i18n::pick(
+            "home folder not found",
+            "dossier personnel introuvable",
+        ))?),
         _ => None,
     };
     let env = match &agy {
@@ -215,7 +221,11 @@ pub fn signed_in(kind: ProviderKind, path: Option<&OsStr>) -> Result<Vec<String>
                 .find(|l| !l.is_empty())
                 .unwrap_or(""),
         )),
-        None => Err(format!("{} ne répond pas", kind.name())),
+        None => Err(weight_surgeon::tr!(
+            "{} does not answer",
+            "{} ne répond pas",
+            kind.name()
+        )),
     }
 }
 
@@ -304,7 +314,12 @@ fn run_short(
 /// The program a runtime launches as its engine MCP server: this app, which serves
 /// `mcp …` itself (`runner::serve_mcp`), so the engine is always the window's own version.
 pub fn engine_server() -> Result<PathBuf, String> {
-    std::env::current_exe().map_err(|e| format!("chemin de l'application introuvable : {e}"))
+    std::env::current_exe().map_err(|e| {
+        weight_surgeon::tr!(
+            "application path not found: {e}",
+            "chemin de l'application introuvable : {e}"
+        )
+    })
 }
 
 /// Everything a run needs, built by the code from the mode (never by the agent).
@@ -341,7 +356,8 @@ impl AgyHome {
     /// Recreates the profile from scratch: the sign-in files, `server` as the only MCP
     /// server, the tools allowed without asking on `project`. The environment of the run.
     pub fn prepare(&self, server: Option<&Value>, project: Option<&Path>) -> Result<Env, String> {
-        let fail = |p: &Path, e: std::io::Error| format!("{} : {e}", p.display());
+        let fail =
+            |p: &Path, e: std::io::Error| weight_surgeon::tr!("{}: {e}", "{} : {e}", p.display());
         let gemini = self.profile.join(".gemini");
         self.clear();
         for dir in [gemini.join("config"), gemini.join("antigravity-cli")] {
@@ -350,7 +366,8 @@ impl AgyHome {
         for name in AGY_SIGN_IN {
             let from = self.user.join(".gemini").join(name);
             if !from.is_file() {
-                return Err(format!(
+                return Err(weight_surgeon::tr!(
+                    "Antigravity is not connected ({} missing): run \"agy\" once",
                     "Antigravity n'est pas connecté ({} absent) : lancez « agy » une fois",
                     from.display()
                 ));
@@ -504,7 +521,7 @@ pub fn launch(input: &LaunchInput) -> Result<Launch, String> {
             let cfg = input.scratch.join("claude-mcp.json");
             std::fs::create_dir_all(input.scratch).map_err(|e| e.to_string())?;
             std::fs::write(&cfg, json!({"mcpServers": {"surgeon": server}}).to_string())
-                .map_err(|e| format!("{} : {e}", cfg.display()))?;
+                .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", cfg.display()))?;
             let allowed: Vec<String> = tools.iter().map(|t| format!("mcp__surgeon__{t}")).collect();
             for a in [
                 "-p",
@@ -665,7 +682,7 @@ pub fn parse_codex(line: &str) -> Vec<Event> {
             v["error"]["message"]
                 .as_str()
                 .or(v["message"].as_str())
-                .unwrap_or("erreur")
+                .unwrap_or(weight_surgeon::i18n::pick("error", "erreur"))
                 .into(),
         )],
         _ => Vec::new(),
@@ -743,7 +760,10 @@ pub fn parse_agy(line: &str) -> Vec<Event> {
             }
             match result["status"].as_str() {
                 Some("ERROR") => events.push(Event::Error(
-                    result["error"].as_str().unwrap_or("erreur").into(),
+                    result["error"]
+                        .as_str()
+                        .unwrap_or(weight_surgeon::i18n::pick("error", "erreur"))
+                        .into(),
                 )),
                 _ => events.push(Event::Done {
                     cost_usd: None,
@@ -798,7 +818,7 @@ impl Run {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("{} : {e}", l.program.display()))?;
+            .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", l.program.display()))?;
         if let Some(mut stdin) = child.stdin.take() {
             let prompt = l.stdin.clone();
             std::thread::spawn(move || {
@@ -861,7 +881,10 @@ impl Run {
     pub fn stop(&self) {
         let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(e) = weight_surgeon::process::kill_tree(&mut child) {
-            crate::logging::warn(&format!("arrêt du runtime : {e}"));
+            crate::logging::warn(&weight_surgeon::tr!(
+                "runtime stop: {e}",
+                "arrêt du runtime : {e}"
+            ));
         }
     }
 }

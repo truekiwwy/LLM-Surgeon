@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lang {
-    #[default]
     Fr,
+    #[default]
     En,
 }
 
@@ -24,18 +24,18 @@ impl Lang {
         }
     }
 
-    /// The system language: `LC_ALL` / `LANG`, on Windows the user locale from the registry.
+    /// The language of a first launch: `SURGEON_LANG`, as for `surgeon`, else English. The
+    /// system locale is not followed: French is a choice made in the wizard or the settings.
     pub fn system() -> Self {
-        let from_env = ["LC_ALL", "LANG"]
-            .iter()
-            .find_map(|n| std::env::var(n).ok().filter(|v| !v.is_empty()));
-        if let Some(locale) = from_env {
-            return Self::from_locale(&locale);
-        }
-        match crate::platform::user_locale() {
-            Some(locale) => Self::from_locale(&locale),
-            None => Self::Fr,
-        }
+        std::env::var(weight_surgeon::i18n::LANG_ENV).map_or(Self::En, |v| Self::from_locale(&v))
+    }
+
+    /// Makes the engine, which runs in this process, write its messages in this language.
+    pub fn apply_to_engine(self) {
+        weight_surgeon::i18n::set(match self {
+            Self::Fr => weight_surgeon::i18n::Lang::Fr,
+            Self::En => weight_surgeon::i18n::Lang::En,
+        });
     }
 }
 
@@ -83,17 +83,16 @@ impl Settings {
     /// a reason to overwrite it silently.
     pub fn load(path: &Path) -> Result<Self, String> {
         match std::fs::read(path) {
-            Ok(bytes) => {
-                serde_json::from_slice(&bytes).map_err(|e| format!("{} : {e}", path.display()))
-            }
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(format!("{} : {e}", path.display())),
+            Err(e) => Err(weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display())),
         }
     }
 
     /// Atomic: written next to the target, then renamed over it.
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        let fail = |e: std::io::Error| format!("{} : {e}", path.display());
+        let fail = |e: std::io::Error| weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display());
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(fail)?;
         }
@@ -109,7 +108,7 @@ impl Settings {
         match std::fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(format!("{} : {e}", path.display())),
+            Err(e) => Err(weight_surgeon::tr!("{}: {e}", "{} : {e}", path.display())),
         }
     }
 }

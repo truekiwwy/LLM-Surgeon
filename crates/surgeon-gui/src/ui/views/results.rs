@@ -360,7 +360,12 @@ fn answer_state(a: &Answer) -> State {
 /// The model and its answer on one line (the whole reply on hover).
 fn answer(ui: &mut Ui, model: &str, a: &Answer) {
     let first = a.text.lines().next().unwrap_or_default();
-    c::status(ui, answer_state(a), format!("{model} : {first}")).on_hover_text(a.text.as_str());
+    c::status(
+        ui,
+        answer_state(a),
+        weight_surgeon::tr!("{model}: {first}", "{model} : {first}"),
+    )
+    .on_hover_text(a.text.as_str());
 }
 
 #[cfg(test)]

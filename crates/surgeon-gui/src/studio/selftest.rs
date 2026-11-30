@@ -54,7 +54,7 @@ pub(crate) fn write_model(dir: &Path) -> Result<(), String> {
     bytes.extend([0u8; 16]);
     std::fs::create_dir_all(dir)
         .and_then(|()| std::fs::write(dir.join("model.safetensors"), bytes))
-        .map_err(|e| format!("{} : {e}", dir.display()))
+        .map_err(|e| weight_surgeon::tr!("{}: {e}", "{} : {e}", dir.display()))
 }
 
 fn checks(root: &Path, out: &mut dyn Write) -> Result<(), String> {
@@ -62,7 +62,13 @@ fn checks(root: &Path, out: &mut dyn Write) -> Result<(), String> {
     write_model(&model)?;
     let before = sha256_dir(&model).map_err(|e| e.to_string())?;
     let project = Project::create(root, "self-test", Some(&model))?;
-    ok(out, "projet créé, modèle d'origine haché");
+    ok(
+        out,
+        weight_surgeon::i18n::pick(
+            "project created, original model hashed",
+            "projet créé, modèle d'origine haché",
+        ),
+    );
 
     let mut m = Manager::open(
         &project.dir,
@@ -76,45 +82,93 @@ fn checks(root: &Path, out: &mut dyn Write) -> Result<(), String> {
     ended.extend(m.wait(Duration::from_secs(120))?);
     for e in &ended {
         if e.verdict != Verdict::Ok {
-            return Err(format!("{} : {:?} {}", e.spec.tool, e.verdict, e.envelope));
+            return Err(weight_surgeon::tr!(
+                "{}: {:?} {}",
+                "{} : {:?} {}",
+                e.spec.tool,
+                e.verdict,
+                e.envelope
+            ));
         }
     }
-    ok(out, "copie de travail puis surgeon_check par le moteur");
+    ok(
+        out,
+        weight_surgeon::i18n::pick(
+            "working copy then surgeon_check by the engine",
+            "copie de travail puis surgeon_check par le moteur",
+        ),
+    );
 
     let refused = m.submit(spec(
         "surgeon_apply",
         json!({"model": model, "patch": "patch.json"}),
     ));
     if refused.is_ok() {
-        return Err("un apply sur le modèle d'origine a été accepté".into());
+        return Err(weight_surgeon::i18n::pick(
+            "an apply on the original model was accepted",
+            "un apply sur le modèle d'origine a été accepté",
+        )
+        .into());
     }
     if sha256_dir(&model).map_err(|e| e.to_string())? != before {
-        return Err("le modèle d'origine a changé".into());
+        return Err(weight_surgeon::i18n::pick(
+            "the original model changed",
+            "le modèle d'origine a changé",
+        )
+        .into());
     }
-    ok(out, "écriture sur l'origine refusée, empreinte inchangée");
+    ok(
+        out,
+        weight_surgeon::i18n::pick(
+            "write on the origin refused, fingerprint unchanged",
+            "écriture sur l'origine refusée, empreinte inchangée",
+        ),
+    );
 
     for e in &ended {
         let file = m.project.runs_dir().join(&e.id).join(EVENTS_FILE);
         if RunView::replay(&file)? != e.view || e.view.end.is_none() {
-            return Err(format!("{} : rejeu différent", e.id));
+            return Err(weight_surgeon::tr!(
+                "{}: different replay",
+                "{} : rejeu différent",
+                e.id
+            ));
         }
     }
-    ok(out, "rejeu des events.ndjson identique");
+    ok(
+        out,
+        weight_surgeon::i18n::pick(
+            "events.ndjson replay identical",
+            "rejeu des events.ndjson identique",
+        ),
+    );
 
     let entries = ledger::read(&m.project.ledger_path())?;
     if entries.len() != ended.len() || entries.iter().any(|e| e.hashes.binary.is_none()) {
-        return Err(format!("journal : {} entrée(s)", entries.len()));
+        return Err(weight_surgeon::tr!(
+            "log: {} entry(ies)",
+            "journal : {} entrée(s)",
+            entries.len()
+        ));
     }
-    ok(out, "journal d'expériences complet");
+    ok(
+        out,
+        weight_surgeon::i18n::pick("complete experiment log", "journal d'expériences complet"),
+    );
 
     let tools = weight_surgeon::mcp::tool_definitions();
     let forms = super::forms::forms();
     if Some(forms.len()) != tools.as_array().map(Vec::len) {
-        return Err("formulaires et outils du moteur divergent".into());
+        return Err(weight_surgeon::i18n::pick(
+            "forms and engine tools diverge",
+            "formulaires et outils du moteur divergent",
+        )
+        .into());
     }
     ok(
         out,
-        &format!(
+        &weight_surgeon::tr!(
+            "{} forms generated from the engine schemas",
             "{} formulaires générés depuis les schémas du moteur",
             forms.len()
         ),
