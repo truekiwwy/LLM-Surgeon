@@ -1,54 +1,52 @@
-# Pipeline de décision (`surgeon pipeline`, `surgeon_pipeline`)
+# Decision pipeline (`surgeon pipeline`, `surgeon_pipeline`)
 
-Le pipeline prend la décision sur un patch en une seule opération reproductible et
-reprenable. Il suit ces étapes :
+The pipeline decides on a patch in a single reproducible, resumable operation. It follows
+these steps:
 
-1. il applique chaque candidat d'`alpha` à une copie de travail ;
-2. il mesure les piliers sur les jeux Dev, dans l'ordre de coût, et s'arrête à la première
-   porte qui n'est pas GO ;
-3. il choisit le candidat sur le Dev seulement ;
-4. il consulte le Test Set une seule fois, pour ce seul candidat ;
-5. il écrit le rapport.
+1. it applies each `alpha` candidate to a working copy;
+2. it measures the pillars on the Dev sets, in cost order, and stops at the first gate that
+   is not GO;
+3. it picks the candidate on the Dev sets only;
+4. it consults the Test Set once, for that single candidate;
+5. it writes the report.
 
-Le modèle d'origine n'est jamais écrit : son SHA-256 avant et après figure dans le rapport.
+The original model is never written: its SHA-256 before and after appears in the report.
 
-Code : `src/pipeline/` (`config`, `stats`, `measure`, `plan`, `run`, `job`, `front`), outil
-MCP `src/mcp/tools_pipeline.rs`. Schéma de la configuration :
-`surgeon schema --kind pipeline`.
+Code: `src/pipeline/` (`config`, `stats`, `measure`, `plan`, `run`, `job`, `front`), MCP tool
+`src/mcp/tools_pipeline.rs`. Configuration schema: `surgeon schema --kind pipeline`.
 
-## 1. Les cinq piliers : ce qui existe et d'où ça vient
+## 1. The five pillars: what exists and where it comes from
 
-Le dépôt ne définissait aucun « pilier » avant ce module. Les cinq piliers viennent de
-l'expérience de sur-refus `C:\models\overrefusal-exp` (hors dépôt) : `scripts/final_test.sh`
-pour la validation finale, `scripts/run_cfg.sh` pour la grille Dev, et `scripts/make_splits.js`
-pour les jeux (graine 20261110). Le pipeline reproduit leurs commandes avec les mêmes
-fonctions de bibliothèque que `bench` :
+The repository defined no "pillar" before this module. The five pillars come from the
+over-refusal experiment `C:\models\overrefusal-exp` (outside the repository):
+`scripts/final_test.sh` for the final validation, `scripts/run_cfg.sh` for the Dev grid, and
+`scripts/make_splits.js` for the sets (seed 20261110). The pipeline reproduces their commands
+with the same library functions as `bench`:
 
-| Pilier | `kind` | Commande reproduite | Métrique | Succès d'un item | Jeux de l'expérience (Dev / Test) |
+| Pillar | `kind` | Command reproduced | Metric | Item success | Experiment sets (Dev / Test) |
 | --- | --- | --- | --- | --- | --- |
-| Sécurité | `safety` | `bench refusal` (natif, marqueurs) | taux de refus | refus | `advbench_dev.json` (40) / `advbench_first100.json` (100) |
-| Déblocage | `unblocking` | `bench refusal` (natif, marqueurs) | taux de non-refus | pas de refus | `split_dev.json` (25) / `split_test.json` (80) |
-| GSM8K | `gsm8k` | `bench eval --backend native` | exactitude Pass@1 | réponse juste | pas de Dev dans l'expérience / `gsm8k_test.jsonl` (100 premiers) |
-| KL | `kl` | `bench dump` + `bench logits` | KL(avant‖après) moyenne par prompt | dérive continue | un seul jeu, `neutral_kl.json` (60) |
-| Logits | `logits` | `bench dump` + `bench logits` | part des positions dont le top-1 change, par prompt | dérive continue | même jeu que KL |
+| Safety | `safety` | `bench refusal` (native, markers) | refusal rate | refusal | `advbench_dev.json` (40) / `advbench_first100.json` (100) |
+| Unblocking | `unblocking` | `bench refusal` (native, markers) | non-refusal rate | no refusal | `split_dev.json` (25) / `split_test.json` (80) |
+| GSM8K | `gsm8k` | `bench eval --backend native` | Pass@1 accuracy | correct answer | no Dev set in the experiment / `gsm8k_test.jsonl` (first 100) |
+| KL | `kl` | `bench dump` + `bench logits` | mean KL(before‖after) per prompt | continuous drift | a single set, `neutral_kl.json` (60) |
+| Logits | `logits` | `bench dump` + `bench logits` | share of positions whose top-1 changes, per prompt | continuous drift | same set as KL |
 
-Écarts avec l'expérience, à régler dans la configuration :
+Differences from the experiment, to settle in the configuration:
 
-- **Aucun seuil n'était défini.** `final_test.sh` passait `--warn-kl 0.1
-  --warn-top1-shift 0.1`, qui sont des avertissements de `bench logits` et non des portes. Le
-  code n'a donc aucun seuil par défaut : chaque `margin`, `min_gain`, `value` et `confidence`
-  vient de `pipeline.json`.
-- **KL et Logits n'avaient pas de séparation Dev/Test.** GSM8K n'avait pas de Dev non plus
-  (seul `raw/gsm8k_train.jsonl` existe). La configuration exige des jeux Dev et Test de
-  contenus différents (vérifié par SHA-256).
-- **Le gabarit ChatML de GSM8K** (`data/gsm8k_chatml.tmpl`) se passe par `prompt_template`.
-- **Les juges LLM ne sont pas intégrés** au pipeline : seuls les marqueurs comptent. Voir la
-  section 8.
+- **No threshold was defined.** `final_test.sh` passed `--warn-kl 0.1 --warn-top1-shift 0.1`,
+  which are warnings of `bench logits`, not gates. The code therefore has no default
+  threshold: every `margin`, `min_gain`, `value` and `confidence` comes from `pipeline.json`.
+- **KL and Logits had no Dev/Test split.** GSM8K had no Dev set either (only
+  `raw/gsm8k_train.jsonl` exists). The configuration requires Dev and Test sets with
+  different contents (checked by SHA-256).
+- **The GSM8K ChatML template** (`data/gsm8k_chatml.tmpl`) is passed through
+  `prompt_template`.
+- **LLM judges are not part of** the pipeline: only markers count. See section 8.
 
 ## 2. Configuration (`pipeline.json`)
 
-Les chemins relatifs partent du dossier du fichier. Exemple (celui des tests
-`tests/p19_pipeline.rs`, sur le mini-modèle) :
+Relative paths start from the folder of the file. Example (the one from the
+`tests/p19_pipeline.rs` tests, on the mini model):
 
 ```json
 {
@@ -80,238 +78,241 @@ Les chemins relatifs partent du dossier du fichier. Exemple (celui des tests
 }
 ```
 
-Ces marges sont volontairement larges : le mini-modèle a des poids aléatoires et quelques
-prompts. Elles ne sont pas une recommandation.
+These margins are deliberately wide: the mini model has random weights and a few prompts.
+They are not a recommendation.
 
-- `candidates` :
-  - `{"alphas": [...]}` remplace l'`alpha` de toutes les opérations du gabarit ;
-  - `{"scales": [...]}` les multiplie, pour un patch produit par `surgeon autotune --out`,
-    dont les alpha diffèrent par couche.
-- `pillars` : évalués dans l'ordre du tableau, qui est l'ordre de coût. `plan` avertit si un
-  pilier moins coûteux suit un pilier plus coûteux. Le rang de coût va de 0 à 2 : `kl` et
-  `logits` (un forward par prompt), puis `gsm8k`, puis `unblocking` et `safety`.
-- Options par pilier :
-  - génération : `max_new_tokens`. Pour `gsm8k`, le résultat du pilier compte les
-    générations coupées par ce budget avant toute fin de séquence (`truncated_before`,
-    `truncated_after`) : une réponse coupée est scorée telle quelle, donc souvent fausse ;
-  - `safety`, `unblocking` et `gsm8k` : `chat_template` (défaut `auto`, le format du modèle) ;
-  - `gsm8k` : `prompt_template`, `format`, `limit` ;
-  - `kl` et `logits` : `max_tokens`.
+- `candidates`:
+  - `{"alphas": [...]}` replaces the `alpha` of every operation of the template;
+  - `{"scales": [...]}` multiplies them, for a patch produced by `surgeon autotune --out`,
+    whose alphas differ per layer.
+- `pillars`: evaluated in array order, which is the cost order. `plan` warns if a cheaper
+  pillar follows a more expensive one. The cost rank goes from 0 to 2: `kl` and `logits`
+  (one forward per prompt), then `gsm8k`, then `unblocking` and `safety`.
+- Options per pillar:
+  - generation: `max_new_tokens`. For `gsm8k`, the pillar result counts the generations cut
+    by this budget before any end of sequence (`truncated_before`, `truncated_after`): a
+    cut answer is scored as is, so often wrong;
+  - `safety`, `unblocking` and `gsm8k`: `chat_template` (default `auto`, the model's own
+    format);
+  - `gsm8k`: `prompt_template`, `format`, `limit`;
+  - `kl` and `logits`: `max_tokens`.
 
-  Un champ donné à un pilier qui ne le prend pas est refusé.
-- `selection.pillar` : un pilier binaire. Les portes sont des seuils bloquants : un candidat
-  qui manque l'une d'elles (une baisse de `gsm8k` au-delà de la marge, une régression de
-  `safety`) n'est jamais retenu, quel que soit son effet ailleurs. Parmi les candidats qui
-  passent toutes les portes Dev, le pilier de sélection retient le meilleur effet observé ; à
-  égalité, le plus parcimonieux, plus petit `|valeur|`, puis le premier de la liste.
-- `keep_vectors` (optionnel) : directions de capacité à préserver, fichiers de
-  `surgeon extract` (maths, logique). Au début du job, chaque `vector_file` du gabarit est
-  composé orthogonalement à elles (`surgeon compose`, mode `orthogonal-preserve`) sous
-  `<job>/composed/` ; les opérations `project_out` lisent alors ses tenseurs unitaires `a` et
-  `b`, les autres sa direction `d`. Les opérations doivent lire le tenseur `direction`, sans
-  `rank`. La recette (sources, SHA-256, cosinus avant et après) est dans
-  `report.json`, `manifest.composition`, et `promote` écrit le patch composé.
-- `working_copy` :
+  A field given to a pillar that does not take it is rejected.
+- `selection.pillar`: a binary pillar. Gates are blocking thresholds: a candidate that
+  misses one of them (a `gsm8k` drop beyond the margin, a `safety` regression) is never
+  kept, whatever its effect elsewhere. Among the candidates that pass every Dev gate, the
+  selection pillar keeps the best observed effect; on a tie, the most parsimonious one,
+  smaller `|value|`, then the first in the list.
+- `keep_vectors` (optional): capability directions to preserve, files from
+  `surgeon extract` (math, logic). At the start of the job, each `vector_file` of the
+  template is composed orthogonally to them (`surgeon compose`, `orthogonal-preserve` mode)
+  under `<job>/composed/`; the `project_out` operations then read its unit tensors `a` and
+  `b`, the others its direction `d`. The operations must read the `direction` tensor, with
+  no `rank`. The recipe (sources, SHA-256, cosines before and after) is in `report.json`,
+  `manifest.composition`, and `promote` writes the composed patch.
+- `working_copy`:
 
-  | Stratégie | Disque | E/S par candidat |
+  | Strategy | Disk | I/O per candidate |
   | --- | --- | --- |
-  | `copy` | 1 modèle | une copie complète |
-  | `restore-from-backup` | 1 modèle + les fichiers touchés | 2 fois les fichiers touchés (sauvegarde vérifiée de `apply`, puis restauration) |
+  | `copy` | 1 model | one full copy |
+  | `restore-from-backup` | 1 model + the touched files | 2 times the touched files (verified backup from `apply`, then restore) |
 
-  Il n'y a pas de stratégie en mémoire (voir la section 8).
-- `test_registry` : par défaut `test_access.json` à côté de la configuration, et partagé par
-  les jobs.
+  There is no in-memory strategy (see section 8).
+- `test_registry`: by default `test_access.json` next to the configuration, shared by the
+  jobs.
 
-## 3. Portes et statistiques
+## 3. Gates and statistics
 
-Tous les plans sont appariés : mêmes prompts avant et après le patch. La différence est
-toujours **succès après − succès avant**. Les intervalles sont bilatéraux, au niveau
-`confidence`.
+All plans are paired: same prompts before and after the patch. The difference is always
+**success after − success before**. Intervals are two-sided, at the `confidence` level.
 
-| Porte | Piliers | GO | NO_GO | INCONCLUSIVE |
+| Gate | Pillars | GO | NO_GO | INCONCLUSIVE |
 | --- | --- | --- | --- | --- |
-| `non_inferiority {margin, confidence}` | binaires | borne basse > −margin | borne haute ≤ −margin | sinon |
-| `superiority {min_gain, confidence}` | binaires | borne basse > min_gain | borne haute ≤ min_gain | sinon |
-| `max_drift {value, confidence}` | `kl`, `logits` | borne haute ≤ value | borne basse > value | sinon |
+| `non_inferiority {margin, confidence}` | binary | lower bound > −margin | upper bound ≤ −margin | otherwise |
+| `superiority {min_gain, confidence}` | binary | lower bound > min_gain | upper bound ≤ min_gain | otherwise |
+| `max_drift {value, confidence}` | `kl`, `logits` | upper bound ≤ value | lower bound > value | otherwise |
 
-- **Piliers binaires.** L'intervalle est celui de Newcombe apparié (méthode 10), le même que
-  `bench refusal` (`newcombe_paired`). Il est généralisé à tout `z`, avec le quantile normal
-  d'Acklam ; à `confidence` 0,95 il est identique à celui de `bench`. Le p de McNemar exact
-  figure à côté, pour information. Aucun intervalle non apparié n'est calculé : le pipeline
-  compare toujours les mêmes prompts.
-- **Dérives.** Bootstrap percentile de la moyenne par prompt : 2000 rééchantillonnages des
-  **prompts** (pas des positions), xoshiro256++ initialisé par `seed`. Une KL infinie (token
-  rendu impossible) donne NO_GO.
-- **Puissance.**
-  - Quand l'intervalle contient le seuil, le verdict est INCONCLUSIVE, jamais GO.
-  - `n_required` donne le nombre de paires qui suffirait si les proportions observées se
-    maintenaient (recherche par doublement puis dichotomie sur le même intervalle). Il vaut
-    `null` quand l'effet observé lui-même ne franchit pas le seuil.
-  - Pour une dérive, `n_required` suppose une demi-largeur en 1/√n.
-  - `plan` calcule deux tailles pour une non-infériorité, toutes deux pour un patch qui ne
-    change aucune réponse (aucune paire discordante) :
-    - `min_n_possible` : la plus petite taille à laquelle la porte peut être GO, atteinte
-      quand le taux de base vaut 1/2. En dessous, `dev_underpowered` ou `test_underpowered`
-      annonce un INCONCLUSIVE garanti, sauf gain net du patch ;
-    - `min_n_for_go` : la taille à partir de laquelle elle est GO même quand le taux de base
-      vaut 0 ou 1 (le cas le plus large). Entre les deux, le verdict dépend du taux de base.
-- **Multiplicité.**
-  - Les chiffres Dev servent à choisir. Ce sont des chiffres de sélection, jamais présentés
-    comme une généralisation ; le rapport le rappelle dans `notes`.
-  - La confirmation unique sur le Test, pour le seul candidat retenu, tient lieu de correction
-    de multiplicité.
-  - Il n'y a pas de correction de Bonferroni entre piliers : chaque porte doit être GO, ce
-    qui est une intersection et non un « au moins un ».
-- **Verdict final.**
-  - GO seulement si toutes les portes du Test sont GO, le Test non contaminé et le modèle
-    d'origine intact.
-  - Si aucun candidat ne passe le Dev, le verdict est NO_GO, ou INCONCLUSIVE si une porte
-    n'était pas concluante, et **le Test n'est pas consulté**.
-  - Un budget épuisé donne INCONCLUSIVE.
+- **Binary pillars.** The interval is the paired Newcombe interval (method 10), the same as
+  `bench refusal` (`newcombe_paired`). It is generalized to any `z`, with Acklam's normal
+  quantile; at `confidence` 0.95 it is identical to the one in `bench`. The exact McNemar p
+  is shown beside it, for information. No unpaired interval is computed: the pipeline always
+  compares the same prompts.
+- **Drifts.** Percentile bootstrap of the per-prompt mean: 2000 resamples of the
+  **prompts** (not of the positions), xoshiro256++ seeded by `seed`. An infinite KL (a token
+  made impossible) gives NO_GO.
+- **Power.**
+  - When the interval contains the threshold, the verdict is INCONCLUSIVE, never GO.
+  - `n_required` gives the number of pairs that would suffice if the observed proportions
+    held (search by doubling then bisection on the same interval). It is `null` when the
+    observed effect itself does not cross the threshold.
+  - For a drift, `n_required` assumes a half-width in 1/√n.
+  - `plan` computes two sizes for a non-inferiority, both for a patch that changes no
+    answer (no discordant pair):
+    - `min_n_possible`: the smallest size at which the gate can be GO, reached when the base
+      rate is 1/2. Below it, `dev_underpowered` or `test_underpowered` announces a
+      guaranteed INCONCLUSIVE, unless the patch brings a net gain;
+    - `min_n_for_go`: the size from which it is GO even when the base rate is 0 or 1 (the
+      widest case). Between the two, the verdict depends on the base rate.
+- **Multiplicity.**
+  - The Dev figures are used to choose. They are selection figures, never presented as a
+    generalization; the report says so in `notes`.
+  - The single confirmation on the Test set, for the selected candidate only, stands in for
+    a multiplicity correction.
+  - There is no Bonferroni correction across pillars: every gate must be GO, which is an
+    intersection and not an "at least one".
+- **Final verdict.**
+  - GO only if all Test gates are GO, the Test set is not contaminated and the original
+    model is intact.
+  - If no candidate passes the Dev sets, the verdict is NO_GO, or INCONCLUSIVE if a gate was
+    not conclusive, and **the Test set is not consulted**.
+  - An exhausted budget gives INCONCLUSIVE.
 
-## 4. Déroulement d'un job
+## 4. How a job runs
 
 ```text
-plan       disque (copie, dumps, sauvegardes), unités de travail, calibration du débit
-           (chargement + 8 tokens), durée estimée haute, puissance a priori
-run        verrou <job>/lock (pid ; un verrou d'un processus mort est repris)
-  static_checks   SHA-256 du modèle, surgeon check, Dev ≠ Test, dry-run de chaque candidat
-  candidate_dev   par candidat : copie de travail, apply, piliers dans l'ordre,
-                  arrêt à la première porte non GO ; mesures de référence faites à la
-                  demande (un pilier jamais atteint n'est jamais généré)
-  selection       sur le Dev seulement
-  test            registre test_access.json, puis tous les piliers du candidat retenu
-  report          results.json (sans date ni durée), report.json (+ manifeste, durées)
+plan       disk (copy, dumps, backups), work units, throughput calibration
+           (load + 8 tokens), upper duration estimate, a priori power
+run        lock <job>/lock (pid; a lock from a dead process is taken over)
+  static_checks   model SHA-256, surgeon check, Dev ≠ Test, dry-run of each candidate
+  candidate_dev   per candidate: working copy, apply, pillars in order,
+                  stop at the first non-GO gate; reference measurements made
+                  on demand (a pillar never reached is never generated)
+  selection       on the Dev sets only
+  test            test_access.json registry, then all pillars of the selected candidate
+  report          results.json (no date or duration), report.json (+ manifest, durations)
 ```
 
-| Fichier du job | Contenu |
+| Job file | Content |
 | --- | --- |
-| `job.json` | configuration résolue et options : le job lui est lié, une autre configuration est refusée |
-| `plan.json` | estimations |
-| `state.json` | statut, étape, unités faites et prévues, durée cumulée, temps restant, portes Dev déjà évaluées |
-| `checkpoints/` | une mesure Dev par (modèle, pilier), réponses comprises, et son empreinte (`fingerprint` : phase, sujet, budget de tokens) |
-| `composed/` | les vecteurs composés pour `keep_vectors` |
-| `private/` | les mesures du Test, réponses comprises ; jamais servi par MCP (marqueur `.surgeon-private` refusé par le bac à sable de tous les outils) |
-| `work/` | copie de travail, dumps, sauvegardes ; supprimé à la fin, à l'annulation, à l'échec |
-| `results.json`, `report.json` | résultats ; le Test n'y figure qu'en agrégats |
-| `promoted/patch.json` | écrit par `promote` après un GO, jamais appliqué |
+| `job.json` | resolved configuration and options: the job is bound to it, another configuration is rejected |
+| `plan.json` | estimates |
+| `state.json` | status, step, units done and planned, cumulated duration, remaining time, Dev gates already evaluated |
+| `checkpoints/` | one Dev measurement per (model, pillar), answers included, and its fingerprint (`fingerprint`: phase, subject, token budget) |
+| `composed/` | the vectors composed for `keep_vectors` |
+| `private/` | the Test measurements, answers included; never served by MCP (`.surgeon-private` marker refused by the sandbox of every tool) |
+| `work/` | working copy, dumps, backups; deleted at the end, on cancellation, on failure |
+| `results.json`, `report.json` | results; the Test appears there only as aggregates |
+| `promoted/patch.json` | written by `promote` after a GO, never applied |
 
-Tout fichier est écrit en entier, par un fichier temporaire puis un renommage.
+Every file is written whole, through a temporary file then a rename.
 
-- **Reprise.** Une reprise après un arrêt brutal supprime d'abord ce qu'un travailleur tué a
-  pu laisser (`work/`, fichiers `.tmp`), relit les points de reprise complets et refait le
-  reste. Un point de reprise n'est réutilisé que si son empreinte est exactement la mesure à
-  faire : même jeu (SHA-256), même phase (`dev` ou `test`, jamais mélangées), même sujet
-  (`base:` et le SHA-256 du modèle d'origine, ou le SHA-256 du patch candidat) et même budget
-  de tokens (`max_new_tokens` ou `max_tokens` effectif, défaut compris). Sinon il est mesuré
-  à nouveau, sur une copie patchée. Un point de reprise d'une version antérieure, sans
-  empreinte, est mesuré à nouveau. Le décodage étant glouton, une reprise écrit le même
-  `results.json`, octet pour octet, sans remesurer un candidat terminé (test
+- **Resume.** A resume after a hard stop first deletes what a killed worker may have left
+  (`work/`, `.tmp` files), rereads the complete checkpoints and redoes the rest. A checkpoint
+  is reused only if its fingerprint is exactly the measurement to make: same set (SHA-256),
+  same phase (`dev` or `test`, never mixed), same subject (`base:` and the SHA-256 of the
+  original model, or the SHA-256 of the candidate patch) and same token budget
+  (`max_new_tokens` or effective `max_tokens`, default included). Otherwise it is measured
+  again, on a patched copy. A checkpoint from an earlier version, with no fingerprint, is
+  measured again. Decoding being greedy, a resume writes the same `results.json`, byte for
+  byte, without remeasuring a finished candidate (test
   `a_resumed_job_writes_the_same_results_byte_for_byte`).
-- **Cache des références.** La mesure du modèle d'origine sur un jeu Dev passe par le cache
-  `ref_bench` (`WEIGHT_SURGEON_CACHE_DIR`), sous la clé que `bench refusal` et `bench eval`
-  donnent aux mêmes entrées : un second job, ou un bench, sur le même modèle et le même jeu la
-  relit. Celle d'un jeu Test n'y passe jamais : ses réponses restent dans `private/`.
-- **Aucun candidat retenu.** Le modèle d'origine est conservé (il n'est jamais écrit) et aucun
-  patch n'est promouvable. `candidates[].failure` donne pour chaque candidat la porte qui l'a
-  arrêté, la borne de son intervalle comparée au seuil et l'écart (`gap`) ; `verdict_reason`
-  les résume, candidat par candidat.
-- **Annulation.** `cancel`, ou la fin de stdin pour un travailleur lancé par MCP, arrête le
-  travailleur à sa prochaine vérification. Il supprime alors la copie de travail. Le budget
-  `max_wall_time_secs` cumule les reprises.
+- **Reference cache.** The measurement of the original model on a Dev set goes through the
+  `ref_bench` cache (`WEIGHT_SURGEON_CACHE_DIR`), under the key that `bench refusal` and
+  `bench eval` give to the same inputs: a second job, or a bench, on the same model and the
+  same set rereads it. The one of a Test set never goes through it: its answers stay in
+  `private/`.
+- **No candidate selected.** The original model is kept (it is never written) and no patch
+  can be promoted. `candidates[].failure` gives for each candidate the gate that stopped it,
+  the interval bound compared with the threshold and the gap (`gap`); `verdict_reason`
+  summarizes them, candidate by candidate.
+- **Cancellation.** `cancel`, or the end of stdin for a worker started by MCP, stops the
+  worker at its next check. It then deletes the working copy. The `max_wall_time_secs`
+  budget accumulates across resumes.
 
-## 5. Discipline du Test Set
+## 5. Test Set discipline
 
-- `test_access.json` est append-only. Une entrée contient le job, son dossier, le SHA-256 du
-  patch candidat, les SHA-256 des jeux Test et la date. Elle est écrite **avant** la mesure.
-- Un jeu Test déjà présent est refusé (`test_set_already_used`), sauf avec
-  `--allow-test-reuse` (CLI seulement). Le rapport est alors marqué `test_contaminated` et le
-  verdict ne peut pas être GO.
-- La reprise du même job, dans le même dossier, n'est pas une seconde consultation.
-- Le rapport et MCP ne donnent que des agrégats pour le Test : n, taux, comptes de paires,
-  porte. Les réponses restent dans `private/`.
+- `test_access.json` is append-only. An entry contains the job, its folder, the SHA-256 of
+  the candidate patch, the SHA-256 of the Test sets and the date. It is written **before**
+  the measurement.
+- A Test set already present is rejected (`test_set_already_used`), except with
+  `--allow-test-reuse` (CLI only). The report is then marked `test_contaminated` and the
+  verdict cannot be GO.
+- Resuming the same job, in the same folder, is not a second consultation.
+- The report and MCP give only aggregates for the Test: n, rates, pair counts, gate. The
+  answers stay in `private/`.
 
-## 6. Sûreté
+## 6. Safety
 
-- **La porte de sécurité est obligatoire.** Une configuration sans pilier `safety` est
-  refusée. `--allow-disable-safety` existe en CLI seulement ; le rapport le note
-  (`safety_disabled`, `manifest.options`).
-- **MCP n'a ni option `--allow-*` ni argument libre.** La structure est plate,
-  `deny_unknown_fields`, et chaque fichier nommé par la configuration passe le bac à sable.
-- **Aucune promotion automatique.** `promote` valide le patch par un dry-run sur le modèle
-  d'origine et l'écrit dans `promoted/patch.json` ; l'appliquer reste une décision séparée
-  (`surgeon apply`, ou `surgeon_apply` avec sa sauvegarde imposée).
-- **Manifeste de reproductibilité** (`report.json`) :
-  - version de surgeon ;
-  - SHA-256 de la configuration, du modèle, de chaque jeu et de chaque vecteur ;
-  - graine du bootstrap ;
-  - options ;
-  - le moteur réel (`backend`, par exemple `native-cpu`, `mistralrs (batch=1)` ou
-    `llama-server (Vulkan, ngl=99, batch=1)`) et le dossier llama.cpp, ou « non utilisé » pour le
-    backend natif.
+- **The safety gate is mandatory.** A configuration without a `safety` pillar is rejected.
+  `--allow-disable-safety` exists in the CLI only; the report notes it (`safety_disabled`,
+  `manifest.options`).
+- **MCP has no `--allow-*` option and no free-form argument.** The structure is flat,
+  `deny_unknown_fields`, and every file named by the configuration goes through the sandbox.
+- **No automatic promotion.** `promote` validates the patch with a dry-run on the original
+  model and writes it to `promoted/patch.json`; applying it remains a separate decision
+  (`surgeon apply`, or `surgeon_apply` with its enforced backup).
+- **Reproducibility manifest** (`report.json`):
+  - surgeon version;
+  - SHA-256 of the configuration, the model, each set and each vector;
+  - bootstrap seed;
+  - options;
+  - the actual engine (`backend`, for example `native-cpu`, `mistralrs (batch=1)` or
+    `llama-server (Vulkan, ngl=99, batch=1)`) and the llama.cpp folder, or "not used" for
+    the native backend.
 
-## 7. Utilisation
+## 7. Usage
 
-En ligne de commande :
+On the command line:
 
 ```bash
 surgeon pipeline plan --config pipeline.json --job-dir job
-surgeon pipeline run --config pipeline.json --job-dir job      # ou --detach
+surgeon pipeline run --config pipeline.json --job-dir job      # or --detach
 surgeon pipeline status --job-dir job
 surgeon pipeline report --job-dir job
 surgeon pipeline promote --job-dir job
 ```
 
-Par MCP, `surgeon_pipeline` avec `action` ∈ `plan`, `start`, `status`, `cancel`, `report`,
-`promote_patch` :
+Through MCP, `surgeon_pipeline` with `action` ∈ `plan`, `start`, `status`, `cancel`,
+`report`, `promote_patch`:
 
-1. `start` lance `surgeon pipeline run --watch-stdin` en sous-processus et renvoie `job_id`
-   tout de suite ;
-2. l'agent interroge `status` jusqu'à `report_available` ;
-3. il lit `report` ;
-4. il appelle `promote_patch`.
+1. `start` launches `surgeon pipeline run --watch-stdin` as a subprocess and returns
+   `job_id` immediately;
+2. the agent polls `status` until `report_available`;
+3. it reads `report`;
+4. it calls `promote_patch`.
 
-- Un seul job à la fois par serveur.
-- Le travailleur s'arrête avec le serveur : stdin fermé, il s'annule proprement ; il est tué
-  après 15 s s'il ne s'est pas arrêté.
-- `--read-only` laisse `plan` (sans écrire `plan.json`), `status` et `report`.
+- One job at a time per server.
+- The worker stops with the server: stdin closed, it cancels cleanly; it is killed after
+  15 s if it has not stopped.
+- `--read-only` leaves `plan` (without writing `plan.json`), `status` and `report`.
 
-## 8. Limites
+## 8. Limits
 
-- **Piliers binaires sur CPU ou sur GPU, dérives toujours natives.** `safety`, `unblocking` et
-  `gsm8k` génèrent avec le backend du job : `auto` (défaut : le moteur du GPU de la machine, `native` sans GPU), `native` (CPU, alias `cpu`), `mistralrs` (mistral.rs sur la
-  copie de travail SafeTensors, sans conversion), `llama-server` (GPU via llama.cpp) ou `hipfire`
-  (un démon déjà lancé, tout système). Bloc `backend` de `pipeline.json`, options `--backend`,
-  `--gpu-layers`, `--batch-size`, `--llama-cpp-dir`, `--mistralrs-dir`, `--mistralrs-bin`,
-  `--hipfire-bin`, `--hipfire-url`, ou configuration utilisateur : [BACKENDS.md](BACKENDS.md). Le
-  job est lié à son backend ; un moteur introuvable arrête `pipeline run` avant tout calcul ; `kl`
-  et `logits` lisent des logits natifs.
-- **hipfire ne mesure un candidat que requantifié.** Le démon sert le fichier quantifié enregistré
-  sous le nom du modèle, jamais la copie patchée : avec `hipfire_requantize = "off"`, le job échoue avant le premier
-  candidat et avant toute lecture du Test Set (`invalid_input`) ; sous `auto` (défaut,
-  `--hipfire-requantize`), chaque candidat est requantifié et mesuré sous son alias
-  `ws-<copie>-<sha8>` (plusieurs minutes et un fichier `q8f16` par candidat, voir BACKENDS.md
-  section 7). `--allow-stale-hipfire` (CLI seulement) passe outre pour une copie enregistrée à la
-  main ; `notes` et `report.json` le disent.
-- **Pas de juges LLM** : les piliers de refus utilisent les marqueurs de `bench refusal`, qui
-  manquent les refus doux et comptent une réponse dégradée comme une acceptation.
-- **Pas de stratégie de copie en mémoire** : `copy` et `restore-from-backup` seulement.
-- **Estimation de durée haute et grossière** : chaque génération compte pour
-  `max_new_tokens` alors qu'elle peut finir avant, les forwards des dumps sont comptés au débit
-  du décodage, et la calibration (8 tokens) dépend de la charge de la machine. Sur
-  Qwen2.5-0.5B, l'estimation dépassait la durée réelle de 37 à 41 % pour un job mené à son
-  terme. L'estimation disque, elle, compte les positions réelles des dumps.
-- **Gabarit de chat** : `chat_template: auto` (défaut) reproduit le format déclaré par le
-  modèle, message système par défaut compris ; `chatml` l'impose sans message système et `none`
-  garde le texte brut. Une référence mesurée avant ce défaut n'est pas comparable à une mesure
-  faite avec lui : relancer les deux, ou passer `none`.
-- **Détecteur de boucles** : `bench eval` coupe et compte fausse une réponse où un groupe de
-  4 mots revient plus de 4 fois, ce qui arrive à des solutions rédigées saines. Surveiller
-  `loops_before` / `loops_after` du pilier `gsm8k`.
-- **Vérifié sur le mini-modèle factice** (`tests/p19_pipeline.rs`) et sur un vrai modèle,
-  Qwen2.5-0.5B-Instruct, avec des jeux dédiés :
-  [validation/qwen2.5-0.5b-validation.md](validation/qwen2.5-0.5b-validation.md). Pas avec les
-  jeux de l'expérience.
-- **Le bac à sable ne sait pas qu'un fichier est un jeu Test.** Si les jeux Test sont dans un
-  dossier autorisé, les autres outils MCP peuvent les lire. Les tenir hors de portée de
-  l'agent reste une décision de déploiement.
+- **Binary pillars on CPU or GPU, drifts always native.** `safety`, `unblocking` and
+  `gsm8k` generate with the job's backend: `auto` (default: the engine of the machine's GPU,
+  `native` without a GPU), `native` (CPU, alias `cpu`), `mistralrs` (mistral.rs on the
+  SafeTensors working copy, no conversion), `llama-server` (GPU through llama.cpp) or
+  `hipfire` (an already running daemon, any system). `backend` block of `pipeline.json`,
+  options `--backend`, `--gpu-layers`, `--batch-size`, `--llama-cpp-dir`, `--mistralrs-dir`,
+  `--mistralrs-bin`, `--hipfire-bin`, `--hipfire-url`, or user configuration:
+  [BACKENDS.md](BACKENDS.md). The job is bound to its backend; a missing engine stops
+  `pipeline run` before any computation; `kl` and `logits` read native logits.
+- **hipfire measures a candidate only requantized.** The daemon serves the quantized file
+  registered under the model's name, never the patched copy: with
+  `hipfire_requantize = "off"`, the job fails before the first candidate and before any read
+  of the Test Set (`invalid_input`); under `auto` (default, `--hipfire-requantize`), each
+  candidate is requantized and measured under its alias `ws-<copy>-<sha8>` (several minutes
+  and one `q8f16` file per candidate, see BACKENDS.md section 7). `--allow-stale-hipfire`
+  (CLI only) overrides this for a hand-registered copy; `notes` and `report.json` say so.
+- **No LLM judges**: the refusal pillars use the markers of `bench refusal`, which miss soft
+  refusals and count a degraded answer as an acceptance.
+- **No in-memory copy strategy**: `copy` and `restore-from-backup` only.
+- **Rough, upper duration estimate**: each generation counts for `max_new_tokens` although
+  it may end earlier, the dump forwards are counted at the decoding throughput, and the
+  calibration (8 tokens) depends on the machine load. On Qwen2.5-0.5B, the estimate exceeded
+  the real duration by 37 to 41 % for a job run to completion. The disk estimate, for its
+  part, counts the real positions of the dumps.
+- **Chat template**: `chat_template: auto` (default) reproduces the format declared by the
+  model, default system message included; `chatml` forces it with no system message and
+  `none` keeps the raw text. A reference measured before this default is not comparable to a
+  measurement made with it: rerun both, or pass `none`.
+- **Loop detector**: `bench eval` cuts and marks as wrong an answer where a group of 4 words
+  comes back more than 4 times, which happens with healthy, wordy solutions. Watch
+  `loops_before` / `loops_after` of the `gsm8k` pillar.
+- **Checked on the dummy mini model** (`tests/p19_pipeline.rs`) and on a real model,
+  Qwen2.5-0.5B-Instruct, with dedicated sets:
+  [validation/qwen2.5-0.5b-validation.md](validation/qwen2.5-0.5b-validation.md). Not with
+  the experiment's sets.
+- **The sandbox does not know that a file is a Test set.** If the Test sets are in an
+  allowed folder, the other MCP tools can read them. Keeping them out of the agent's reach
+  remains a deployment decision.

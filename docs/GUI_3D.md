@@ -1,174 +1,173 @@
-# Vue 3D en direct, rejeu et lanceur d'analyses
+# Live 3D view, replay and analysis launcher
 
-Ce que la vue `Graphe 3D` de `crates/surgeon-gui` montre d'un run, comment on le rejoue, et
-comment l'espace `Projets` lance une analyse après en avoir estimé le coût. Le socle (projets,
-jobs, protocole d'événements `SurgeonEvent`) est décrit dans [STUDIO.md](STUDIO.md).
+What the `3D Graph` view of `crates/surgeon-gui` shows of a run, how it is replayed, and
+how the `Projects` space launches an analysis after estimating its cost. The base (projects,
+jobs, `SurgeonEvent` event protocol) is described in [STUDIO.md](STUDIO.md).
 
-Code : `crates/surgeon-gui/src/studio/live.rs` (couche d'un run, rejeu),
-`studio/estimate.rs` (estimation, contrôle de budget), `viewport.rs` (rendu), `app.rs`
-(barre de rejeu, inspecteur, navigation clavier), `studio/view.rs` (lanceur).
+Code: `crates/surgeon-gui/src/studio/live.rs` (run layer, replay),
+`studio/estimate.rs` (estimate, budget check), `viewport.rs` (rendering), `app.rs`
+(replay bar, inspector, keyboard navigation), `studio/view.rs` (launcher).
 
-![Rejeu d'un apply sur le graphe qwen2-mini](images/gui-3d-replay.png)
+![Replay of an apply on the qwen2-mini graph](images/gui-3d-replay.png)
 
-## 1. Un run sur le graphe
+## 1. A run on the graph
 
-Un run est un flux de lignes `SurgeonEvent` : en direct depuis un job du studio, ou relu
-depuis son `runs/<id>/events.ndjson`. Les deux passent par le même repli (`RunView`), donc
-un rejeu arrivé au bout montre exactement ce qui était à l'écran en direct.
+A run is a stream of `SurgeonEvent` lines: live from a studio job, or read back
+from its `runs/<id>/events.ndjson`. Both go through the same fold (`RunView`), so
+a replay that reaches the end shows exactly what was on screen live.
 
-- **Correspondance** : un `node_id` est un id de nœud du graphe (`L3.attn_out`) ou un nom
-  de tenseur (`model.layers.3.self_attn.o_proj.weight`). `Step.index` résout les deux ; un
-  id de graphe l'emporte sur un nom de tenseur égal. Les ids absents du graphe (prompts,
-  opérations, autre modèle) sont comptés et affichés (« n id(s) du run hors de ce graphe »).
-- **Réduction déterministe** : chaque ligne est appliquée dans l'ordre de `seq`. Une ligne
-  déjà vue (doublon) ou plus ancienne que la dernière (désordre) est ignorée et comptée
-  (`stale`) : un nœud ne revient jamais à un état antérieur. Une ligne perdue est comptée
-  (`gaps`). Le dernier état reçu par nœud fait foi.
-- **Source** : le rejeu ouvert s'il y en a un, sinon le run suivi s'il tourne, sinon le
-  premier job en cours du projet.
+- **Matching**: a `node_id` is a graph node id (`L3.attn_out`) or a tensor
+  name (`model.layers.3.self_attn.o_proj.weight`). `Step.index` resolves both; a
+  graph id wins over an equal tensor name. Ids absent from the graph (prompts,
+  operations, another model) are counted and shown ("n run id(s) outside this graph").
+- **Deterministic reduction**: each line is applied in `seq` order. A line
+  already seen (duplicate) or older than the last one (out of order) is ignored and counted
+  (`stale`): a node never goes back to an earlier state. A lost line is counted
+  (`gaps`). The last state received per node is authoritative.
+- **Source**: the open replay if there is one, otherwise the followed run if it is running, otherwise the
+  first running job of the project.
 
-### Rendu
+### Rendering
 
-- **Disposition** (`scene.rs`, calculée dans `Step` depuis rôle, couche et expert) : en
-  Colonne, une rangée par couche, attention à gauche, MLP à droite un tiers de rangée plus
-  haut, les écrivains près du flux résiduel au centre, embeddings et tête sur le flux ; les
-  experts reculent en profondeur. En Constellation, les mêmes hauteurs en anneaux tournés
-  d'une couche à l'autre (hélice). L'écart vertical vaut au moins deux diamètres de nœud.
-- **Nœuds** : halo, corps ombré, face éclairée et reflet, couleur par rôle (cyan, indigo,
-  ambre) et forme par rôle (losange, cercle, carré) ; en Diff Δ, du corail au magenta selon
-  l'écart relatif (plein à 10 %). Profondeur de champ : les nœuds lointains reculent vers le
-  fond, plus en hélice.
-- **Arêtes** : un seul mesh, chacune en dégradé de la couleur de sa source à celle de sa
-  cible, bord adouci d'un pixel ; celles de la sélection plus épaisses, les autres atténuées.
-- **Agent** : la sélection (`show_in_3d` ou clic) pulse et porte une carte (id, σ1, erank,
-  κ) ; ses arêtes et celles des couches de l'outil en cours font couler des perles de la
-  source vers la cible. L'appel d'outil sans résultat de la conversation
-  (`agent::activity`) fait onduler ses couches et s'affiche en haut du canvas
-  (`Autotune down_proj L11–L14…`). Sans mouvement (`--no-motion`) l'image est fixe.
+- **Layout** (`scene.rs`, computed in `Step` from role, layer and expert): in
+  Column, one row per layer, attention on the left, MLP on the right a third of a row
+  higher, the writers close to the residual stream in the center, embeddings and head on the stream; the
+  experts recede in depth. In Constellation, the same heights in rings rotated
+  from one layer to the next (helix). The vertical gap is at least two node diameters.
+- **Nodes**: halo, shaded body, lit face and highlight, color by role (cyan, indigo,
+  amber) and shape by role (diamond, circle, square); in Diff Δ, from coral to magenta according to
+  the relative gap (full at 10%). Depth of field: distant nodes recede toward the
+  background, more so in the helix.
+- **Edges**: a single mesh, each one a gradient from the color of its source to that of its
+  target, edge softened by one pixel; those of the selection thicker, the others dimmed.
+- **Agent**: the selection (`show_in_3d` or click) pulses and carries a card (id, σ1, erank,
+  κ); its edges and those of the layers of the tool in progress make beads flow from the
+  source to the target. The conversation's tool call without a result
+  (`agent::activity`) makes its layers ripple and is shown at the top of the canvas
+  (`Autotune down_proj L11–L14…`). Without motion (`--no-motion`) the image is still.
 
-### États : jamais la couleur seule
+### States: never color alone
 
-| État | Glyphe autour du nœud | Couleur | Mot (liste, infobulle, légende) |
+| State | Glyph around the node | Color | Word (list, tooltip, legend) |
 | --- | --- | --- | --- |
-| `pending` | anneau pointillé (6 points) | gris | en attente |
-| `running` | carré | cyan | en cours |
-| `done` | anneau et coche | vert | terminé |
-| `failed` | anneau épais et croix | rouge | échoué |
+| `pending` | dotted ring (6 dots) | gray | pending |
+| `running` | square | cyan | running |
+| `done` | ring and check mark | green | done |
+| `failed` | thick ring and cross | red | failed |
 
-La légende (en bas à droite) répète glyphe, mot et compte de chaque état. La liste des
-couches écrit l'état en toutes lettres à côté du nœud, l'infobulle (« run : terminé ·
-max_abs_delta 1.2e-2 ») et l'inspecteur aussi. Les nœuds qu'un run n'a pas atteints sont
-atténués.
+The legend (bottom right) repeats glyph, word and count of each state. The layer list
+writes the state in words next to the node, and so do the tooltip (`done · max_abs_delta 1.250e-2`) and the
+inspector. Nodes that a run has not reached ("outside the run") are dimmed.
 
-### Surcouches par type de job
+### Overlays by job type
 
-Le type vient de la commande `job_started` (`surgeon_apply` dans le studio, `apply` ou
-`bench eval` avec `surgeon --events`).
+The type comes from the `job_started` command (`surgeon_apply` in the studio, `apply` or
+`bench eval` with `surgeon --events`).
 
-| Type | Ce que montrent les nœuds | Couleur de remplissage |
+| Type | What the nodes show | Fill color |
 | --- | --- | --- |
-| `graph` | matrices analysées (`done` par matrice) | rôle |
-| `apply` (sur copie) | tenseurs décalés | `max_abs_delta` (le plus grand \|ΔW\| du tenseur), échelle et palette du rapport (`color_scale`, `palette`, celles des arêtes exportées) |
-| `extract` | rien par nœud (avancement par jeu de prompts dans `Projets`) | rôle |
-| `bench`, `eval`, `pipeline` | hors graphe : prompts, questions, étapes (comptés « hors de ce graphe ») | rôle |
+| `graph` | analyzed matrices (`done` per matrix) | role |
+| `apply` (on a copy) | shifted tensors | `max_abs_delta` (the largest \|ΔW\| of the tensor), scale and palette of the report (`color_scale`, `palette`, those of the exported edges) |
+| `extract` | nothing per node (progress per prompt set in `Projects`) | role |
+| `bench`, `eval`, `pipeline` | outside the graph: prompts, questions, steps (counted "outside this graph") | role |
 
-`max_abs_delta` par tenseur est émis par le moteur depuis cette version (`ProgressEvent::Shift`
-porte `max_abs_delta`, `events::from_progress` en fait un `metric`). La plage min – max est
-affichée en haut à gauche.
+`max_abs_delta` per tensor is emitted by the engine since this version (`ProgressEvent::Shift`
+carries `max_abs_delta`, `events::from_progress` turns it into a `metric`). The min – max range is
+shown at the top left.
 
-## 2. Rejeu
+## 2. Replay
 
-- Depuis `Projets`, run suivi : `3D` (les nœuds atteints), `Diff Δ` (la même vue en mode Δ),
-  `Inspecteur` (le dernier nœud atteint, inspecteur ouvert). Un run terminé est rejoué
-  depuis son fichier, un run en cours est suivi en direct. Le graphe écrit par le run
-  (`out/graph.json`, sinon `out/graph.ndjson`) est ouvert s'il existe ; sinon le run se
-  dessine sur le graphe déjà ouvert.
-- En ligne de commande : `surgeon-gui graph.json --replay runs/<id>/events.ndjson`.
-- La barre du bas : `|<` début, `<` ligne précédente, `lecture` / `pause`, `>` ligne
-  suivante, `>|` fin, curseur sur les lignes, vitesse (×0.25 à ×64, en temps du run par
-  seconde réelle), position `ligne k/N · t/T s`, `×` ferme le rejeu.
-- Le rejeu s'ouvre à la fin (le résultat d'abord). `lecture` depuis la fin repart du début.
-  La lecture suit `t_ms` des lignes : une ligne s'applique quand l'horloge du rejeu l'atteint.
-- La position `k` montre le repli des `k` premières lignes, dans un sens comme dans l'autre.
+- From `Projects`, followed run: `3D` (the reached nodes), `Diff Δ` (the same view in Δ mode),
+  `Inspector` (the last reached node, inspector open). A finished run is replayed
+  from its file, a running run is followed live. The graph written by the run
+  (`out/graph.json`, otherwise `out/graph.ndjson`) is opened if it exists; otherwise the run
+  is drawn on the graph that is already open.
+- On the command line: `surgeon-gui graph.json --replay runs/<id>/events.ndjson`.
+- The bottom bar: `|<` start, `<` previous line, `play` / `pause`, `>` next
+  line, `>|` end, slider over the lines, speed (×0.25 to ×64, in run time per
+  real second), position `line k/N · t/T s`, `×` closes the replay.
+- The replay opens at the end (the result first). `play` from the end restarts from the beginning.
+  Playback follows `t_ms` of the lines: a line is applied when the replay clock reaches it.
+- The position `k` shows the fold of the first `k` lines, in either direction.
 
-## 3. Inspecteur et clavier
+## 3. Inspector and keyboard
 
-- L'inspecteur donne l'identité complète du tenseur : nom, forme, dtype, rôle, couche,
-  expert (MoE), octets, id. Avec un run sur la vue, une section `RUN` ajoute la commande,
-  l'état du nœud et chaque métrique que le run a envoyée pour lui (par id ou par nom de
-  tenseur).
-- Liste des couches : `↓` / `↑` passent au nœud suivant / précédent dans l'ordre affiché
-  (filtres compris), en ouvrant sa couche et en le faisant défiler à l'écran ; `Échap`
-  désélectionne. Inactif pendant la saisie dans un champ. `R` recentre la caméra.
-- Les boutons des barres sont atteignables par `Tab` (egui).
+- The inspector gives the full identity of the tensor: name, shape, dtype, role, layer,
+  expert (MoE), bytes, id. With a run on the view, a `RUN` section adds the command,
+  the node state and each metric the run sent for it (by id or by tensor
+  name).
+- Layer list: `↓` / `↑` go to the next / previous node in the displayed order
+  (filters included), opening its layer and scrolling it into view; `Esc`
+  deselects. Inactive while typing in a field. `R` recenters the camera.
+- The buttons of the bars are reachable with `Tab` (egui).
 
-## 4. Lanceur d'analyses
+## 4. Analysis launcher
 
-- **Formulaires** : un par outil MCP du moteur, générés depuis son `inputSchema` (test
-  `every_form_is_its_engine_schema` : mêmes champs, mêmes requis, mêmes choix).
-- **Estimer** : lance le mode aperçu de l'outil comme un run ordinaire (historique, journal,
-  annulation) :
+- **Forms**: one per engine MCP tool, generated from its `inputSchema` (test
+  `every_form_is_its_engine_schema`: same fields, same required ones, same choices).
+- **Estimate**: runs the tool's preview mode as an ordinary run (history, journal,
+  cancellation):
 
-  | Outil | Aperçu | Lu dans l'enveloppe |
+  | Tool | Preview | Read in the envelope |
   | --- | --- | --- |
   | `surgeon_graph` | `estimate: true` | `estimated_seconds`, `bytes_read` |
-  | `surgeon_apply` | `dry_run: true` | GGUF : `preflight.estimated_seconds`, `work_bytes` |
-  | `surgeon_lora` | `dry_run: true` | (validation seule, pas de durée) |
-  | `surgeon_pipeline` | `action: plan` | `estimated_secs`, `disk.total_bytes`, avertissements |
+  | `surgeon_apply` | `dry_run: true` | GGUF: `preflight.estimated_seconds`, `work_bytes` |
+  | `surgeon_lora` | `dry_run: true` | (validation only, no duration) |
+  | `surgeon_pipeline` | `action: plan` | `estimated_secs`, `disk.total_bytes`, warnings |
 
-  Les aperçus de graphe, d'apply et de LoRA n'écrivent aucun modèle et passent dans la voie
-  légère (à côté d'un job lourd) ; le `plan` de pipeline reste lourd, il peut calibrer.
-- **Contrôle de budget avant lancement** : sans `durée max`, rien n'est exigé. Avec une
-  `durée max` et un outil qui a un aperçu, `Mettre en file` exige l'estimation de ces
-  paramètres exacts (changer un champ la périme) et refuse un run dont l'estimation dépasse
-  le budget. Une estimation sans durée (non calibrée) ne bloque pas : le budget arrête
-  toujours le run quand il est atteint ([STUDIO.md](STUDIO.md), « Budgets »).
-- **Jobs** : `Annuler` (en file ou en cours), `Reprendre` après un arrêt brutal, et le run
-  suivi s'ouvre dans la 3D, le Diff Δ ou l'Inspecteur (section 2).
+  The graph, apply and LoRA previews write no model and go through the light lane
+  (next to a heavy job); the pipeline `plan` stays heavy, it may calibrate.
+- **Budget check before launch**: without a max duration (`max_wall_time_secs`), nothing is required. With a
+  max duration and a tool that has a preview, queuing the job requires the estimate of these exact
+  parameters (changing a field makes it stale) and refuses a run whose estimate exceeds
+  the budget. An estimate without a duration (not calibrated) does not block: the budget
+  always stops the run when it is reached ([STUDIO.md](STUDIO.md), "Budgets").
+- **Jobs**: cancel (queued or running), resume after a hard stop, and the
+  followed run opens in 3D, Diff Δ or Inspector (section 2).
 
 ## 5. Performance
 
-Rendu `egui` + `glow` (OpenGL), sans changement de moteur de rendu. Le coût d'une frame
-reste plat sur les gros graphes :
+Rendering with `egui` + `glow` (OpenGL), without changing the rendering engine. The cost of a frame
+stays flat on large graphs:
 
-- **Élagage des arêtes** : `Step` trie ses arêtes une fois (structurelles d'abord, puis
-  |poids| décroissant, tri stable). La vue en dessine un préfixe : 4 000 arêtes, 1 200 au-delà
-  de 400 nœuds ; les arêtes structurelles et celles du nœud sélectionné sont toujours là.
-  Une arête de moins d'un demi-pixel n'est pas dessinée.
-- **Niveaux de détail** : le budget d'arêtes baisse avec le nombre de nœuds ; les rayons
-  suivent la profondeur (2,5 à 11 px) ; halo et reflet seulement au-dessus de 3,5 px ; les
-  repères de couche qui se chevauchent sont sautés ; les étiquettes de nœud ne sont dessinées
-  que pour la sélection et le survol.
-- **Tampons réutilisés** : projections, ordre de profondeur, cibles du picking et formes
-  vivent dans `viewport::Buffers` d'une frame à l'autre ; la couche du run (`live::Layer`)
-  est remplie en place.
-- **Mesure** : `cargo test --release -- --ignored frame_cost` (dans `crates/surgeon-gui`)
-  mesure le côté CPU d'une frame (mise en page egui et tessellation, sans l'envoi GPU) sur
-  600 nœuds et 2 390 arêtes avec une couche de run : 1,9 ms par frame (release) sur la
-  machine de développement, sous les 16,7 ms de 60 i/s.
-- **Mémoire bornée en direct** : le canal tient 1 024 lignes, la vue garde une entrée par
-  nœud et par (nœud, métrique) et 500 lignes de journal (test sur 200 000 événements).
+- **Edge pruning**: `Step` sorts its edges once (structural first, then
+  decreasing |weight|, stable sort). The view draws a prefix of them: 4,000 edges, 1,200 beyond
+  400 nodes; the structural edges and those of the selected node are always there.
+  An edge under half a pixel is not drawn.
+- **Levels of detail**: the edge budget decreases with the number of nodes; radii
+  follow depth (2.5 to 11 px); halo and highlight only above 3.5 px; overlapping
+  layer markers are skipped; node labels are drawn
+  only for the selection and the hover.
+- **Reused buffers**: projections, depth order, picking targets and shapes
+  live in `viewport::Buffers` from one frame to the next; the run layer (`live::Layer`)
+  is filled in place.
+- **Measurement**: `cargo test --release -- --ignored frame_cost` (in `crates/surgeon-gui`)
+  measures the CPU side of a frame (egui layout and tessellation, without the GPU submission) on
+  600 nodes and 2,390 edges with a run layer: 1.9 ms per frame (release) on the
+  development machine, under the 16.7 ms of 60 fps.
+- **Bounded memory live**: the channel holds 1,024 lines, the view keeps one entry per
+  node and per (node, metric) and 500 journal lines (test on 200,000 events).
 
-## 6. Tests (sans GPU)
+## 6. Tests (no GPU)
 
-| Sujet | Test |
+| Subject | Test |
 | --- | --- |
-| Réduction : ordre, doublons, perte | `live::duplicates_reordering_and_losses_never_move_a_node_back` |
-| Rejeu : curseur dans les deux sens, lecture au temps du run | `live::the_cursor_shows_the_fold_of_the_lines_before_it_both_ways`, `live::playback_follows_stream_time_and_stops_at_the_end` |
-| Coalescence 60 Hz, contre-pression | `bus::the_window_folds_at_most_once_per_frame`, `bus::the_file_keeps_every_line_while_a_lagging_window_samples_progress` |
-| Charge haut débit, mémoire bornée | `live::a_high_rate_run_keeps_bounded_memory` |
-| Correspondance id / tenseur, surcouche apply, échelle de couleur | `live::the_layer_maps_states_and_deltas_onto_graph_nodes` |
-| Disposition et picking déterministes | `viewport::layouts_and_picking_are_deterministic` |
-| Glyphes distincts (pas seulement la couleur) | `viewport::every_state_has_its_own_glyph_and_label` |
-| Rendu hors écran : vide, 600 nœuds (budget d'arêtes), échec | `viewport::an_empty_graph_renders_its_frame_and_help`, `viewport::five_hundred_nodes_render_within_the_edge_budget`, `viewport::a_failed_run_reads_in_the_legend_and_the_glyphs` |
-| Navigation clavier | `app::arrow_keys_walk_the_shown_list_and_stop_at_its_ends` |
-| Formulaires == schémas | `forms::every_form_is_its_engine_schema` |
-| Estimation avant lancement, budget | `estimate::*`, `jobs::an_estimate_runs_beside_a_heavy_run_but_a_pipeline_plan_waits` |
-| Compatibilité `graph.json` / NDJSON / `events.ndjson` v1 | `source::*`, `live::the_v1_fixture_replays`, `tests/desktop.rs` (`--screen graph --replay`) |
+| Reduction: order, duplicates, loss | `live::duplicates_reordering_and_losses_never_move_a_node_back` |
+| Replay: cursor in both directions, playback at run time | `live::the_cursor_shows_the_fold_of_the_lines_before_it_both_ways`, `live::playback_follows_stream_time_and_stops_at_the_end` |
+| 60 Hz coalescing, back pressure | `bus::the_window_folds_at_most_once_per_frame`, `bus::the_file_keeps_every_line_while_a_lagging_window_samples_progress` |
+| High-rate load, bounded memory | `live::a_high_rate_run_keeps_bounded_memory` |
+| Id / tensor matching, apply overlay, color scale | `live::the_layer_maps_states_and_deltas_onto_graph_nodes` |
+| Deterministic layout and picking | `viewport::layouts_and_picking_are_deterministic` |
+| Distinct glyphs (not only color) | `viewport::every_state_has_its_own_glyph_and_label` |
+| Offscreen rendering: empty, 600 nodes (edge budget), failure | `viewport::an_empty_graph_renders_its_frame_and_help`, `viewport::five_hundred_nodes_render_within_the_edge_budget`, `viewport::a_failed_run_reads_in_the_legend_and_the_glyphs` |
+| Keyboard navigation | `app::arrow_keys_walk_the_shown_list_and_stop_at_its_ends` |
+| Forms == schemas | `forms::every_form_is_its_engine_schema` |
+| Estimate before launch, budget | `estimate::*`, `jobs::an_estimate_runs_beside_a_heavy_run_but_a_pipeline_plan_waits` |
+| Compatibility `graph.json` / NDJSON / `events.ndjson` v1 | `source::*`, `live::the_v1_fixture_replays`, `tests/desktop.rs` (`--screen graph --replay`) |
 
-## 7. Captures
+## 7. Screenshots
 
-Rendu hors écran (CPU, sans fenêtre ni GPU), depuis `crates/surgeon-gui` :
+Offscreen rendering (CPU, no window or GPU), from `crates/surgeon-gui`:
 
 ```bash
 cargo run --release -- --screenshot ../../docs/images/gui-3d-graph.png --screen graph \
@@ -177,21 +176,21 @@ cargo run --release -- --screenshot ../../docs/images/gui-3d-replay.png --screen
   --replay ../../docs/images/gui-3d-replay.ndjson tests/fixtures/qwen2-mini.ndjson
 ```
 
-`gui-3d-replay.ndjson` est un apply simulé sur ce graphe, écrit à la main au format v1 (six
-tenseurs terminés avec leur |ΔW|, un en cours, un en échec).
+`gui-3d-replay.ndjson` is a simulated apply on this graph, written by hand in v1 format (six
+finished tensors with their |ΔW|, one running, one failed).
 
-![Graphe qwen2-mini](images/gui-3d-graph.png)
+![qwen2-mini graph](images/gui-3d-graph.png)
 
-## 8. Écarts et limites
+## 8. Gaps and limits
 
-- **Flux de tokens de génération** : hors périmètre. `surgeon_eval` et `surgeon_bench`
-  publient l'avancement par prompt, pas les tokens générés.
-- **Énergie retirée** (`project_out`) et ‖ΔW‖ de Frobenius : non calculés par le moteur. La
-  surcouche d'apply montre le plus grand |ΔW| élémentaire par tenseur.
-- **États émis** : le moteur n'émet que `done` (et `max_abs_delta`) ; `pending`, `running`
-  et `failed` sont dessinés quand un producteur les envoie (protocole v1), ce que les tests
-  couvrent, mais aucun outil du moteur ne les envoie encore.
-- **Rejeu** : toutes les lignes sont gardées en mémoire et un retour en arrière rejoue depuis
-  le début ; prévu pour quelques centaines de milliers de lignes.
-- **Mesure de 60 i/s** : le côté CPU est mesuré ; l'envoi GPU et le pilote OpenGL ne le
-  sont pas (la frame réelle dépend de la carte).
+- **Generation token stream**: out of scope. `surgeon_eval` and `surgeon_bench`
+  publish progress per prompt, not the generated tokens.
+- **Energy removed** (`project_out`) and Frobenius ‖ΔW‖: not computed by the engine. The
+  apply overlay shows the largest element-wise |ΔW| per tensor.
+- **States emitted**: the engine only emits `done` (and `max_abs_delta`); `pending`, `running`
+  and `failed` are drawn when a producer sends them (protocol v1), which the tests
+  cover, but no engine tool sends them yet.
+- **Replay**: all lines are kept in memory and going backward replays from
+  the start; designed for a few hundred thousand lines.
+- **60 fps measurement**: the CPU side is measured; the GPU submission and the OpenGL driver are not
+  (the real frame depends on the card).

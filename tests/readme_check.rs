@@ -1,5 +1,7 @@
-//! Keeps both READMEs honest: every `surgeon <command>` and `--option` quoted in their shell
-//! blocks exists in the real CLI, relative links resolve, and both files cover the same commands.
+//! Keeps the READMEs and the guides they point to honest: every `surgeon <command>` and
+//! `--option` quoted in their shell blocks exists in the real CLI, relative links resolve, both
+//! READMEs mirror each other and stay short, `docs/CLI.md` has a card for every command and
+//! option, and `docs/MCP.md` names every MCP tool.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -8,6 +10,12 @@ use clap::CommandFactory;
 use weight_surgeon::cli::Cli;
 
 const SHELL_BLOCKS: [&str; 6] = ["bash", "sh", "shell", "console", "powershell", "pwsh"];
+/// The command reference moved out of the READMEs.
+const CLI_DOC: &str = "docs/CLI.md";
+/// The guides made of the former README sections; their commands and links are checked too.
+const GUIDES: [&str; 4] = [CLI_DOC, "docs/GUIDE.md", "docs/REFERENCE.md", "docs/FAQ.md"];
+/// A README is an entry point: the details live in docs/.
+const README_MAX_LINES: usize = 300;
 
 fn read(name: &str) -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(name)).unwrap()
@@ -130,7 +138,12 @@ fn check_readme(name: &str) -> BTreeSet<String> {
         if path.is_empty() || path.contains("://") || path.starts_with("mailto:") {
             continue;
         }
-        let resolved = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+        // Relative to the file that holds the link (docs/ for the guides).
+        let resolved = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(name)
+            .parent()
+            .unwrap()
+            .join(path);
         assert!(resolved.exists(), "{name}: broken relative link `{target}`");
     }
     assert!(
@@ -148,12 +161,16 @@ fn readme_commands_options_and_links_are_real() {
         english, french,
         "both READMEs must quote the same subcommands"
     );
+    let mut guides = BTreeSet::new();
+    for guide in GUIDES {
+        guides.extend(check_readme(guide));
+    }
     for command in [
         "check", "inspect", "extract", "apply", "eval", "tui", "mcp", "schema",
     ] {
         assert!(
-            english.contains(command),
-            "README.md never runs `surgeon {command}`"
+            guides.contains(command),
+            "no guide of {GUIDES:?} runs `surgeon {command}`"
         );
     }
     assert!(
@@ -213,7 +230,7 @@ fn nested_bench_commands_and_mcp_tool_count_are_checked() {
         )]
     );
 
-    let english = check_readme("README.md");
+    let reference = check_readme(CLI_DOC);
     for leaf in [
         "logits",
         "ppl",
@@ -223,8 +240,8 @@ fn nested_bench_commands_and_mcp_tool_count_are_checked() {
         "judge-eval",
     ] {
         assert!(
-            english.contains(&format!("bench {leaf}")),
-            "README.md never runs `surgeon bench {leaf}`"
+            reference.contains(&format!("bench {leaf}")),
+            "{CLI_DOC} never runs `surgeon bench {leaf}`"
         );
     }
 
@@ -488,23 +505,23 @@ fn both_readmes_cite_the_same_options_and_tools() {
     let (real, studio): (BTreeSet<String>, BTreeSet<String>) = tool_names()
         .into_iter()
         .partition(|n| n.starts_with("surgeon_"));
-    for name in READMES {
-        assert_eq!(
-            mentioned(name),
-            real,
-            "{name}: MCP tools cited vs tools/list"
-        );
-        let text = read(name);
-        for tool in &studio {
-            assert!(text.contains(&format!("`{tool}`")), "{name}: {tool}");
-        }
+    // The READMEs only count the tools; the MCP guide names each of them.
+    let name = "docs/MCP.md";
+    assert_eq!(
+        mentioned(name),
+        real,
+        "{name}: MCP tools cited vs tools/list"
+    );
+    let text = read(name);
+    for tool in &studio {
+        assert!(text.contains(&format!("`{tool}`")), "{name}: {tool}");
     }
 }
 
 #[test]
 fn every_command_and_option_is_documented_and_real() {
     let commands = real_commands();
-    for name in READMES {
+    for name in [CLI_DOC] {
         let markdown = read(name);
         let mut documented = BTreeSet::new();
         for (heading, body) in sections(&markdown) {
@@ -550,7 +567,17 @@ fn every_command_and_option_is_documented_and_real() {
 #[test]
 fn quoted_options_exist_somewhere_in_the_cli() {
     let mut known: BTreeSet<String> = real_commands().into_iter().flat_map(|(_, o)| o).collect();
-    known.extend(["--json", "--verbose", "--events", "--help", "--version"].map(String::from));
+    known.extend(
+        [
+            "--json",
+            "--verbose",
+            "--events",
+            "--lang",
+            "--help",
+            "--version",
+        ]
+        .map(String::from),
+    );
     // Options of other tools quoted on purpose: Claude Code, cargo, llama-perplexity,
     // llama-server (its whitelisted flags).
     let foreign = [
@@ -573,7 +600,7 @@ fn quoted_options_exist_somewhere_in_the_cli() {
         "--list-devices",
         "--mlock",
     ];
-    for name in READMES {
+    for name in READMES.into_iter().chain(GUIDES) {
         for line in prose(&read(name)) {
             for token in line.split('`').skip(1).step_by(2) {
                 for word in token.split_whitespace() {
@@ -598,6 +625,11 @@ fn readmes_are_clean() {
     let license_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("LICENSE");
     for name in READMES {
         let markdown = read(name);
+        let lines = markdown.lines().count();
+        assert!(
+            lines < README_MAX_LINES,
+            "{name}: {lines} lines, the details belong in docs/"
+        );
         blocks(&markdown); // panics on an unclosed fence
         let fences = markdown
             .lines()

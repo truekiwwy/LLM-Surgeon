@@ -1,72 +1,74 @@
-# GPU AMD sous Windows : hipfire (WSL2) ou llama-server Vulkan
+# AMD GPU on Windows: hipfire (WSL2) or llama-server Vulkan
 
-Évaluation du 2026-11-20, branche `feat/amd-rx7600xt-pipeline`. But : mesurer une copie de travail
-patchée sur le GPU d'une machine Windows. Machine de référence : Intel Core i5-12400F, AMD Radeon
-RX 7600 XT (16 Go, RDNA 3, gfx1102), Windows 11, pilote Adrenalin. Ce document compare deux voies
-et recommande ; la voie B n'est pas implémentée ici.
+Evaluation of 2026-11-20, branch `feat/amd-rx7600xt-pipeline`. Goal: measure a patched working
+copy on the GPU of a Windows machine. Reference machine: Intel Core i5-12400F, AMD Radeon
+RX 7600 XT (16 GB, RDNA 3, gfx1102), Windows 11, Adrenalin driver. This document compares two
+routes and makes a recommendation; route B is not implemented here.
 
-## Les deux voies
+## The two routes
 
-**Voie A : hipfire sous WSL2, copie requantifiée.** Ubuntu 24.04 dans WSL2, ROCm 7.2.1,
-librocdxg 1.2.2, hipfire 0.4.6 en démon. Le démon ne lit jamais le dossier SafeTensors : il sert le
-fichier quantifié enregistré sous un nom. Cette branche ajoute la requantification
-(`hipfire_requantize = "auto"`, défaut, ou `--hipfire-requantize`) : SHA-256 des `*.safetensors`,
-`hipfire quantize --format q8f16 --register ws-<copie>-<sha8>`, `.hipfire-alias.json` dans la
-copie, puis mesure sous cet alias tant que le hash ne bouge pas ([BACKENDS.md](BACKENDS.md),
-section 7).
+**Route A: hipfire under WSL2, requantized copy.** Ubuntu 24.04 in WSL2, ROCm 7.2.1,
+librocdxg 1.2.2, hipfire 0.4.6 as a daemon. The daemon never reads the SafeTensors folder: it
+serves the quantized file registered under a name. This branch adds requantization
+(`hipfire_requantize = "auto"`, the default, or `--hipfire-requantize`): SHA-256 of the
+`*.safetensors`, `hipfire quantize --format q8f16 --register ws-<copy>-<sha8>`,
+`.hipfire-alias.json` in the copy, then measurement under that alias as long as the hash does not
+change ([BACKENDS.md](BACKENDS.md), section 7).
 
-**Voie B : llama-server Vulkan natif, GGUF converti en Rust.** `--backend llama-server` existe
-déjà : `surgeon` convertit le dossier SafeTensors en GGUF temporaire f16 (ou f32) avec son propre
-convertisseur (`src/eval/safetensors_gguf.rs`, sans Python), démarre `llama-server -ngl 99` (build
-`win-vulkan-x64` de llama.cpp) le temps du bench, puis l'arrête et supprime le GGUF.
+**Route B: native llama-server Vulkan, GGUF converted in Rust.** `--backend llama-server` already
+exists: `surgeon` converts the SafeTensors folder to a temporary f16 (or f32) GGUF with its own
+converter (`src/eval/safetensors_gguf.rs`, no Python), starts `llama-server -ngl 99` (the
+`win-vulkan-x64` build of llama.cpp) for the duration of the bench, then stops it and deletes the
+GGUF.
 
-## Pourquoi `detect.rs` n'en recommande qu'une
+## Why `detect.rs` recommends only one
 
-`recommend()` (`src/backend/detect.rs:165`) n'a que trois issues : `hipfire` (GPU AMD dont le
-démon répond), `mistralrs` (installé), `native`. llama.cpp n'est ni cherché ni recommandé ;
-`--backend llama-server` reste utilisable à la main ([BACKENDS.md](BACKENDS.md), section 4).
-C'est une règle de produit posée par le commit `9c463e5` (« Rust engines only », en tête du
-module), pas un défaut constaté de la voie Vulkan : la section 11 de la validation la mesure
-26 fois plus rapide que le CPU, avec la même exactitude. Ce qui la tient à l'écart en pratique :
+`recommend()` (`src/backend/detect.rs:193`) has only three outcomes: `hipfire` (AMD GPU whose
+daemon answers), `mistralrs` (installed), `native`. llama.cpp is neither searched for nor
+recommended; `--backend llama-server` stays usable by hand ([BACKENDS.md](BACKENDS.md),
+section 4). This is a product rule set by commit `9c463e5` ("Rust engines only", at the top of
+the module), not a defect found in the Vulkan route: section 11 of the validation measures it
+26 times faster than the CPU, with the same accuracy. What keeps it aside in practice:
 
-- `llama-server` est un binaire C++ externe que la sonde ne cherche pas et que `surgeon-gui`
-  n'installe pas (dossier à donner par `LLAMA_CPP_DIR` ou `llama_cpp_dir`) ;
-- le convertisseur Rust couvre Qwen2, Llama 2 et 3, Mistral, Gemma, Gemma 2 et Phi-3, pas Qwen3
-  (que le moteur natif lit) ;
-- il n'écrit que du f16 ou du f32 : aucune quantification en Rust pur.
+- `llama-server` is an external C++ binary that the probe does not search for and that
+  `surgeon-gui` does not install (the folder must be given by `LLAMA_CPP_DIR` or `llama_cpp_dir`);
+- the Rust converter covers Qwen2, Llama 2 and 3, Mistral, Gemma, Gemma 2 and Phi-3, not Qwen3
+  (which the native engine reads);
+- it writes only f16 or f32: there is no quantization in pure Rust.
 
-## Comparaison
+## Comparison
 
-| Critère | Voie A : hipfire (WSL2) | Voie B : llama-server Vulkan |
+| Criterion | Route A: hipfire (WSL2) | Route B: llama-server Vulkan |
 | --- | --- | --- |
-| Préparer une copie patchée | SHA-256 (environ 1 à 2 s par Go ici) puis `hipfire quantize` q8f16. Pour Qwen2.5-0.5B (630 M paramètres, 1,26 Go lus depuis `/mnt/c`, 678 Mo écrits), la commande entière (deux hachages, quantification, première requête) a pris 29 s. Une fois par état des poids : l'alias est réutilisé tant que le hash ne change pas. | Conversion f16 en Rust : environ 1 s pour Qwen2.5-0.5B (section 11). Refaite à chaque bench et à chaque mesure d'un pipeline (fichier temporaire), plus le démarrage du serveur. |
-| Entre le patch et la mesure | Poids en 8 bits (q8f16). MQ4 changeait déjà des réponses (17 + 25 donnait 32) : une étape de quantification sépare ce qui est mesuré de ce qui a été patché. | f16 depuis bf16 : 29 extraits sur 30 identiques au CPU, l'item restant aboutit à la même réponse (section 11). |
-| Débit mesuré | 110 à 200 tok/s en décodage dans le log du démon (requêtes de 2 à 119 tokens, `--spec ngram`, modèle d'origine). Aucun bench complet de 30 questions : le démon avait perdu le GPU (ligne suivante). | 30 questions GSM8K, 256 tokens : 38,9 s en `--batch-size 1`, 16,9 s en `--batch-size 6` (section 11) ; job pipeline de 2 candidats en 316 s (section 12). |
-| Stabilité des pilotes | gfx1102 est hors de la matrice de librocdxg 1.2 : ligne `0x7480,11,0,2` dans `dids.conf`, `LD_PRELOAD` contre un SIGSEGV à la sortie, `--spec ngram` contre une route Qwen2 qui répond 500. hipfire se dit « non testé sur GPU » sous Windows et WSL2. Constaté le 2026-11-20 : après 1 j 16 h de fonctionnement, le démon voit `0 MB free / 0 MB total`, tout chargement échoue (`hipMalloc: out of memory`, `[CpuWait] fail 1`) jusqu'à son redémarrage. | Vulkan d'Adrenalin, sans contournement : 4 runs identiques, 80 à 88 % de calcul GPU, jamais de repli CPU (section 11). Un serveur par bench, arrêté à la fin : rien ne vit assez longtemps pour se dégrader. |
-| VRAM (16 Go) | q8f16 : environ 1,07 octet par paramètre, donc des modèles jusqu'à 12 ou 13 milliards de paramètres environ avec le contexte (estimation, non mesurée). Un modèle chargé à la fois (le précédent est déchargé avant). Sous WSL, KV en mode `legacy` (le VMM n'est pas certifié par hipfire sous ROCDXG). | f16 : 2 octets par paramètre, donc environ 6 milliards au plus avec le contexte : Qwen2.5-7B (15,2 Go en f16) ne tient pas. f32 divise encore par deux. La VRAM est rendue à l'arrêt du serveur. |
-| Disque | Chaque alias est un fichier q8f16 complet dans le disque virtuel de WSL, qui ne rétrécit pas tout seul ; rien n'est supprimé automatiquement (`hipfire rm`). | GGUF temporaire supprimé à la fin (0 restant après un pipeline, section 12). |
-| Installation | WSL2, Ubuntu, ROCm (plusieurs Go), librocdxg, Rust, compilation de hipfire ; le catalogue des alias doit être celui de l'utilisateur qui lance le démon. | Une archive llama.cpp `win-vulkan-x64` décompressée, `LLAMA_CPP_DIR`. |
-| Requête | `/v1/chat/completions` seulement : tours du gabarit renvoyés en messages, gabarit de hipfire, glouton imposé, aucune graine documentée. | `/completion` avec le prompt brut du bench, sa graine et ses réglages d'échantillonnage. |
+| Preparing a patched copy | SHA-256 (about 1 to 2 s per GB here) then `hipfire quantize` q8f16. For Qwen2.5-0.5B (630 M parameters, 1.26 GB read from `/mnt/c`, 678 MB written), the whole command (two hashes, quantization, first request) took 29 s. Once per state of the weights: the alias is reused as long as the hash does not change. | f16 conversion in Rust: about 1 s for Qwen2.5-0.5B (section 11). Redone at every bench and at every measurement of a pipeline (temporary file), plus the server start. |
+| Between the patch and the measurement | 8-bit weights (q8f16). MQ4 already changed some answers (17 + 25 gave 32): a quantization step separates what is measured from what was patched. | f16 from bf16: 29 extracts out of 30 identical to the CPU, the remaining item reaches the same answer (section 11). |
+| Measured throughput | 110 to 200 tok/s decoding in the daemon log (requests of 2 to 119 tokens, `--spec ngram`, original model). No complete bench of 30 questions: the daemon had lost the GPU (next row). | 30 GSM8K questions, 256 tokens: 38.9 s with `--batch-size 1`, 16.9 s with `--batch-size 6` (section 11); pipeline job of 2 candidates in 316 s (section 12). |
+| Driver stability | gfx1102 is outside the librocdxg 1.2 matrix: line `0x7480,11,0,2` in `dids.conf`, `LD_PRELOAD` against a SIGSEGV at exit, `--spec ngram` against a Qwen2 route that answers 500. hipfire describes itself as "untested on GPU" under Windows and WSL2. Observed on 2026-11-20: after 1 d 16 h of uptime, the daemon sees `0 MB free / 0 MB total`, and every load fails (`hipMalloc: out of memory`, `[CpuWait] fail 1`) until it is restarted. | Adrenalin's Vulkan, no workaround: 4 identical runs, 80 to 88% GPU compute, never a CPU fallback (section 11). One server per bench, stopped at the end: nothing lives long enough to degrade. |
+| VRAM (16 GB) | q8f16: about 1.07 bytes per parameter, so models up to about 12 or 13 billion parameters with context (estimate, not measured). One model loaded at a time (the previous one is unloaded first). Under WSL, KV in `legacy` mode (VMM is not certified by hipfire under ROCDXG). | f16: 2 bytes per parameter, so about 6 billion at most with context: Qwen2.5-7B (15.2 GB in f16) does not fit. f32 halves that again. VRAM is returned when the server stops. |
+| Disk | Each alias is a complete q8f16 file in the WSL virtual disk, which does not shrink by itself; nothing is deleted automatically (`hipfire rm`). | Temporary GGUF deleted at the end (0 left after a pipeline, section 12). |
+| Installation | WSL2, Ubuntu, ROCm (several GB), librocdxg, Rust, building hipfire; the alias catalog must be the one of the user who runs the daemon. | An unpacked `win-vulkan-x64` llama.cpp archive, `LLAMA_CPP_DIR`. |
+| Request | `/v1/chat/completions` only: the turns of the template are sent back as messages, hipfire's template, greedy forced, no documented seed. | `/completion` with the bench's raw prompt, its seed and its sampling settings. |
 
-## Recommandation
+## Recommendation
 
-**Voie B par défaut pour mesurer des copies de travail sur cette machine, voie A en complément.**
+**Route B by default to measure working copies on this machine, route A as a complement.**
 
-1. **Comparer une copie à son original : llama-server Vulkan.** Rien ne s'intercale entre le patch
-   et la mesure : du f16, pas de quantification 8 bits. La préparation coûte environ une seconde
-   par mesure, contre une requantification par état des poids. La pile pilote est celle que
-   Windows supporte. Les mesures de référence (sections 11 et 12) sont faites avec. Le démon hipfire
-   s'est en revanche dégradé en cours de session, ce qu'un serveur par bench évite.
-2. **Lever la règle « moteurs Rust seulement » pour un cas précis** de `recommend()` : machine AMD
-   sous Windows, démon hipfire injoignable, `llama-server --list-devices` qui annonce un
-   périphérique `Vulkan`. Recommander alors `llama-server` plutôt que `native`. `list_devices`
-   et `parse_devices` existent déjà dans `detect.rs`. À faire dans une branche dédiée.
-3. **Garder hipfire pour ce que Vulkan f16 ne peut pas faire** : un modèle de plus de 6 milliards
-   de paramètres environ, qui ne tient en VRAM que quantifié. La requantification par alias de
-   cette branche en est le prérequis. Avant un long bench, redémarrer le démon
-   (`start-hipfire.ps1`) et vérifier `/health`, puis comparer son débit à celui de Vulkan sur les
-   mêmes 30 questions, mesure que cette évaluation n'a pas pu faire.
+1. **Compare a copy with its original: llama-server Vulkan.** Nothing sits between the patch and
+   the measurement: f16, no 8-bit quantization. Preparation costs about one second per
+   measurement, against one requantization per state of the weights. The driver stack is the one
+   Windows supports. The reference measurements (sections 11 and 12) were made with it. The
+   hipfire daemon, on the other hand, degraded during the session, which one server per bench
+   avoids.
+2. **Lift the "Rust engines only" rule for one specific case** of `recommend()`: AMD machine
+   under Windows, hipfire daemon unreachable, `llama-server --list-devices` reporting a `Vulkan`
+   device. Then recommend `llama-server` rather than `native`. `list_devices` and `parse_devices`
+   already exist in `detect.rs`. To be done in a dedicated branch.
+3. **Keep hipfire for what Vulkan f16 cannot do**: a model of more than about 6 billion
+   parameters, which fits in VRAM only when quantized. The alias requantization of this branch
+   is its prerequisite. Before a long bench, restart the daemon (`start-hipfire.ps1`) and check
+   `/health`, then compare its throughput with Vulkan's on the same 30 questions, a measurement
+   this evaluation could not make.
 
-À revoir si : gfx1102 entre dans la matrice de librocdxg, ROCm 7.13 ou plus récent remplace les
-réglages DXG, hipfire corrige sa route Qwen2 en HTTP, ou une quantification Q8_0 arrive dans le
-convertisseur Rust (la voie B ouvrirait alors les modèles de 7 à 13 milliards).
+Review if: gfx1102 enters the librocdxg matrix, ROCm 7.13 or newer replaces the DXG settings,
+hipfire fixes its Qwen2 route over HTTP, or a Q8_0 quantization lands in the Rust converter
+(route B would then open the 7 to 13 billion models).

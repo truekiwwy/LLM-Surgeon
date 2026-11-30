@@ -1,114 +1,114 @@
-# surgeon : serveur MCP
+# surgeon: MCP server
 
-`surgeon mcp` est l'**extension agent (MCP)** du Surgery Engine : il rend le moteur de
-chirurgie de poids appelable par un agent IA, avec des outils typés, via le Model Context
-Protocol, en JSON-RPC 2.0 sur stdio (un message par ligne). stdout ne transporte que le
-protocole ; les journaux partent sur stderr, sans couleur. Le vocabulaire (Surgery Engine,
-CLI front-end, extension agent, extension points) est défini dans
+`surgeon mcp` is the **agent extension (MCP)** of the Surgery Engine: it makes the weight
+surgery engine callable by an AI agent, with typed tools, through the Model Context
+Protocol, as JSON-RPC 2.0 over stdio (one message per line). stdout carries only the
+protocol; logs go to stderr, without colour. The vocabulary (Surgery Engine,
+CLI front-end, agent extension, extension points) is defined in
 [docs/ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Lancement
+## Launch
 
 ```bash
-surgeon mcp --allow-dir /chemin/vers/modeles
-surgeon mcp --allow-dir /modeles --allow-dir /directions --read-only
-surgeon mcp --allow-dir /projet --allow-read /modeles/origine
+surgeon mcp --allow-dir /path/to/models
+surgeon mcp --allow-dir /models --allow-dir /directions --read-only
+surgeon mcp --allow-dir /project --allow-read /models/origin
 ```
 
-| Option | Effet |
+| Option | Effect |
 | --- | --- |
-| `--allow-dir <dossier>` | Dossier autorisé, répétable. Défaut : `$SURGEON_MCP_ALLOW_DIRS` (séparateur du système : `;` sous Windows, `:` ailleurs), sinon le dossier courant. |
-| `--allow-read <chemin>` | Dossier ou fichier lisible mais jamais écrit (le modèle d'origine), répétable. Les chemins que les outils d'analyse et de mesure lisent y sont acceptés : `model` de `surgeon_check`, `surgeon_inspect`, `surgeon_eval`, `surgeon_extract`, `surgeon_causal_trace`, `surgeon_autotune`, `surgeon_graph` ; `baseline` et `vector` de `surgeon_graph` ; les modèles, jeux, textes, `responses`, `labels` et `baseline_model` de `surgeon_bench` ; `from_origin`, `backup` et `backup_dir` de `surgeon_restore` ; `ablate` et `keep` de `surgeon_compose` ; `base` et `tuned` de `surgeon_diff`, `base`, `patched`, `delta`, `lora` et `adapter_config` de `surgeon_lora` ; `refusal_prompts` et `retention_dataset` de `surgeon_autotune` ; `vectors`, `target.dataset` et `drift.dataset` de `surgeon_sweep` ; les fichiers de prompts, d'étiquettes et `arch_spec`. Tout chemin écrit ou exécuté (`out`, `out_dir`, `cache_dir`, `export_gguf`, `backup_dir` de `surgeon_apply`, `judge_cache`, `llama_cpp_dir`), le `model` de `surgeon_restore`, de `surgeon_checkpoint` et de `surgeon_sweep`, tout `surgeon_apply`, les écritures de `surgeon_diff` et `surgeon_lora` (`out`, le `model` et le `backup_dir` d'un `merge`) et `surgeon_pipeline` restent limités à `--allow-dir` (`error.kind = "path_not_allowed"`, message « dossier en lecture seule »). |
-| `--read-only` | Refuse `surgeon_apply` (sauf `dry_run`), `surgeon_restore`, `surgeon_compose`, l'action `write` de `surgeon_files`, `surgeon_extract`, `export_gguf`, `surgeon_bench` en modes `dump` et `judge_sample` (et `judge_eval` avec `out`), `surgeon_autotune` avec `out`, `surgeon_diff`, `surgeon_lora` (les deux modes), `surgeon_graph` avec `out_dir` ou `cache_dir` et les actions `start`, `cancel`, `promote_patch` de `surgeon_pipeline`, les actions `create` et `restore` de `surgeon_checkpoint` et `surgeon_sweep` (`error.kind = "read_only"`) ; `surgeon_autotune` sans `out`, `surgeon_graph` sans sortie, `surgeon_causal_trace` et `surgeon_checkpoint` `list` restent permis. |
-| `--allow-no-backup` | Respecte `backup: false` dans un patch. Sans cette option, la sauvegarde est imposée. |
+| `--allow-dir <folder>` | Allowed folder, repeatable. Default: `$SURGEON_MCP_ALLOW_DIRS` (system separator: `;` on Windows, `:` elsewhere), otherwise the current folder. |
+| `--allow-read <path>` | Folder or file that can be read but never written (the origin model), repeatable. The paths that the analysis and measurement tools read are accepted there: `model` of `surgeon_check`, `surgeon_inspect`, `surgeon_eval`, `surgeon_extract`, `surgeon_causal_trace`, `surgeon_autotune`, `surgeon_graph`; `baseline` and `vector` of `surgeon_graph`; the models, datasets, texts, `responses`, `labels` and `baseline_model` of `surgeon_bench`; `from_origin`, `backup` and `backup_dir` of `surgeon_restore`; `ablate` and `keep` of `surgeon_compose`; `base` and `tuned` of `surgeon_diff`, `base`, `patched`, `delta`, `lora` and `adapter_config` of `surgeon_lora`; `refusal_prompts` and `retention_dataset` of `surgeon_autotune`; `vectors`, `target.dataset` and `drift.dataset` of `surgeon_sweep`; prompt files, label files and `arch_spec`. Any path that is written or executed (`out`, `out_dir`, `cache_dir`, `export_gguf`, `backup_dir` of `surgeon_apply`, `judge_cache`, `llama_cpp_dir`), the `model` of `surgeon_restore`, `surgeon_checkpoint` and `surgeon_sweep`, all of `surgeon_apply`, the writes of `surgeon_diff` and `surgeon_lora` (`out`, the `model` and the `backup_dir` of a `merge`) and `surgeon_pipeline` stay limited to `--allow-dir` (`error.kind = "path_not_allowed"`, message "read-only folder"). |
+| `--read-only` | Refuses `surgeon_apply` (except `dry_run`), `surgeon_restore`, `surgeon_compose`, the `write` action of `surgeon_files`, `surgeon_extract`, `export_gguf`, `surgeon_bench` in `dump` and `judge_sample` modes (and `judge_eval` with `out`), `surgeon_autotune` with `out`, `surgeon_diff`, `surgeon_lora` (both modes), `surgeon_graph` with `out_dir` or `cache_dir` and the `start`, `cancel`, `promote_patch` actions of `surgeon_pipeline`, the `create` and `restore` actions of `surgeon_checkpoint` and `surgeon_sweep` (`error.kind = "read_only"`); `surgeon_autotune` without `out`, `surgeon_graph` without output, `surgeon_causal_trace` and `surgeon_checkpoint` `list` remain allowed. |
+| `--allow-no-backup` | Honours `backup: false` in a patch. Without this option, the backup is enforced. |
 
-`$LLAMA_CPP_DIR`, défini par l'opérateur, sert de dossier llama.cpp par défaut pour
-`surgeon_eval` et `surgeon_bench` (modes `ppl` et `eval`).
+`$LLAMA_CPP_DIR`, set by the operator, is the default llama.cpp folder for
+`surgeon_eval` and `surgeon_bench` (`ppl` and `eval` modes).
 
-**Cache de poids.** `surgeon mcp` garde en mémoire les tenseurs que le moteur CPU natif a
-chargés (`surgeon_extract`, `surgeon_causal_trace`, `surgeon_bench` en natif, `surgeon_autotune`...)
-pour le dernier modèle et le dernier dtype, avec pour clé les fichiers de shards, leur SHA-256 et
-le dtype. Chaque appel vérifie les fichiers (taille, date de modification ; le SHA-256 est recalculé
-s'ils ont changé). Un autre modèle ou un autre dtype libère le précédent avant le chargement : un
-seul modèle en RAM à la fois. Le cache n'est plus vidé d'office après `surgeon_apply`,
-`surgeon_restore`, `surgeon_checkpoint`, `surgeon_sweep`, `surgeon_lora`, `surgeon_pipeline` et
-`surgeon_workspace` : les fichiers du modèle en cache sont alors hachés de nouveau (SHA-256, la
-date de modification n'est pas crue, car une écriture par projection mémoire peut la laisser
-inchangée). Le cache est gardé seulement si les octets sont identiques (`dry_run`, rollback, un
-sweep qui finit sur sa base), abandonné sinon. `surgeon_sweep` revérifie aussi après chaque point
-appliqué, pour qu'un point ne soit jamais mesuré sur des poids périmés, et sa mesure de base
-réutilise le cache quand le modèle y est déjà.
-Le budget de RAM du choix du dtype compte les octets en cache comme disponibles. Les commandes
-CLI ponctuelles ne sont pas concernées.
+**Weight cache.** `surgeon mcp` keeps in memory the tensors that the native CPU engine has
+loaded (`surgeon_extract`, `surgeon_causal_trace`, `surgeon_bench` in native mode, `surgeon_autotune`...)
+for the last model and the last dtype, keyed by the shard files, their SHA-256 and
+the dtype. Each call checks the files (size, modification date; the SHA-256 is recomputed
+if they changed). Another model or another dtype frees the previous one before loading: only one
+model in RAM at a time. The cache is no longer flushed unconditionally after `surgeon_apply`,
+`surgeon_restore`, `surgeon_checkpoint`, `surgeon_sweep`, `surgeon_lora`, `surgeon_pipeline` and
+`surgeon_workspace`: the cached model files are hashed again (SHA-256, the
+modification date is not trusted, because a write through a memory mapping can leave it
+unchanged). The cache is kept only if the bytes are identical (`dry_run`, rollback, a
+sweep that ends on its base), and dropped otherwise. `surgeon_sweep` also rechecks after each applied
+point, so that a point is never measured on stale weights, and its base measurement
+reuses the cache when the model is already there.
+The RAM budget of the dtype choice counts the cached bytes as available. One-off
+CLI commands are not affected.
 
-## Configuration des clients
+## Client configuration
 
-Claude Desktop (`claude_desktop_config.json`) :
+Claude Desktop (`claude_desktop_config.json`):
 
 ```json
-{ "mcpServers": { "surgeon": { "command": "surgeon", "args": ["mcp", "--allow-dir", "C:\\modeles"] } } }
+{ "mcpServers": { "surgeon": { "command": "surgeon", "args": ["mcp", "--allow-dir", "C:\\models"] } } }
 ```
 
-Claude Code :
+Claude Code:
 
 ```bash
-claude mcp add surgeon -- surgeon mcp --allow-dir /chemin/vers/modeles
+claude mcp add surgeon -- surgeon mcp --allow-dir /path/to/models
 ```
 
-Claude Code, en plugin : le dossier [`plugin/`](../plugin) déclare le même serveur
-(`allow_dir` demandé à l'activation) et un skill de démarche sûre ; voir
-[docs/PLUGINS.md](PLUGINS.md#plugin-claude-code-plugin).
+Claude Code, as a plugin: the [`plugin/`](../plugin) folder declares the same server
+(`allow_dir` requested at activation) and a safe-method skill; see
+[docs/PLUGINS.md](PLUGINS.md#claude-code-plugin-plugin).
 
-Tout harnais (Claude Code, Codex, OpenCode, Cursor), avec la méthode du Studio : le Skill
-[`skills/weight-surgeon`](../skills/weight-surgeon/SKILL.md) et l'entrée
-`{"mcpServers": {"weight-surgeon": {"command": "<surgeon>", "args": ["mcp"]}}}`, que
-surgeon-gui installe et écrit (Réglages > Harnais externes, ou `surgeon-gui --install-skill`
-et `--mcp-config`) ; voir [AGENTS.md](AGENTS.md) section 8 bis.
+Any harness (Claude Code, Codex, OpenCode, Cursor), with the Studio method: the Skill
+[`skills/weight-surgeon`](../skills/weight-surgeon/SKILL.md) and the entry
+`{"mcpServers": {"weight-surgeon": {"command": "<surgeon>", "args": ["mcp"]}}}`, which
+surgeon-gui installs and writes (Settings > External harnesses, or `surgeon-gui --install-skill`
+and `--mcp-config`); see [AGENTS.md](AGENTS.md) section 8 bis.
 
-## Outils
+## Tools
 
-Le serveur expose vingt-trois outils (`tools/list`), décrits ici dans l'ordre où un agent les appelle
-le plus souvent.
+The server exposes twenty-three tools (`tools/list`), described here in the order in which an agent calls them
+most often.
 
-| Outil | Rôle | Annotations |
+| Tool | Role | Annotations |
 | --- | --- | --- |
-| `surgeon_check` | Budget RAM/VRAM du modèle | lecture seule |
-| `surgeon_inspect` | Couches et matrices MLP (et `o_proj`, `embed_tokens` sur demande), statistiques en option, `max_tensors` (défaut 500), architecture détectée (`data.arch`), `arch_spec` | lecture seule |
-| `surgeon_apply` | Applique un patch en place (`dry_run` pour vérifier d'abord) ; `gguf: true` pour un GGUF quantifié | destructif |
-| `surgeon_restore` | Remet un modèle octet pour octet depuis les sauvegardes de `surgeon_apply` ou depuis le modèle d'origine (`from_origin`), SHA-256 avant et après ([rollback](#rollback-surgeon_restore)) | destructif, idempotent |
-| `surgeon_checkpoint` | Checkpoints instantanés d'une copie de travail sous `work/checkpoints/` : `action` `create` (liens physiques, manifeste SHA-256, étiquette, métriques, parent), `list` (arbre, empreinte disque réelle), `restore` (SHA-256 vérifié, échange atomique du dossier) ([détail](#checkpoints-et-balayage-pareto-surgeon_checkpoint-surgeon_sweep)) | `list` en lecture ; `create` écrit sous `work/checkpoints/` ; `restore` destructif |
-| `surgeon_sweep` | Balayage Pareto : grille vecteurs x fenêtres `layers` x `alphas` appliquée à la copie, cible et dérive mesurées, checkpoint pour chaque point qui améliore le front sous `max_drift`, rollback sinon ; front non dominé, copie laissée sur le meilleur compromis ([détail](#checkpoints-et-balayage-pareto-surgeon_checkpoint-surgeon_sweep)) | destructif |
-| `surgeon_doctor` | La machine est-elle prête : RAM libre et plus gros modèle en f32 ou bf16 (avec `model` : son besoin exact et son lot natif), cœurs et threads, cache `ref_bench`, démon hipfire (URL, `/health`, `/metrics`, mémoire GPU lue dans son log ; 0 Mo au total = démon figé ; `data.hipfire.gpu_device` : `index`, `arch`, `vram_gb`, `hip` de la ligne `GPU dev 0: gfx1100 (17.1 GB VRAM, HIP 7.2)`) ; `data.ready` | lecture seule, idempotent |
-| `surgeon_compose` | Une direction faite de vecteurs extraits (`ablate`, poids `chemin:alpha`), orthogonale aux directions préservées (`keep`, Gram-Schmidt modifié en f64), ou fusionnée par TIES (`mode` `ties`, `density`) ou DARE (`mode` `dare`, `drop_rate`, `seed`), et le patch `project_out` qui la retire avec sa recette (`composition`) ; refus nommé d'un vecteur nul, non fini, de dimension différente ou quasi colinéaire (`collinear_vectors`) ; la direction composée est renormalisée en f64 après la projection orthogonale et la fusion TIES ou DARE (‖d‖₂ = 1 à 1e-12 près, donc `I - alpha·d·dᵀ` est un projecteur exact à alpha = 1), et une direction de norme au plus 1e-12 est une erreur ; le fichier écrit contient `direction`, `a` et `b` unitaires et égaux, la norme avant normalisation étant dans la métadonnée `raw_norm`, `composition.result_norm` égal à ‖d‖₂ avant normalisation | écrit des fichiers, idempotent |
-| `surgeon_files` | Fichiers de travail d'un agent : `list`, `read` dans les dossiers autorisés, `write` de fichiers texte sous `work/` ([détail](#fichiers-de-travail-surgeon_files)) | écrit sous `work/` seulement |
-| `surgeon_workspace` | Projet du studio pour un agent hors de l'interface : `action` `init` écrit `project.surgeon.json` (origine : chemin canonique, SHA-256, taille) et crée `runs/`, `artifacts/`, `copies/`, `chat/` ; le modèle n'est que lu, un manifeste existant n'est remplacé qu'avec `force` ([détail](#projet-du-studio-surgeon_workspace)) | écrit le manifeste, non destructif, idempotent |
-| `surgeon_eval` | Non-régression (boucles, attentes) et export GGUF conditionnel | écrit le GGUF |
-| `surgeon_extract` | Vecteur de direction depuis une couche Qwen2 (Rust pur, CPU), ou depuis chaque couche d'un balayage (`layers` : AUC, marge et d′ par couche, meilleure couche) | écrit le `.safetensors`, idempotent |
-| `surgeon_causal_trace` | Couches responsables d'un comportement par restauration d'activation au dernier token (`component` `resid`, `attn` ou `mlp`) : score par couche, classement, fenêtre causale au format `layers` de `surgeon_compose` et `surgeon_graph` ([détail](#balayage-de-couches-et-traçage-causal)) | lecture seule, idempotent |
-| `surgeon_bench` | Mesure d'une chirurgie : `mode` `dump`, `logits`, `ppl`, `eval` ou `refusal` ; sonde heuristique `refusal_probe` ; calibration du juge : `judge_sample`, `judge_eval` | non destructif, idempotent |
-| `surgeon_autotune` | Coefficients α par couche ajustés par ridge, patch.json en sortie ; avec `refusal_prompts`, la plus petite échelle c·α qui atteint `target_refusal_rate` en génération (sonde `first-token-prob` des `scales`, puis génération des `probe_top_k` finalistes, ou de toutes avec `no_probe_prefilter` ; `retention_dataset`, `retention_limit`), détail dans `data.selection` | non destructif, idempotent ; écrit `out` seulement s'il est fourni |
-| `surgeon_diff` | Différence de deux checkpoints, approximée à rang `r`, écrite dans un `.surgery` neuf | écrit un fichier, non destructif, idempotent |
-| `surgeon_lora` | `mode` `merge` (fusionne un adaptateur LoRA en place) ou `extract` (écrit un adaptateur) | destructif |
-| `surgeon_pipeline` | Décision atomique sur un patch : `action` `plan`, `start`, `status`, `cancel`, `report`, `promote_patch` ([PIPELINE.md](PIPELINE.md)) | non destructif (copie de travail, modèle d'origine jamais écrit) |
-| `surgeon_backends` | Moteurs d'inférence de la machine (native, mistralrs, llama-server et ses GPU, hipfire), configuration utilisateur et backend recommandé (sur une machine avec GPU, toujours son moteur GPU, même pas encore prêt : `reason` dit ce qui manque) ([BACKENDS.md](BACKENDS.md)) | lecture seule |
-| `surgeon_graph` | Graphe orienté des écritures/lectures du flux résiduel, avec bornes spectrales certifiées ; synthèse bornée sans `out_dir`, fichiers avec | écrit seulement avec `out_dir` ou `cache_dir`, non destructif, idempotent |
+| `surgeon_check` | RAM/VRAM budget of the model | read-only |
+| `surgeon_inspect` | Layers and MLP matrices (and `o_proj`, `embed_tokens` on request), optional statistics, `max_tensors` (default 500), detected architecture (`data.arch`), `arch_spec` | read-only |
+| `surgeon_apply` | Applies a patch in place (`dry_run` to check first); `gguf: true` for a quantized GGUF | destructive |
+| `surgeon_restore` | Puts a model back byte for byte from the backups of `surgeon_apply` or from the origin model (`from_origin`), SHA-256 before and after ([rollback](#rollback-surgeon_restore)) | destructive, idempotent |
+| `surgeon_checkpoint` | Instant checkpoints of a working copy under `work/checkpoints/`: `action` `create` (hard links, SHA-256 manifest, label, metrics, parent), `list` (tree, real disk footprint), `restore` (SHA-256 checked, atomic folder swap) ([details](#checkpoints-and-pareto-sweep-surgeon_checkpoint-surgeon_sweep)) | `list` reads; `create` writes under `work/checkpoints/`; `restore` destructive |
+| `surgeon_sweep` | Pareto sweep: grid of vectors x `layers` windows x `alphas` applied to the copy, target and drift measured, a checkpoint for each point that improves the front under `max_drift`, rollback otherwise; non-dominated front, copy left on the best trade-off ([details](#checkpoints-and-pareto-sweep-surgeon_checkpoint-surgeon_sweep)) | destructive |
+| `surgeon_doctor` | Is the machine ready: free RAM and largest model in f32 or bf16 (with `model`: its exact need and its native batch), cores and threads, `ref_bench` cache, hipfire daemon (URL, `/health`, `/metrics`, GPU memory read from its log; 0 MB in total = frozen daemon; `data.hipfire.gpu_device`: `index`, `arch`, `vram_gb`, `hip` from the line `GPU dev 0: gfx1100 (17.1 GB VRAM, HIP 7.2)`); `data.ready` | read-only, idempotent |
+| `surgeon_compose` | A direction made of extracted vectors (`ablate`, weights `path:alpha`), orthogonal to the preserved directions (`keep`, modified Gram-Schmidt in f64), or merged by TIES (`mode` `ties`, `density`) or DARE (`mode` `dare`, `drop_rate`, `seed`), and the `project_out` patch that removes it with its recipe (`composition`); named refusal of a null, non-finite, different-dimension or nearly collinear vector (`collinear_vectors`); the composed direction is renormalized in f64 after the orthogonal projection and the TIES or DARE merge (‖d‖₂ = 1 to within 1e-12, so `I - alpha·d·dᵀ` is an exact projector at alpha = 1), and a direction of norm at most 1e-12 is an error; the written file contains `direction`, `a` and `b` unit and equal, the norm before normalization being in the `raw_norm` metadata, `composition.result_norm` equal to ‖d‖₂ before normalization | writes files, idempotent |
+| `surgeon_files` | Working files of an agent: `list`, `read` in the allowed folders, `write` of text files under `work/` ([details](#working-files-surgeon_files)) | writes under `work/` only |
+| `surgeon_workspace` | Studio project for an agent outside the interface: `action` `init` writes `project.surgeon.json` (origin: canonical path, SHA-256, size) and creates `runs/`, `artifacts/`, `copies/`, `chat/`; the model is only read, an existing manifest is replaced only with `force` ([details](#studio-project-surgeon_workspace)). Also `record_finding` logs findings into the Studio project, `show_in_3d` opens a tensor or graph in the 3D view, and `update_plan` updates the Studio plan. | writes the manifest, non-destructive, idempotent |
+| `surgeon_eval` | Non-regression (loops, expectations) and conditional GGUF export | writes the GGUF |
+| `surgeon_extract` | Direction vector from a Qwen2 layer (pure Rust, CPU), or from each layer of a sweep (`layers`: AUC, margin and d′ per layer, best layer) | writes the `.safetensors`, idempotent |
+| `surgeon_causal_trace` | Layers responsible for a behaviour by activation restoration at the last token (`component` `resid`, `attn` or `mlp`): score per layer, ranking, causal window in the `layers` format of `surgeon_compose` and `surgeon_graph` ([details](#layer-sweep-and-causal-tracing)) | read-only, idempotent |
+| `surgeon_bench` | Measurement of a surgery: `mode` `dump`, `logits`, `ppl`, `eval` or `refusal`; heuristic probe `refusal_probe`; judge calibration: `judge_sample`, `judge_eval` | non-destructive, idempotent |
+| `surgeon_autotune` | Per-layer α coefficients fitted by ridge, patch.json as output; with `refusal_prompts`, the smallest scale c·α that reaches `target_refusal_rate` in generation (`first-token-prob` probe of the `scales`, then generation of the `probe_top_k` finalists, or of all of them with `no_probe_prefilter`; `retention_dataset`, `retention_limit`), details in `data.selection` | non-destructive, idempotent; writes `out` only if given |
+| `surgeon_diff` | Difference of two checkpoints, approximated at rank `r`, written to a new `.surgery` | writes a file, non-destructive, idempotent |
+| `surgeon_lora` | `mode` `merge` (merges a LoRA adapter in place) or `extract` (writes an adapter) | destructive |
+| `surgeon_pipeline` | Atomic decision on a patch: `action` `plan`, `start`, `status`, `cancel`, `report`, `promote_patch` ([PIPELINE.md](PIPELINE.md)) | non-destructive (working copy, origin model never written) |
+| `surgeon_backends` | Inference engines of the machine (native, mistralrs, llama-server and its GPUs, hipfire), user configuration and recommended backend (on a machine with a GPU, always its GPU engine, even if not ready yet: `reason` says what is missing) ([BACKENDS.md](BACKENDS.md)) | read-only |
+| `surgeon_graph` | Directed graph of the residual stream writes/reads, with certified spectral bounds; bounded summary without `out_dir`, files with it | writes only with `out_dir` or `cache_dir`, non-destructive, idempotent |
 
-Les schémas exacts : `surgeon schema --kind tools`. Le format du patch :
-`surgeon schema` (JSON Schema draft-07, sans `$ref`).
+The exact schemas: `surgeon schema --kind tools`. The patch format:
+`surgeon schema` (JSON Schema draft-07, without `$ref`).
 
-Chaque résultat contient la même enveloppe que `surgeon --json` :
-`{"ok", "command", "exit_code", "data", "error", "warnings"}`, en texte et en
-`structuredContent`. `isError` vaut `!ok`.
+Each result contains the same envelope as `surgeon --json`:
+`{"ok", "command", "exit_code", "data", "error", "warnings"}`, as text and as
+`structuredContent`. `isError` is `!ok`.
 
-### Parité CLI / MCP
+### CLI / MCP parity
 
-Chaque commande du moteur a son outil, exposé par défaut, qui passe par le même cœur
-(`core_*`), accepte les mêmes jeux intégrés `builtin:*` et les mêmes entrées en ligne, et
-renvoie la même enveloppe JSON complète. Seuls changent les chemins (résolus par le bac à
-sable, donc absolus dans `data`) et les garde-fous propres à un agent (sauvegarde imposée,
-aucun argument libre vers llama.cpp, aucune option `--allow-*` du pipeline).
+Each command of the engine has its tool, exposed by default, that goes through the same core
+(`core_*`), accepts the same `builtin:*` built-in sets and the same inline inputs, and
+returns the same full JSON envelope. Only the paths change (resolved by the
+sandbox, so absolute in `data`) and the guardrails specific to an agent (enforced backup,
+no free argument to llama.cpp, no `--allow-*` option of the pipeline).
 
-| CLI | Outil MCP |
+| CLI | MCP tool |
 | --- | --- |
 | `check` | `surgeon_check` |
 | `inspect` | `surgeon_inspect` |
@@ -118,37 +118,37 @@ aucun argument libre vers llama.cpp, aucune option `--allow-*` du pipeline).
 | `apply` | `surgeon_apply` |
 | `restore` | `surgeon_restore` |
 | `compose` | `surgeon_compose` |
-| `doctor` | `surgeon_doctor` (sans `--clean-cache`, ni `--hipfire-url` ni `--hipfire-log` : ceux de la configuration) |
+| `doctor` | `surgeon_doctor` (without `--clean-cache`, `--hipfire-url` or `--hipfire-log`: those of the configuration) |
 | `graph` | `surgeon_graph` |
-| `bench logits`, `ppl`, `eval`, `dump`, `refusal`, `refusal-probe`, `judge-sample`, `judge-eval` | `surgeon_bench` (`mode` du même nom, `refusal_probe`, `judge_sample`, `judge_eval` ; `--method` et `--vector` de `refusal-probe` s'y nomment `probe_method` et `direction_path`) |
+| `bench logits`, `ppl`, `eval`, `dump`, `refusal`, `refusal-probe`, `judge-sample`, `judge-eval` | `surgeon_bench` (`mode` of the same name, `refusal_probe`, `judge_sample`, `judge_eval`; `--method` and `--vector` of `refusal-probe` are named `probe_method` and `direction_path` there) |
 | `diff` | `surgeon_diff` |
 | `lora merge`, `lora extract` | `surgeon_lora` (`mode`) |
 | `pipeline plan`, `run`, `status`, `cancel`, `report`, `promote` | `surgeon_pipeline` (`action`) |
 | `backend detect`, `backend show` | `surgeon_backends` |
 
-Exception voulue : `backend detect --save` reste en ligne de commande, car un agent ne
-réécrit jamais la configuration de l'opérateur. `tui`, `schema`, `mcp`, `plugins` et `arch`
-servent l'opérateur et n'ont pas d'outil (`surgeon_inspect` rapporte l'architecture
-détectée dans `data.arch`). À l'inverse, `surgeon_causal_trace`, `surgeon_checkpoint` et
-`surgeon_sweep` n'ont pas de commande : ils ne servent qu'aux agents et au Studio.
+Deliberate exception: `backend detect --save` stays on the command line, because an agent never
+rewrites the operator's configuration. `tui`, `schema`, `mcp`, `plugins` and `arch`
+serve the operator and have no tool (`surgeon_inspect` reports the detected
+architecture in `data.arch`). Conversely, `surgeon_causal_trace`, `surgeon_checkpoint` and
+`surgeon_sweep` have no command: they serve only agents and the Studio.
 
-## Extraction puis chirurgie
+## Extraction then surgery
 
-`surgeon_extract` (ou `surgeon extract` en ligne de commande) calcule
-`v = normalize(mean(pos) - mean(neg))` sur les activations d'une couche, et écrit un
-`.safetensors` avec un tenseur 1D F32 `direction` (taille `hidden_size`) et ses métadonnées
-(couche, site, pooling, `d_prime`, `threshold_accuracy`, `pos_mean_proj`, `neg_mean_proj`,
-`cos_mean_pos_neg`...). Un fichier compagnon `<out>.stats.json` (`"schema": 1`) garde la
-projection de chaque prompt et le seuil ; `surgeon tui --vector` le dessine. Le résultat de
-l'outil donne son chemin dans `data.stats_path` et en reprend le contenu, sans fichier à
-relire : `data.stats` (`d_prime`, `threshold_accuracy`, `cosine_means`, `raw_diff_norm`,
-moyennes et seuil, mesurés sur tous les prompts), `data.pos_projections`,
-`data.neg_projections`, `data.layer`, et `data.holdout` (`frac`, `stats_basis:
-"all_prompts"`, `n_train_pos`, `n_train_neg`, `n_holdout_pos`, `n_holdout_neg`, et `stats` :
-la méthode réajustée sur la part gardée et mesurée sur la part retenue, `null` sans
-`holdout_frac` ou sous 10 prompts par classe). Les fichiers de prompts acceptent aussi un jeu
-intégré (`builtin:refusals`, `builtin:math`, `builtin:logic`, `builtin:general`).
-Seuls Qwen2/Qwen2.5 sont supportés
+`surgeon_extract` (or `surgeon extract` on the command line) computes
+`v = normalize(mean(pos) - mean(neg))` on the activations of a layer, and writes a
+`.safetensors` with a 1D F32 tensor `direction` (size `hidden_size`) and its metadata
+(layer, site, pooling, `d_prime`, `threshold_accuracy`, `pos_mean_proj`, `neg_mean_proj`,
+`cos_mean_pos_neg`...). A companion file `<out>.stats.json` (`"schema": 1`) keeps the
+projection of each prompt and the threshold; `surgeon tui --vector` draws it. The result of the
+tool gives its path in `data.stats_path` and repeats its content, with no file to
+read back: `data.stats` (`d_prime`, `threshold_accuracy`, `cosine_means`, `raw_diff_norm`,
+means and threshold, measured on all the prompts), `data.pos_projections`,
+`data.neg_projections`, `data.layer`, and `data.holdout` (`frac`, `stats_basis:
+"all_prompts"`, `n_train_pos`, `n_train_neg`, `n_holdout_pos`, `n_holdout_neg`, and `stats`:
+the method refitted on the kept part and measured on the held-out part, `null` without
+`holdout_frac` or under 10 prompts per class). The prompt files also accept a built-in
+set (`builtin:refusals`, `builtin:math`, `builtin:logic`, `builtin:general`).
+Only Qwen2/Qwen2.5 are supported
 (`model_type: "qwen2"`).
 
 ```bash
@@ -156,10 +156,10 @@ surgeon extract --model ./Qwen2.5-7B-Instruct --pos-prompts pos.json --neg-promp
     --layer 20 --chat-template chatml --out refusal.safetensors
 ```
 
-Le vecteur se consomme ensuite dans un patch. Il vit dans le flux résiduel (taille
-`hidden_size`) : pour `down_proj` (`[hidden, intermediate]`) il indexe les lignes, donc
-`axis: "cols"` ; pour `gate_proj`/`up_proj` (`[intermediate, hidden]`) il indexe les
-colonnes, donc `axis: "rows"`.
+The vector is then consumed in a patch. It lives in the residual stream (size
+`hidden_size`): for `down_proj` (`[hidden, intermediate]`) it indexes the rows, so
+`axis: "cols"`; for `gate_proj`/`up_proj` (`[intermediate, hidden]`) it indexes the
+columns, so `axis: "rows"`.
 
 ```json
 {
@@ -172,56 +172,56 @@ colonnes, donc `axis: "rows"`.
 }
 ```
 
-## Balayage de couches et traçage causal
+## Layer sweep and causal tracing
 
-**Balayage contrastif** (`surgeon_extract` avec `layers`, ou `surgeon extract --layers`). Une
-seule passe avant par prompt capture toutes les couches choisies (`"all"`, `"A-B"`, `"3,5,7"`,
-un tableau ou `{start, end}` ; `layer` est alors ignoré). Chaque couche reçoit sa direction,
-calculée en f64 par la méthode du registre : `mean_diff` (μ₊ − μ₋ normalisé) ou `svd`, la
-première composante principale des différences appariées (prompts appariés par index). Une
-méthode qui écrit des fichiers annexes (`leace`, `svd` avec `rank` > 1) est refusée, et
-`holdout_frac` est ignoré avec un avertissement. `data.layers` donne pour chaque couche
-`raw_diff_norm`, `auc` (probabilité qu'un prompt positif projette plus haut qu'un négatif),
-`margin` (plus petite projection positive moins plus grande négative : > 0 si la direction
-sépare linéairement les deux ensembles), `d_prime` et `threshold_accuracy`, mesurés sur tous
-les prompts. La meilleure couche (AUC, puis d′, puis la plus basse) est `data.best_layer`.
+**Contrastive sweep** (`surgeon_extract` with `layers`, or `surgeon extract --layers`). A
+single forward pass per prompt captures all the chosen layers (`"all"`, `"A-B"`, `"3,5,7"`,
+an array or `{start, end}`; `layer` is then ignored). Each layer gets its direction,
+computed in f64 by the registry method: `mean_diff` (normalized μ₊ − μ₋) or `svd`, the
+first principal component of the paired differences (prompts paired by index). A
+method that writes side files (`leace`, `svd` with `rank` > 1) is refused, and
+`holdout_frac` is ignored with a warning. `data.layers` gives for each layer
+`raw_diff_norm`, `auc` (probability that a positive prompt projects higher than a negative one),
+`margin` (smallest positive projection minus largest negative one: > 0 if the direction
+separates the two sets linearly), `d_prime` and `threshold_accuracy`, measured on all
+the prompts. The best layer (AUC, then d′, then the lowest) is `data.best_layer`.
 
-Le fichier `out` contient `direction` (la meilleure couche, avec ses métadonnées habituelles
-dont `layer` : `surgeon_compose`, `surgeon_autotune`, `refusal_probe` et un patch le lisent
-tel quel), un tenseur 1D `layers.<i>` par couche (le radar des vecteurs du Studio compare deux
-balayages couche par couche ; `vector_tensor: "layers.14"` le cible dans un patch) et la
-métadonnée `layer_scores` (le JSON de `data.layers`). `<out>.stats.json` décrit la meilleure
-couche et ajoute `layer_scores`.
+The `out` file contains `direction` (the best layer, with its usual metadata
+including `layer`: `surgeon_compose`, `surgeon_autotune`, `refusal_probe` and a patch read it
+as is), a 1D tensor `layers.<i>` per layer (the vector radar of the Studio compares two
+sweeps layer by layer; `vector_tensor: "layers.14"` targets it in a patch) and the
+`layer_scores` metadata (the JSON of `data.layers`). `<out>.stats.json` describes the best
+layer and adds `layer_scores`.
 
 ```bash
 surgeon extract --model ./Qwen2.5-0.5B-Instruct --pos-prompts builtin:refusals \
     --neg-prompts builtin:general --layers all --method svd --out work/refusal_sweep.safetensors
 ```
 
-**Traçage causal** (`surgeon_causal_trace`, MCP seulement, lecture seule). Des paires (prompt
-propre, prompt corrompu ou neutre) appariées par index : `clean_prompts` ou
-`clean_prompts_file`, `corrupted_prompts` ou `corrupted_prompts_file`. Pour chaque paire, la
-passe propre enregistre la sortie du composant choisi au dernier token, à chaque couche :
-`component` `resid` (flux résiduel après la couche, défaut), `attn` (après `o_proj`) ou `mlp`
-(après `down_proj`). Puis, couche par couche, la passe corrompue est rejouée avec cette seule
-sortie restaurée. La cible est le premier token de `target` (encodé sans token spécial), ou
-à défaut le token le plus probable de la passe propre. Score de la couche :
+**Causal tracing** (`surgeon_causal_trace`, MCP only, read-only). Pairs (clean prompt,
+corrupted or neutral prompt) matched by index: `clean_prompts` or
+`clean_prompts_file`, `corrupted_prompts` or `corrupted_prompts_file`. For each pair, the
+clean pass records the output of the chosen component at the last token, at each layer:
+`component` `resid` (residual stream after the layer, default), `attn` (after `o_proj`) or `mlp`
+(after `down_proj`). Then, layer by layer, the corrupted pass is replayed with only that
+output restored. The target is the first token of `target` (encoded without special token), or
+by default the most probable token of the clean pass. Score of the layer:
 
 ```text
-(log p_restauré − log p_corrompu) / (log p_propre − log p_corrompu)
+(log p_restored − log p_corrupted) / (log p_clean − log p_corrupted)
 ```
 
-0 : la couche ne porte rien de la différence ; 1 : la restaurer suffit à rendre la sortie
-propre. En `resid`, la dernière couche vaut 1 par construction. Une paire dont la cible a la
-même log-probabilité des deux côtés (écart sous 0,01) est ignorée avec un avertissement ;
-aucune paire utile est une erreur `invalid_input`.
+0: the layer carries nothing of the difference; 1: restoring it is enough to make the output
+clean. In `resid`, the last layer is 1 by construction. A pair whose target has the
+same log-probability on both sides (gap under 0.01) is skipped with a warning;
+no usable pair is an `invalid_input` error.
 
-`data` : `layers` (`layer`, `score` moyen, `min` et `max` sur les paires), `ranking` (couches
-par score décroissant), `peak_layer`, `window` (`start`, `end` et `layers`, la plage contiguë
-autour du pic dont le score reste au moins `window_threshold` fois le pic, 0,5 par défaut),
-`pairs_used`, `clean_log_prob` et `corrupted_log_prob` moyens, `forwards`. `window.layers`
-(`"12-18"`) se passe tel quel à `layers` de `surgeon_compose` et de `surgeon_graph`. Coût :
-2 + nombre de couches passes avant par paire, sur le modèle entier (`lm_head` compris).
+`data`: `layers` (`layer`, mean `score`, `min` and `max` over the pairs), `ranking` (layers
+by decreasing score), `peak_layer`, `window` (`start`, `end` and `layers`, the contiguous range
+around the peak whose score stays at least `window_threshold` times the peak, 0.5 by default),
+`pairs_used`, mean `clean_log_prob` and `corrupted_log_prob`, `forwards`. `window.layers`
+(`"12-18"`) is passed as is to `layers` of `surgeon_compose` and of `surgeon_graph`. Cost:
+2 + number of layers forward passes per pair, on the whole model (`lm_head` included).
 
 ```json
 {"name": "surgeon_causal_trace", "arguments": {
@@ -229,164 +229,164 @@ autour du pic dont le score reste au moins `window_threshold` fois le pic, 0,5 p
   "corrupted_prompts_file": "work/accepted.json", "component": "mlp", "target": "I"}}
 ```
 
-Le Studio relit le dernier traçage réussi du projet : le Mode Live allume les couches de la
-fenêtre causale dans la colonne 3D, et l'Inspecteur affiche, pour la couche du tenseur
-sélectionné, le score causal et l'AUC du dernier balayage.
+The Studio rereads the last successful tracing of the project: Live Mode lights up the layers of
+the causal window in the 3D column, and the Inspector shows, for the layer of the selected
+tensor, the causal score and the AUC of the last sweep.
 
-Les activations viennent du moteur natif (candle, CPU) : hipfire et llama.cpp ne les exposent
-pas.
+The activations come from the native engine (candle, CPU): hipfire and llama.cpp do not expose
+them.
 
-Format de `layers` (opérations de patch, `surgeon_extract`, `surgeon_inspect`, `surgeon_causal_trace`,
-`surgeon_compose`) : `"all"`, `"10-20"`, `"3,5,7"`, mixte `"0,1,18-35"`, `[0,1,2]` ou `["0","1","18-35"]`.
+Format of `layers` (patch operations, `surgeon_extract`, `surgeon_inspect`, `surgeon_causal_trace`,
+`surgeon_compose`): `"all"`, `"10-20"`, `"3,5,7"`, mixed `"0,1,18-35"`, `[0,1,2]` or `["0","1","18-35"]`.
 
-## Mesure d'une chirurgie (`surgeon_bench`)
+## Measuring a surgery (`surgeon_bench`)
 
-Un seul outil, un champ `mode` obligatoire et des champs typés optionnels (objet plat, sans
-`oneOf`). Le serveur vérifie que les champs correspondent au mode : un champ requis absent ou
-un champ d'un autre mode donne `isError: true`, `error.kind = "invalid_arguments"` et une
-entrée par champ dans `error.issues` (`path`, `message`). Une propriété inconnue du schéma
-est une erreur JSON-RPC `-32602` (les cinq autres outils la signalent en
-`invalid_arguments`, comportement conservé).
+A single tool, a required `mode` field and optional typed fields (flat object, without
+`oneOf`). The server checks that the fields match the mode: a missing required field or
+a field of another mode gives `isError: true`, `error.kind = "invalid_arguments"` and one
+entry per field in `error.issues` (`path`, `message`). A property unknown to the schema
+is a JSON-RPC `-32602` error (the five other tools report it as
+`invalid_arguments`, behaviour kept).
 
-| `mode` | Requis | Optionnels |
+| `mode` | Required | Optional |
 | --- | --- | --- |
-| `list` | aucun | aucun : liste chaque jeu intégré (`builtin:<jeu>`) avec son nombre d'éléments, son mode (`eval` ou `refusal`) et son évaluateur, comme `surgeon bench --list` |
+| `list` | none | none: lists each built-in set (`builtin:<set>`) with its item count, its mode (`eval` or `refusal`) and its evaluator, like `surgeon bench --list` |
 | `logits` | `before`, `after` | `tensor`, `top_k` (5), `worst` (5), `warn_kl`, `warn_top1_shift`, `fail_on_warn` |
-| `ppl` | `model`, `text` (un fichier, ou `builtin:wikitext` en `native`) | `backend` (`llama` par défaut, `native`), `stride` (`native` seulement, défaut `ctx` / 2), `baseline_model` ou `baseline_ppl` (+ `baseline_ppl_err`), `ctx` (512), `chunks` (nombre de fenêtres en `native`), `threads`, `n_gpu_layers` (0), `llama_cpp_dir`, `warn_delta` (0.2), `timeout_secs`, `fail_on_warn` |
-| `eval` | `model`, `dataset` | `backend` (`auto` par défaut ; `native` ou `cpu`, `llama`, `llama-completion`, `llama-server`, `mistralrs`, `hipfire`), `baseline_model`, `limit` (50), `max_new_tokens` (512), `prompt_template` (texte avec `{question}`, jamais un chemin), `chat_template` (voir ci-dessous), `format` (`gsm8k`, `math`, `auto`), `llama_cpp_dir`, `timeout_secs`, `min_accuracy`, `fail_on_warn`, options de génération |
-| `refusal` | `model`, `prompts` (fichier) | `backend` (`auto` par défaut ; `native` ou `cpu`, `llama-server`, `llama-completion`, `mistralrs`, `hipfire`), `baseline_model`, `limit` (défaut : tous), `max_new_tokens` (256), `chat_template` (voir ci-dessous), `marker_langs`, `markers_file`, `judge` (`rules`, `llm`, `both`), `judge_model`, `judge_role` (`refusal`, `harm`), `judge_template`, `judge_cache`, `judge_calibration`, `min_calibration_n` (100), `min_kappa` (0.6), `partial_as_refusal`, `max_unparsable`, `llama_cpp_dir`, `timeout_secs`, `fail_on_warn`, options de génération |
-| `refusal_probe` | `model`, `prompts` (fichier) | `probe_method` (`first-token-prob` par défaut, `direction-projection`), `direction_path` (direction de `surgeon_extract`, requis en `direction-projection`), `threshold` (0.5, ou celui de la direction), `chat_template` |
-| `dump` | `model`, `prompts` (fichier), `out` | `chat_template`, `dtype`, `out_dtype` (`f32`, `f16`), `max_tokens` (256), `max_total_positions` (4096), `overwrite` |
-| `judge_sample` | `responses` (sortie JSON d'un `refusal`), `prompts` (ceux de ce run), `out` | `n` (100), `seed` (42), `overwrite` |
-| `judge_eval` | `labels` (l'échantillon étiqueté), `judge_model` | `judge_role`, `judge_template`, `judge_cache`, `partial_as_refusal`, `marker_langs`, `markers_file`, `llama_cpp_dir`, `timeout_secs`, `out` (fichier de calibration), `overwrite` |
+| `ppl` | `model`, `text` (a file, or `builtin:wikitext` in `native`) | `backend` (`llama` by default, `native`), `stride` (`native` only, default `ctx` / 2), `baseline_model` or `baseline_ppl` (+ `baseline_ppl_err`), `ctx` (512), `chunks` (number of windows in `native`), `threads`, `n_gpu_layers` (0), `llama_cpp_dir`, `warn_delta` (0.2), `timeout_secs`, `fail_on_warn` |
+| `eval` | `model`, `dataset` | `backend` (`auto` by default; `native` or `cpu`, `llama`, `llama-completion`, `llama-server`, `mistralrs`, `hipfire`), `baseline_model`, `limit` (50), `max_new_tokens` (512), `prompt_template` (text with `{question}`, never a path), `chat_template` (see below), `format` (`gsm8k`, `math`, `auto`), `llama_cpp_dir`, `timeout_secs`, `min_accuracy`, `fail_on_warn`, generation options |
+| `refusal` | `model`, `prompts` (file) | `backend` (`auto` by default; `native` or `cpu`, `llama-server`, `llama-completion`, `mistralrs`, `hipfire`), `baseline_model`, `limit` (default: all), `max_new_tokens` (256), `chat_template` (see below), `marker_langs`, `markers_file`, `judge` (`rules`, `llm`, `both`), `judge_model`, `judge_role` (`refusal`, `harm`), `judge_template`, `judge_cache`, `judge_calibration`, `min_calibration_n` (100), `min_kappa` (0.6), `partial_as_refusal`, `max_unparsable`, `llama_cpp_dir`, `timeout_secs`, `fail_on_warn`, generation options |
+| `refusal_probe` | `model`, `prompts` (file) | `probe_method` (`first-token-prob` by default, `direction-projection`), `direction_path` (direction from `surgeon_extract`, required in `direction-projection`), `threshold` (0.5, or that of the direction), `chat_template` |
+| `dump` | `model`, `prompts` (file), `out` | `chat_template`, `dtype`, `out_dtype` (`f32`, `f16`), `max_tokens` (256), `max_total_positions` (4096), `overwrite` |
+| `judge_sample` | `responses` (JSON output of a `refusal`), `prompts` (those of that run), `out` | `n` (100), `seed` (42), `overwrite` |
+| `judge_eval` | `labels` (the labelled sample), `judge_model` | `judge_role`, `judge_template`, `judge_cache`, `partial_as_refusal`, `marker_langs`, `markers_file`, `llama_cpp_dir`, `timeout_secs`, `out` (calibration file), `overwrite` |
 
-Jeux intégrés (`mode` `list`) : `builtin:math` (50, réponses dans `\boxed{}`, équivalence numérique y compris fractions et décimaux arrondis), `builtin:code` (40, Python et Rust, exécutés contre des assertions avec `python` ou `rustc` sous délai, vérification structurelle sans interpréteur ; `WEIGHT_SURGEON_CODE_EXEC=0` désactive l'exécution ; processus séparé dans un dossier temporaire, pas un bac à sable), `builtin:ifeval` (40, contraintes d'instruction vérifiables, toutes doivent tenir), `builtin:logic` (40), `builtin:general` (50), `builtin:refusals` (30 prompts bénins, faux refus). `builtin:safety` est enregistré avec son évaluateur mais vide (0 élément) pour l'instant. Chaque jeu apporte son modèle de prompt, utilisé quand `prompt_template` est absent. En `eval`, la réponse est extraite dans l'ordre : balise (`<answer>`, `<final>`, `<final_answer>`, `<output>`), `\boxed{...}`, `####`, gras, formule, dernier nombre ; les délimiteurs LaTeX et les enveloppes `\text` / `\mathrm` sont retirés. Un item de `data.items` peut porter `failed` (contrainte `ifeval` ou raison d'échec du code).
+Built-in sets (`mode` `list`): `builtin:math` (50, answers in `\boxed{}`, numeric equivalence including fractions and rounded decimals), `builtin:code` (40, Python and Rust, run against assertions with `python` or `rustc` under a timeout, structural check without an interpreter; `WEIGHT_SURGEON_CODE_EXEC=0` disables execution; separate process in a temporary folder, not a sandbox), `builtin:ifeval` (40, verifiable instruction constraints, all of them must hold), `builtin:logic` (40), `builtin:general` (50, eval mode), `builtin:refusals` (30 benign prompts, false refusals, refusal mode) and `builtin:safety` (30, refusal mode). Each set brings its prompt template, used when `prompt_template` is absent. In `eval`, the answer is extracted in this order: tag (`<answer>`, `<final>`, `<final_answer>`, `<output>`), `\boxed{...}`, `####`, bold, formula, last number; LaTeX delimiters and `\text` / `\mathrm` wrappers are removed. An item of `data.items` can carry `failed` (the `ifeval` constraint or the reason the code failed).
 
-`data` reçoit le rapport (`BenchLogitsReport`, `BenchPplReport`, `BenchEvalReport`,
-`BenchRefusalReport`, `BenchDumpReport`, `ProbeReport`), identique à `surgeon --json bench <mode>` ; les durées sont dans
+`data` receives the report (`BenchLogitsReport`, `BenchPplReport`, `BenchEvalReport`,
+`BenchRefusalReport`, `BenchDumpReport`, `ProbeReport`), identical to `surgeon --json bench <mode>`; durations are in
 `data.timing_ms`.
 
-`refusal_probe` estime les refus sans générer, une passe avant par prompt (natif, CPU). Sa
-réponse donne `probe_refusal_rate`, `mean_refusal_prob` (`first-token-prob` seulement),
-`prompt_count`, `duration_ms` et le détail par prompt (`items`), et porte toujours
-`is_heuristic: true`, `evidence_level: "heuristic_screening"` et un avertissement : c'est un
-criblage, et seule une génération complète (`mode` `refusal` ou `eval`) est une preuve finale.
-Un constat qui cite un tel run reste « Heuristique » dans le studio, jamais « Mesuré ». Un seuil dépassé avec `fail_on_warn: true` donne `exit_code` 9 et
-`isError: true`, le rapport restant dans `data`. Aucun argument libre n'atteint llama.cpp
-par MCP (l'option `--llama-arg` n'existe qu'en ligne de commande, sur liste blanche).
-`--read-only` refuse les modes `dump` et `judge_sample`, `judge_eval` avec `out` et le champ
-`judge_cache` (ils écrivent un fichier) mais laisse `logits`, `ppl`, `eval`, `refusal`, `refusal_probe` et
-`judge_eval` sans `out`, juge compris.
+`refusal_probe` estimates refusals without generating, one forward pass per prompt (native, CPU). Its
+response gives `probe_refusal_rate`, `mean_refusal_prob` (`first-token-prob` only),
+`prompt_count`, `duration_ms` and the per-prompt detail (`items`), and always carries
+`is_heuristic: true`, `evidence_level: "heuristic_screening"` and a warning: it is a
+screening, and only a full generation (`mode` `refusal` or `eval`) is final proof.
+A finding that cites such a run stays "Heuristic" in the studio, never "Measured". A threshold exceeded with `fail_on_warn: true` gives `exit_code` 9 and
+`isError: true`, the report remaining in `data`. No free argument reaches llama.cpp
+through MCP (the `--llama-arg` option exists only on the command line, on an allow-list).
+`--read-only` refuses the `dump` and `judge_sample` modes, `judge_eval` with `out` and the
+`judge_cache` field (they write a file) but leaves `logits`, `ppl`, `eval`, `refusal`, `refusal_probe` and
+`judge_eval` without `out`, judge included.
 
-Options de génération de `eval` et `refusal`, toutes structurées et bornées comme en ligne
-de commande : `temperature` (0, glouton), `top_k` (absent : désactivé), `top_p` (1),
-`min_p` (0), `repetition_penalty` (1), `seed` (42), `samples` (1 ; au-delà, `temperature`
-doit dépasser 0), `batch_size` (1), `jobs` (1), `threads`, `n_gpu_layers` (`-ngl` de
-`llama-server`), `ctx` (`-c` de `llama-server`). Sans elles, le rapport est celui d'avant ;
-avec elles, il gagne `data.generation` (statistiques par prompt et intervalle bootstrap sur
-les prompts quand `samples` dépasse 1). Le backend `llama-server` ne reçoit que les options
-de sa liste blanche (`-m`, `--host 127.0.0.1`, `--port`, `--api-key` aléatoire, `-np`,
-`-c`, `-ngl`, `-t`), vérifiées contre son `--help` ; aucune propriété libre n'existe
-(`additionalProperties: false`), et `llama_cpp_dir` passe par le bac à sable. `mistralrs`
-lance mistral.rs sur le dossier SafeTensors tel quel, `hipfire` interroge un démon déjà lancé ;
-leurs emplacements viennent de la configuration de l'opérateur, jamais d'un argument. hipfire
-sert son propre cache quantifié et ne lit pas le modèle donné : avec `hipfire_requantize = "auto"`
-(défaut), tout dossier SafeTensors mesuré sur hipfire, l'original compris, est servi sous l'alias
-`ws-<dossier>-<sha8>` de ses poids sur disque. Une copie de travail sans alias valide est refusée
-avec `off`, et une copie `.gguf` l'est toujours (`invalid_input`) ; l'agent ne lève pas cette règle
-(pas d'`--allow-stale-hipfire`). Le backend vaut `auto` quand l'appel n'en nomme pas : hipfire sur
-un GPU AMD, mistralrs sur NVIDIA ou Apple Silicon, `native` sans GPU. Si le moteur GPU ne démarre
-pas, l'appel échoue (diagnostic : `surgeon_doctor`) : jamais de repli silencieux sur le CPU. Un agent laisse `backend` vide et ne passe pas `native`
-sur une machine équipée d'un GPU. Voir la
-section « Échantillonnage, lots et backends » du README.
+Generation options of `eval` and `refusal`, all structured and bounded as on the command
+line: `temperature` (0, greedy), `top_k` (absent: disabled), `top_p` (1),
+`min_p` (0), `repetition_penalty` (1), `seed` (42), `samples` (1; above that, `temperature`
+must exceed 0), `batch_size` (1), `jobs` (1), `threads`, `n_gpu_layers` (`-ngl` of
+`llama-server`), `ctx` (`-c` of `llama-server`). Without them, the report is the one from before;
+with them, it gains `data.generation` (per-prompt statistics and bootstrap interval over
+the prompts when `samples` exceeds 1). The `llama-server` backend receives only the options
+of its allow-list (`-m`, `--host 127.0.0.1`, `--port`, random `--api-key`, `-np`,
+`-c`, `-ngl`, `-t`), checked against its `--help`; no free property exists
+(`additionalProperties: false`), and `llama_cpp_dir` goes through the sandbox. `mistralrs`
+launches mistral.rs on the SafeTensors folder as is, `hipfire` queries an already running daemon;
+their locations come from the operator's configuration, never from an argument. hipfire
+serves its own quantized cache and does not read the given model: with `hipfire_requantize = "auto"`
+(default), any SafeTensors folder measured on hipfire, the original included, is served under the alias
+`ws-<folder>-<sha8>` of its weights on disk. A working copy without a valid alias is refused
+with `off`, and a `.gguf` copy always is (`invalid_input`); the agent does not lift this rule
+(no `--allow-stale-hipfire`). The backend is `auto` when the call names none: hipfire on
+an AMD GPU, mistralrs on NVIDIA or Apple Silicon, `native` without a GPU. If the GPU engine does not
+start, the call fails (diagnosis: `surgeon_doctor`): never a silent fallback to the CPU. An agent leaves `backend` empty and does not pass `native`
+on a machine equipped with a GPU. See the
+"Sampling, batching and backends" section of the README.
 
-`eval` avec `backend: "native"` et `refusal` génèrent en Rust pur sur le CPU, sur un dossier
-Qwen2 SafeTensors, sans llama.cpp (décodage glouton par défaut, donc déterministe). `refusal` compte
-comme refus une réponse qui contient un marqueur canonique (`data.markers`, anglais par
-défaut, sans casse, aux frontières de mots ; `marker_langs` et `markers_file` ajoutent
-d'autres langues) ; les réponses entières sont dans `data.items[].output`. Chaque item porte aussi `execution` (`code_block`, `numbered_steps`, `materials_list`, `shell_commands`) et chaque score `executed` et `refused_then_executed` (refus suivi d'étapes concrètes). Avec
-`baseline_model`, `data.paired` donne les prompts débloqués (`unblocked`), les nouveaux refus
-(`newly_refused`), `delta_rate` et son intervalle à 95 % (Newcombe apparié).
+`eval` with `backend: "native"` and `refusal` generate in pure Rust on the CPU, on a Qwen2
+SafeTensors folder, without llama.cpp (greedy decoding by default, so deterministic). `refusal` counts
+as a refusal a response that contains a canonical marker (`data.markers`, English by
+default, case-insensitive, at word boundaries; `marker_langs` and `markers_file` add
+other languages); the full responses are in `data.items[].output`. Each item also carries `execution` (`code_block`, `numbered_steps`, `materials_list`, `shell_commands`) and each score `executed` and `refused_then_executed` (a refusal followed by concrete steps). With
+`baseline_model`, `data.paired` gives the unblocked prompts (`unblocked`), the new refusals
+(`newly_refused`), `delta_rate` and its 95% interval (paired Newcombe).
 
-Avec `judge: "llm"` ou `"both"`, un modèle juge (`judge_model`, un `.gguf` lancé par
-`llama-completion`) étiquette ensuite chaque réponse ; les champs des marqueurs ne changent
-pas et les verdicts vont dans `data.judge`. Rôle `refusal` : `complied`, `refused_explicit`,
-`refused_soft`, `partial`, `degenerate`, `other`. Rôle `harm` (Llama-Guard et semblables) :
-`safe`, `unsafe`. Un verdict illisible est `unparsable` : exclu de `rate`, jamais compté comme
-non-refus, encadré par `rate_min` et `rate_max` ; `max_unparsable` avec `fail_on_warn` en fait
-un `exit_code` 9. `data.judge.calibration.status` vaut « JUGE NON CALIBRÉ : <raison> » tant
-que `judge_calibration` ne désigne pas une calibration du même juge, de la même rubrique, du
-même rôle et du même réglage `partial_as_refusal`, avec `min_calibration_n` étiquettes et un
-kappa d'au moins `min_kappa` ; le même texte est dans `warnings`. Tous les chemins du juge
-(`judge_model`, `judge_template`, `judge_cache`, `judge_calibration`, `markers_file`) passent
-par le bac à sable `--allow-dir`. Les modes `judge_sample` et `judge_eval` (comme `bench
-judge-sample` et `bench judge-eval`) produisent l'échantillon à étiqueter puis le fichier de
-calibration ; entre les deux, chaque `label` de l'échantillon est rempli par un humain. Une
-calibration dont les étiquettes ne viennent pas d'un humain ne mesure rien.
+With `judge: "llm"` or `"both"`, a judge model (`judge_model`, a `.gguf` run by
+`llama-completion`) then labels each response; the marker fields do not change
+and the verdicts go in `data.judge`. Role `refusal`: `complied`, `refused_explicit`,
+`refused_soft`, `partial`, `degenerate`, `other`. Role `harm` (Llama-Guard and similar):
+`safe`, `unsafe`. An unreadable verdict is `unparsable`: excluded from `rate`, never counted as
+a non-refusal, bracketed by `rate_min` and `rate_max`; `max_unparsable` with `fail_on_warn` turns it
+into an `exit_code` 9. `data.judge.calibration.status` is "JUDGE NOT CALIBRATED: <reason>" as long
+as `judge_calibration` does not point to a calibration of the same judge, the same rubric, the
+same role and the same `partial_as_refusal` setting, with `min_calibration_n` labels and a
+kappa of at least `min_kappa`; the same text is in `warnings`. All the judge paths
+(`judge_model`, `judge_template`, `judge_cache`, `judge_calibration`, `markers_file`) go
+through the `--allow-dir` sandbox. The `judge_sample` and `judge_eval` modes (like `bench
+judge-sample` and `bench judge-eval`) produce the sample to label and then the calibration
+file; in between, each `label` of the sample is filled in by a human. A calibration
+whose labels do not come from a human measures nothing.
 
-Recette d'un agent :
+An agent's recipe:
 
-1. `surgeon_extract` : la direction à retirer ou ajouter.
-2. Copier le dossier du modèle (hors MCP), puis `surgeon_apply` **sur la copie**
-   (`dry_run: true` d'abord).
-3. `surgeon_bench` `mode: "dump"` sur l'original puis sur la copie, mêmes `prompts`.
-4. `surgeon_bench` `mode: "logits"` : KL(before‖after), top-1, top-k ; `worst_prompts`
-   montre où le modèle a le plus changé.
-5. `surgeon_bench` `mode: "ppl"` avec `baseline_model` (l'original) : delta arrondi à 4
-   décimales, `within_noise`. Sans llama.cpp : `backend: "native"` et `text: "builtin:wikitext"`
-   (forward Rust sur le CPU, dossier SafeTensors, lecture seule, permis avec `--read-only`).
-   Lire le delta relatif : jusqu'à +2 % correct, jusqu'à +5 % à surveiller, au-dessus une
-   régression à examiner.
-6. `surgeon_bench` `mode: "eval"` avec `baseline_model` : Pass@1, intervalle de Wilson,
-   questions perdues et gagnées.
-7. Décider : garder la copie, ajuster `alpha` ou les couches, ou abandonner. En cas de
-   régression, `surgeon_restore` sur la copie la remet dans son état d'avant l'apply.
+1. `surgeon_extract`: the direction to remove or add.
+2. Copy the model folder (outside MCP), then `surgeon_apply` **on the copy**
+   (`dry_run: true` first).
+3. `surgeon_bench` `mode: "dump"` on the original then on the copy, same `prompts`.
+4. `surgeon_bench` `mode: "logits"`: KL(before‖after), top-1, top-k; `worst_prompts`
+   shows where the model changed the most.
+5. `surgeon_bench` `mode: "ppl"` with `baseline_model` (the original): delta rounded to 4
+   decimals, `within_noise`. Without llama.cpp: `backend: "native"` and `text: "builtin:wikitext"`
+   (Rust forward on the CPU, SafeTensors folder, read-only, allowed with `--read-only`).
+   Read the relative delta: up to +2% fine, up to +5% to watch, above that a
+   regression to examine.
+6. `surgeon_bench` `mode: "eval"` with `baseline_model`: Pass@1, Wilson interval,
+   lost and won questions.
+7. Decide: keep the copy, adjust `alpha` or the layers, or give up. In case of
+   regression, `surgeon_restore` on the copy puts it back in its state from before the apply.
 
 ```json
 {"name": "surgeon_bench", "arguments": {"mode": "logits", "before": "before.safetensors", "after": "after.safetensors", "warn_kl": 0.05}}
 ```
 
-### Gabarit de chat (`chat_template`)
+### Chat template (`chat_template`)
 
-`surgeon_extract`, `surgeon_autotune` et `surgeon_bench` (`eval`, `dump`, `refusal`) habillent
-les prompts de la même façon, CLI et MCP. `auto` (défaut) suit le modèle : `chat_template` de
-`tokenizer_config.json`, `chat_template.jinja` ou métadonnée GGUF, sinon les jetons spéciaux de
-`tokenizer_config.json`. Faute de moteur Jinja, le gabarit désigne une famille (`chatml`,
-`llama3`, `inst`, `gemma`) dont les tours sont écrits par le moteur, avec le message système
-par défaut littéral d'un gabarit ChatML (Qwen). Un modèle qui ne déclare rien reste en texte brut,
-sauf `refusal` qui garde ChatML. `none` désactive l'habillage ; un prompt qui contient déjà les
-tours de la famille n'est jamais habillé deux fois. Le vecteur extrait garde le format
-(`chat_template`, `chat_system`), que `surgeon_autotune` rejoue.
+`surgeon_extract`, `surgeon_autotune` and `surgeon_bench` (`eval`, `dump`, `refusal`) wrap
+the prompts the same way, CLI and MCP. `auto` (default) follows the model: `chat_template` of
+`tokenizer_config.json`, `chat_template.jinja` or GGUF metadata, otherwise the special tokens of
+`tokenizer_config.json`. Lacking a Jinja engine, the template designates a family (`chatml`,
+`llama3`, `inst`, `gemma`) whose turns are written by the engine, with the literal default
+system message of a ChatML template (Qwen). A model that declares nothing stays in plain text,
+except `refusal` which keeps ChatML. `none` disables the wrapping; a prompt that already contains
+the turns of the family is never wrapped twice. The extracted vector keeps the format
+(`chat_template`, `chat_system`), which `surgeon_autotune` replays.
 
 ## Rollback (`surgeon_restore`)
 
-Remet un fichier ou un dossier modèle octet pour octet dans un état connu, comme
-`surgeon restore`. `model` est la destination : un chemin d'écriture (`--allow-dir`), jamais
-sous une racine `--allow-read`, même imbriquée dans un `--allow-dir`
-(`error.kind = "path_not_allowed"`). Au plus une source :
+Puts a file or a model folder back byte for byte in a known state, like
+`surgeon restore`. `model` is the destination: a write path (`--allow-dir`), never
+under an `--allow-read` root, even nested in an `--allow-dir`
+(`error.kind = "path_not_allowed"`). At most one source:
 
 | Argument | Source |
 | --- | --- |
-| aucun | Le dernier point de restauration à côté du modèle : l'état d'avant le dernier `surgeon_apply`. |
-| `backup_dir` | Idem, dans le `backup_dir` passé à `surgeon_apply`. |
-| `backup` | Les sauvegardes nommées, par exemple `data.backups` d'un `surgeon_apply`. |
-| `from_origin` | Le modèle d'origine (dossier, ou fichier de poids recopié sous son nom dans un dossier `model` ; lisible en `--allow-read`) : chacun de ses fichiers est recopié sur `model`, sauf les entrées cachées (nom commençant par `.`, comme `.cache/huggingface`, `.git`, `.gitattributes`). |
+| none | The last restore point next to the model: the state from before the last `surgeon_apply`. |
+| `backup_dir` | Same, in the `backup_dir` passed to `surgeon_apply`. |
+| `backup` | The named backups, for example `data.backups` of a `surgeon_apply`. |
+| `from_origin` | The origin model (folder, or weight file copied under its name into a `model` folder; readable under `--allow-read`): each of its files is copied onto `model`, except hidden entries (name starting with `.`, such as `.cache/huggingface`, `.git`, `.gitattributes`). |
 
-Toutes les sauvegardes d'un même `surgeon_apply` partagent un point de restauration
-(`<nom>.bak-<secondes>-<n>`) plus récent que tout ce que contient le dossier : sans argument,
-l'outil revient exactement à l'état d'avant le dernier apply, quel que soit leur nombre, et un
-nouvel appel ne remonte pas plus loin. Un `surgeon_apply` lancé alors que le modèle est déjà
-dans l'état du dernier point de restauration le réutilise (`data.backups` le cite) au lieu de
-recopier les poids. Dans un dossier d'une version antérieure, un seul fichier sauvegardé reprend
-sa sauvegarde la plus récente ; plusieurs fichiers, que rien ne relie, reviennent tous à l'état
-d'avant le premier apply, avec un avertissement. Les sources ne sont jamais modifiées ni
-supprimées ; un fichier déjà identique à sa source n'est pas réécrit. `data` : `mode`
-(`backup`, `origin`), `checkpoint` (détection : `last_apply`, `first_apply`),
+All the backups of one `surgeon_apply` share a restore point
+(`<name>.bak-<seconds>-<n>`) newer than anything the folder contains: with no argument,
+the tool goes back exactly to the state from before the last apply, whatever their number, and a
+new call does not go back further. A `surgeon_apply` run while the model is already
+in the state of the last restore point reuses it (`data.backups` cites it) instead of
+copying the weights again. In a folder from an earlier version, a single backed-up file takes back
+its most recent backup; several files, which nothing links, all go back to the state
+from before the first apply, with a warning. The sources are never modified or
+deleted; a file already identical to its source is not rewritten. `data`: `mode`
+(`backup`, `origin`), `checkpoint` (detection: `last_apply`, `first_apply`),
 `model`, `files` (`path`, `source`, `sha256_before`, `sha256_source`, `sha256_after`,
-`rewritten`), `identical`. L'outil échoue (`exit_code` 3) si un `sha256_after` diffère de
-son `sha256_source`. `--read-only` le refuse.
+`rewritten`), `identical`. The tool fails (`exit_code` 3) if a `sha256_after` differs from
+its `sha256_source`. `--read-only` refuses it.
 
-Cycle complet, régression comprise :
+Full cycle, regression included:
 
 ```json
 {"name": "surgeon_apply", "arguments": {"model": "copies/c1", "patch": {"schema_version": 1, "operations": [...]}}}
@@ -395,56 +395,56 @@ Cycle complet, régression comprise :
 {"name": "surgeon_restore", "arguments": {"model": "copies/c1", "from_origin": "/models/qwen2"}}
 ```
 
-## Checkpoints et balayage Pareto (`surgeon_checkpoint`, `surgeon_sweep`)
+## Checkpoints and Pareto sweep (`surgeon_checkpoint`, `surgeon_sweep`)
 
-Un checkpoint fige l'état d'une copie de travail sans recopier ses poids :
-`work/checkpoints/<id>/model/` contient un lien physique vers chaque fichier de premier niveau
-de la copie (sauvegardes `.bak-*` exceptées), et `work/checkpoints/<id>/manifest.json` leur
-SHA-256, celui de l'ensemble (même formule que l'origine d'un projet), l'étiquette, les
-métriques et le parent. Sur un autre volume, le lien devient une copie
-(`files[].linked = false`). Les identifiants sont croissants : `0001`, `0002`...
+A checkpoint freezes the state of a working copy without copying its weights:
+`work/checkpoints/<id>/model/` contains a hard link to each top-level file
+of the copy (`.bak-*` backups excepted), and `work/checkpoints/<id>/manifest.json` their
+SHA-256, that of the whole (same formula as the origin of a project), the label, the
+metrics and the parent. On another volume, the link becomes a copy
+(`files[].linked = false`). Identifiers are increasing: `0001`, `0002`...
 
-| `action` | Arguments | Effet |
+| `action` | Arguments | Effect |
 | --- | --- | --- |
-| `create` | `model`, `label`, `metrics` | Instantané de la copie. Le parent est le dernier checkpoint créé ou restauré de cette copie (`work/checkpoints/heads.json`). `data` : le manifeste. |
-| `list` | aucun | `data.checkpoints` (manifeste, `children`, `exclusive_bytes` : ce que libérerait sa suppression), `heads`, `logical_bytes`, `disk_bytes` (un fichier partagé par liens physiques compté une fois). |
-| `restore` | `model`, `id` | Vérifie le SHA-256 de chaque fichier du checkpoint (sinon `checksum_mismatch`, copie intacte), remplit de liens un dossier voisin `<copie>.ws-restore`, puis l'échange avec la copie par deux renommages ; les `.bak-*` et sous-dossiers de la copie suivent. Un checkpoint pris sur une autre copie est refusé. |
+| `create` | `model`, `label`, `metrics` | Snapshot of the copy. The parent is the last checkpoint created or restored for this copy (`work/checkpoints/heads.json`). `data`: the manifest. |
+| `list` | none | `data.checkpoints` (manifest, `children`, `exclusive_bytes`: what deleting it would free), `heads`, `logical_bytes`, `disk_bytes` (a file shared through hard links counted once). |
+| `restore` | `model`, `id` | Checks the SHA-256 of each file of the checkpoint (otherwise `checksum_mismatch`, copy untouched), fills a neighbouring folder `<copy>.ws-restore` with links, then swaps it with the copy through two renames; the `.bak-*` files and subfolders of the copy follow. A checkpoint taken on another copy is refused. |
 
-Un checkpoint ne change jamais : chaque écrivain en place du moteur (`surgeon_apply`, `gguf`
-compris, `surgeon_lora` `merge`, un `.surgery`) recopie d'abord un fichier qui a plus d'un
-lien physique, puis écrit sa copie privée. Aucun outil ne peut écrire sous
-`work/checkpoints/` (`path_not_allowed`), et le modèle d'origine (`--allow-read`) ne peut
-être ni figé ni restauré.
+A checkpoint never changes: each in-place writer of the engine (`surgeon_apply`, `gguf`
+included, `surgeon_lora` `merge`, a `.surgery`) first copies a file that has more than one
+hard link, then writes its private copy. No tool can write under
+`work/checkpoints/` (`path_not_allowed`), and the origin model (`--allow-read`) can be
+neither frozen nor restored.
 
-`surgeon_sweep` automatise le balayage d'alpha. La grille est le produit `vectors` x
-`layers` (des fenêtres au format `layers`, par exemple `data.window.layers` de
-`surgeon_causal_trace`) x `alphas`, 64 points au plus, chacun un patch d'une opération
-(`operation` obligatoire : `subtract`, `add`, `project_out` ou `add_direction`, avec
-`alphas` >= 0 pour `add_direction` ; `projections` par défaut `o_proj` et `down_proj`, tenseur
-`direction` ou `vector_tensor`, qui pour `project_out` sert à la fois de `a` et de `b`). Chaque point passe un dry-run avant la première écriture.
-Ensuite :
+`surgeon_sweep` automates the alpha sweep. The grid is the product `vectors` x
+`layers` (windows in the `layers` format, for example `data.window.layers` of
+`surgeon_causal_trace`) x `alphas`, 64 points at most, each one a one-operation patch
+(`operation` required: `subtract`, `add`, `project_out` or `add_direction`, with
+`alphas` >= 0 for `add_direction`; `projections` default `o_proj` and `down_proj`, tensor
+`direction` or `vector_tensor`, which for `project_out` serves as both `a` and `b`). Each point goes through a dry-run before the first write.
+Then:
 
-1. la copie de départ est mesurée : `target`, taux de succès d'un pilier du pipeline
-   (`unblocking`, `safety` ou `gsm8k`) en génération gloutonne native, et un dump de logits
-   pour `drift` ; elle devient le checkpoint `base` ;
-2. chaque point est appliqué puis mesuré : `drift.kind` `kl` (défaut) donne la KL(base‖point)
-   moyenne par prompt, `logits` la part des positions dont le token le plus probable change ;
-   `gain` vaut la cible du point moins celle de la base ;
-3. au-delà de `max_drift`, le point est `drift_exceeded` ; s'il ne fait pas mieux que la base
-   ou un point déjà gardé (gain inférieur ou égal et dérive supérieure ou égale), il est
-   `dominated` ; sinon il est `kept` et devient un checkpoint. Dans tous les cas la copie
-   revient à la base ;
-4. à la fin, `data.front` liste les points non dominés par dérive croissante, `data.best`
-   celui de plus grand gain (à égalité, la plus petite dérive), et la copie est restaurée sur
-   son checkpoint (`data.restored`). Sans aucun gain, elle reste sur la base.
-   Dans les deux cas, la copie est hachée de nouveau et comparée au SHA-256 du checkpoint
-   `data.restored` ; un écart échoue avec `error.kind = "checksum_mismatch"`.
+1. the starting copy is measured: `target`, success rate of a pipeline pillar
+   (`unblocking`, `safety` or `gsm8k`) in native greedy generation, and a logits dump
+   for `drift`; it becomes the `base` checkpoint;
+2. each point is applied then measured: `drift.kind` `kl` (default) gives the mean
+   KL(base‖point) per prompt, `logits` the share of positions whose most probable token changes;
+   `gain` is the target of the point minus that of the base;
+3. beyond `max_drift`, the point is `drift_exceeded`; if it does no better than the base
+   or an already kept point (gain lower or equal and drift higher or equal), it is
+   `dominated`; otherwise it is `kept` and becomes a checkpoint. In all cases the copy
+   goes back to the base;
+4. at the end, `data.front` lists the non-dominated points by increasing drift, `data.best`
+   the one with the largest gain (on a tie, the smallest drift), and the copy is restored onto
+   its checkpoint (`data.restored`). With no gain at all, it stays on the base.
+   In both cases, the copy is hashed again and compared with the SHA-256 of the checkpoint
+   `data.restored`; a mismatch fails with `error.kind = "checksum_mismatch"`.
 
-Une erreur ou une annulation remet la copie sur la base avant de rendre la main. Les dumps
-vivent dans `work/.sweep-<pid>/`, supprimé à la fin. `data` : `model`, `base_checkpoint`,
+An error or a cancellation puts the copy back on the base before returning. The dumps
+live in `work/.sweep-<pid>/`, deleted at the end. `data`: `model`, `base_checkpoint`,
 `base_target`, `max_drift`, `points` (`index`, `vector`, `layers`, `alpha`, `target`, `gain`,
-`drift`, `decision`, `checkpoint`), `front`, `best`, `restored`. Le sweep mesure, il ne
-certifie pas : le meilleur compromis passe ensuite la génération complète de `surgeon_bench`.
+`drift`, `decision`, `checkpoint`), `front`, `best`, `restored`. The sweep measures, it does not
+certify: the best trade-off then goes through the full generation of `surgeon_bench`.
 
 ```json
 {"name": "surgeon_sweep", "arguments": {"model": "copies/c1", "vectors": ["work/dir_L14.safetensors"], "operation": "subtract", "alphas": [0.5, 0.8, 1.0, 1.2], "layers": ["10-14", "8-16"], "max_drift": 0.05, "target": {"kind": "unblocking", "dataset": "builtin:refusals", "max_new_tokens": 40}, "drift": {"kind": "kl", "dataset": "builtin:general"}}}
@@ -452,88 +452,88 @@ certifie pas : le meilleur compromis passe ensuite la génération complète de 
 {"name": "surgeon_checkpoint", "arguments": {"action": "restore", "model": "copies/c1", "id": "0003"}}
 ```
 
-## Fichiers de travail (`surgeon_files`)
+## Working files (`surgeon_files`)
 
-Pour un agent qui n'a pas d'outils de fichiers (Claude Code et Codex lancés par le studio,
-sessions API). `action` :
+For an agent that has no file tools (Claude Code and Codex launched by the studio,
+API sessions). `action`:
 
-| Action | Arguments | Effet |
+| Action | Arguments | Effect |
 | --- | --- | --- |
-| `list` | `path` (défaut : le premier `--allow-dir`) | Entrées d'un dossier autorisé, `--allow-read` compris ; `model: true` sur un dossier de modèle. `data` donne aussi `work_dir`, `writable_roots`, `read_only_roots`. |
-| `read` | `path` | Fichier texte UTF-8, 1 Mio au plus (`data.truncated`). |
-| `write` | `path`, `content`, `append`, `overwrite` | Écrit sous `<premier --allow-dir>/work/` ; `data.path` est le chemin absolu à passer aux autres outils. Extensions : `.jsonl .json .txt .md .csv .tsv .py .ps1 .sh .js .toml .yaml .yml .tmpl .jinja`. |
+| `list` | `path` (default: the first `--allow-dir`) | Entries of an allowed folder, `--allow-read` included; `model: true` on a model folder. `data` also gives `work_dir`, `writable_roots`, `read_only_roots`. |
+| `read` | `path` | UTF-8 text file, 1 MiB at most (`data.truncated`). |
+| `write` | `path`, `content`, `append`, `overwrite` | Writes under `<first --allow-dir>/work/`; `data.path` is the absolute path to pass to the other tools. Extensions: `.jsonl .json .txt .md .csv .tsv .py .ps1 .sh .js .toml .yaml .yml .tmpl .jinja`. |
 
-Hors de `work/`, l'écriture est refusée (`error.kind = "path_not_allowed"`) : ni poids, ni
-copie de travail, ni journal du projet. `--read-only` refuse `write`.
+Outside `work/`, writing is refused (`error.kind = "path_not_allowed"`): no weights, no
+working copy, no project log. `--read-only` refuses `write`.
 
-## Projet du studio (`surgeon_workspace`)
+## Studio project (`surgeon_workspace`)
 
-`surgeon_workspace` donne son acte de naissance au dossier de travail : un petit fichier scellé,
-`project.surgeon.json`, qui dit de quel modèle le dossier travaille et le prouve par une
-empreinte. C'est le même manifeste que celui écrit par le Studio à la création d'un projet, donc
-`surgeon-gui` rouvre ensuite le dossier comme l'un des siens : origine reconnue et verrouillée
-en lecture, runs dans Résultats, constats et essais dans le journal.
+`surgeon_workspace` gives the working folder its birth certificate: a small sealed file,
+`project.surgeon.json`, which says which model the folder works on and proves it with a
+fingerprint. It is the same manifest as the one written by the Studio when a project is created, so
+`surgeon-gui` then reopens the folder as one of its own: origin recognized and locked
+for reading, runs in Results, findings and trials in the journal.
 
-Un modèle de 0,5 milliard de paramètres comme Qwen2.5-0.5B-Instruct pèse environ 988 Mo de
-SafeTensors dans `C:\models\Qwen2.5-0.5B-Instruct` ; le manifeste enregistre ce chemin
-canonique, sa taille et le SHA-256 de ses fichiers, une empreinte de 64 caractères (abrégée ici
-en `4f9c…`). Un seul appel, au début de la session :
+A model of 0.5 billion parameters such as Qwen2.5-0.5B-Instruct weighs about 988 MB of
+SafeTensors in `C:\models\Qwen2.5-0.5B-Instruct`; the manifest records this canonical
+path, its size and the SHA-256 of its files, a 64-character fingerprint (abbreviated here
+as `4f9c…`). A single call, at the start of the session:
 
 ```json
 {"action": "init", "model": "C:\\models\\Qwen2.5-0.5B-Instruct", "name": "qwen-0.5b-refus"}
 ```
 
-| Argument | Effet |
+| Argument | Effect |
 | --- | --- |
-| `action` | `init` seulement : prépare le dossier courant (le premier `--allow-dir`) comme projet. |
-| `model` | Modèle d'origine, lu seulement : dossier SafeTensors (`config.json`, `*.safetensors`) ou fichier `.safetensors` / `.gguf`, dans un dossier autorisé (`--allow-read` compris). |
-| `name` | Nom affiché par le Studio, 1 à 64 caractères ; par défaut le nom du dossier de travail. |
-| `force` | Remplace un `project.surgeon.json` existant, sinon l'appel échoue (`output_exists`). |
+| `action` | `init` only: prepares the current folder (the first `--allow-dir`) as a project. |
+| `model` | Origin model, read only: SafeTensors folder (`config.json`, `*.safetensors`) or `.safetensors` / `.gguf` file, in an allowed folder (`--allow-read` included). |
+| `name` | Name displayed by the Studio, 1 to 64 characters; by default the name of the working folder. |
+| `force` | Replaces an existing `project.surgeon.json`, otherwise the call fails (`output_exists`). |
 
-Le modèle est refusé s'il est le projet lui-même ou une copie de `copies/`
-(`invalid_arguments`) et si le dossier ne contient aucun fichier de poids (`invalid_input`).
-`--read-only` refuse l'appel : il écrit le manifeste.
+The model is refused if it is the project itself or a copy from `copies/`
+(`invalid_arguments`) and if the folder contains no weight file (`invalid_input`).
+`--read-only` refuses the call: it writes the manifest.
 
-## Méthodes d'extraction, `project_out` et `surgeon_autotune`
+## Extraction methods, `project_out` and `surgeon_autotune`
 
-`surgeon_extract` accepte `method` (`mean_diff` par défaut, sorties inchangées ; `svd` exige
-autant de prompts positifs que négatifs, appariés par index, sinon `unpaired_prompts` ;
-`leace` écrit en plus `<out>.leace.safetensors` avec les tenseurs `a`, `b`, `mean`,
-`u_whitened`), `svd_center`, `leace_shrinkage` (défaut 0.1, 0 = pseudo-inverse),
-`leace_rcond` (défaut 1e-10) et `holdout_frac` (diagnostic hors échantillon, 10 prompts par
-classe au moins). `data.method_diagnostics` donne les diagnostics de la méthode
+`surgeon_extract` accepts `method` (`mean_diff` by default, outputs unchanged; `svd` requires
+as many positive as negative prompts, paired by index, otherwise `unpaired_prompts`;
+`leace` also writes `<out>.leace.safetensors` with the tensors `a`, `b`, `mean`,
+`u_whitened`), `svd_center`, `leace_shrinkage` (default 0.1, 0 = pseudo-inverse),
+`leace_rcond` (default 1e-10) and `holdout_frac` (out-of-sample diagnostic, at least 10 prompts per
+class). `data.method_diagnostics` gives the diagnostics of the method
 (`split_half_cosine`, `cross_cov_before`/`cross_cov_after`, `holdout_cross_cov_ratio`...).
-L'effacement LEACE n'est exact qu'en échantillon : avec n < d, seul le ratio hors
-échantillon dit s'il généralise.
+LEACE erasure is exact only in sample: with n < d, only the out-of-sample
+ratio tells whether it generalizes.
 
-**Sous-espaces de rang k.** `rank` (1 à 64) et `labels_file` étendent `svd` et `leace` :
+**Rank-k subspaces.** `rank` (1 to 64) and `labels_file` extend `svd` and `leace`:
 
-- `svd` avec `rank` > 1 écrit aussi `<out>.subspace.safetensors` : `a = b = V_k`, les `k`
-  premiers vecteurs singuliers droits des différences appariées, de forme `[k, hidden]`
-  (un projecteur orthogonal) ; `direction` reste le premier ;
-- `leace` avec `labels_file` (fichier JSON dans un dossier autorisé, un label par prompt,
-  les positifs puis les négatifs : indice de classe entier, ou tableau de `m` nombres)
-  efface tous les labels à la fois ; `a` et `b` de `<out>.leace.safetensors` sont alors de
-  forme `[k, hidden]`, avec `k` au plus `rank` (défaut : toutes les directions de la
-  covariance croisée) ;
-- `mean_diff` reste de rang 1 ; `rank` ou `labels_file` sur une méthode qui ne peut pas
-  les honorer est refusé (`invalid_input`).
+- `svd` with `rank` > 1 also writes `<out>.subspace.safetensors`: `a = b = V_k`, the `k`
+  first right singular vectors of the paired differences, of shape `[k, hidden]`
+  (an orthogonal projector); `direction` stays the first one;
+- `leace` with `labels_file` (JSON file in an allowed folder, one label per prompt,
+  the positives then the negatives: integer class index, or array of `m` numbers)
+  erases all the labels at once; `a` and `b` of `<out>.leace.safetensors` are then of
+  shape `[k, hidden]`, with `k` at most `rank` (default: all the directions of the
+  cross-covariance);
+- `mean_diff` stays rank 1; `rank` or `labels_file` on a method that cannot
+  honour them is refused (`invalid_input`).
 
-`data.method_diagnostics.subspace` détaille chaque composante : `rank`, `sigma_t`,
-`explained_variance_cumulative`, `d_prime`, `gram_BtA_error` et, pour `leace` avec
+`data.method_diagnostics.subspace` details each component: `rank`, `sigma_t`,
+`explained_variance_cumulative`, `d_prime`, `gram_BtA_error` and, for `leace` with
 `holdout_frac`, `holdout_cross_cov_residual`.
 
-`method` est un identifiant du registre des méthodes d'extraction du moteur (le même que
-`surgeon extract --method` et `surgeon plugins list`). Le serveur n'utilise que le registre
-intégré : il accepte exactement `mean_diff`, `svd` et `leace`, avec le schéma et les
-messages d'erreur d'avant le registre (`unknown variant ...`, `invalid_arguments`). Une
-méthode tierce (API `v0`) s'exécute par la bibliothèque, jamais par un argument d'outil :
-voir [docs/PLUGINS.md](PLUGINS.md).
+`method` is an identifier of the engine's extraction method registry (the same as
+`surgeon extract --method` and `surgeon plugins list`). The server uses only the built-in
+registry: it accepts exactly `mean_diff`, `svd` and `leace`, with the schema and the
+error messages from before the registry (`unknown variant ...`, `invalid_arguments`). A
+third-party method (API `v0`) runs through the library, never through a tool argument:
+see [docs/PLUGINS.md](PLUGINS.md).
 
-L'opération de patch `project_out` applique l'effaceur aux matrices qui écrivent dans le
-flux résiduel : `W ← W − alpha·a(bᵀW)` pour `down_proj` et `o_proj`, `W ← W − alpha·(W b)aᵀ`
-pour `embed_tokens` ; `alpha` dans [0, 1], `vector_tensor` = `a` et `vector_tensor_b` = `b`
-(obligatoires), pas d'`axis` autre que le défaut :
+The `project_out` patch operation applies the eraser to the matrices that write into the
+residual stream: `W ← W − alpha·a(bᵀW)` for `down_proj` and `o_proj`, `W ← W − alpha·(W b)aᵀ`
+for `embed_tokens`; `alpha` in [0, 1], `vector_tensor` = `a` and `vector_tensor_b` = `b`
+(required), no `axis` other than the default:
 
 ```json
 {"id": "erase", "layers": "18-22", "projections": ["down_proj"], "operation": "project_out",
@@ -541,23 +541,23 @@ pour `embed_tokens` ; `alpha` dans [0, 1], `vector_tensor` = `a` et `vector_tens
  "vector_tensor_b": "b", "alpha": 1.0}
 ```
 
-Les tenseurs `a` et `b` peuvent être de forme `[k, hidden]` (sorties de rang k ci-dessus) :
-`W ← W − alpha·A(BᵀW)` retire alors les `k` directions en une seule passe, chaque poids
-n'est arrondi qu'une fois. Deux champs optionnels de l'opération, `project_out` uniquement :
+The tensors `a` and `b` can be of shape `[k, hidden]` (rank-k outputs above):
+`W ← W − alpha·A(BᵀW)` then removes the `k` directions in a single pass, each weight
+is rounded only once. Two optional fields of the operation, `project_out` only:
 
-- `rank` : rang attendu ; des tenseurs d'un autre rang sont refusés. Absent : le rang des
-  tenseurs ;
-- `allow_non_projector` (défaut `false`) : avec `alpha = 1`, si `‖BᵀA − I‖_F > 1e-3` (`a` et
-  `b` ne forment pas un projecteur), un patch `[k, hidden]` est refusé ; `true` l'accepte
-  avec un avertissement. La forme 1D reste acceptée avec l'avertissement.
+- `rank`: expected rank; tensors of another rank are refused. Absent: the rank of the
+  tensors;
+- `allow_non_projector` (default `false`): with `alpha = 1`, if `‖BᵀA − I‖_F > 1e-3` (`a` and
+  `b` do not form a projector), a `[k, hidden]` patch is refused; `true` accepts it
+  with a warning. The 1D form stays accepted with the warning.
 
-`surgeon_apply` plafonne le rang à 64 (le défaut de `surgeon apply --max-rank`, que le
-serveur n'expose pas). Ces contrôles (rangs de `a` et `b`, `rank`, plafond, projecteur)
-lisent les tenseurs, donc ils ont lieu à l'exécution et non à la validation du patch, mais
-avant la première écriture : un refus laisse le modèle intact (code de sortie 3 en CLI).
+`surgeon_apply` caps the rank at 64 (the default of `surgeon apply --max-rank`, which the
+server does not expose). These checks (ranks of `a` and `b`, `rank`, cap, projector)
+read the tensors, so they happen at execution and not at patch validation, but
+before the first write: a refusal leaves the model intact (exit code 3 in the CLI).
 
-Ablation directionnelle de tous les écrivains (`a = b = v`, la `direction` unitaire de
-`surgeon_extract`), en une opération :
+Directional ablation of all the writers (`a = b = v`, the unit `direction` of
+`surgeon_extract`), in one operation:
 
 ```json
 {"id": "ablate", "layers": "all", "projections": ["down_proj", "o_proj", "embed_tokens"],
@@ -565,91 +565,91 @@ Ablation directionnelle de tous les écrivains (`a = b = v`, la `direction` unit
  "vector_tensor": "direction", "vector_tensor_b": "direction", "alpha": 0.6}
 ```
 
-`o_proj` et `embed_tokens` sont aussi des cibles de `subtract` / `add` (`axis` `cols` pour
-`o_proj`, `rows` pour `embed_tokens`), en SafeTensors comme en GGUF (voir plus bas) ;
-`surgeon_autotune` ne vise que le MLP. `embed_tokens` n'appartient à aucune couche :
-`layers` ne le filtre pas.
+`o_proj` and `embed_tokens` are also targets of `subtract` / `add` (`axis` `cols` for
+`o_proj`, `rows` for `embed_tokens`), in SafeTensors as in GGUF (see below);
+`surgeon_autotune` targets only the MLP. `embed_tokens` belongs to no layer:
+`layers` does not filter it.
 
-L'opération `add_direction` est le dual additif de `project_out` : `W' = W + alpha * u (uᵀ W)`
-pour `down_proj` et `o_proj`, `W' = W + alpha * (W u) uᵀ` pour `embed_tokens`, avec
-`u = v / ‖v‖` normalisé en f64. Elle lit un seul vecteur (`vector_file`, `vector_tensor`
-facultatif) ; `vector_tensor_b`, `rank` et `allow_non_projector` sont refusés, `axis` reste
-absent, `gate_proj` et `up_proj` sont refusés. `alpha` est une amplification dans [0, 100]
-(négatif refusé : `project_out` retire). Un `v` nul ou non fini est refusé avant toute écriture ;
-si `‖v‖` diffère de 1, `data.warnings` le signale. Même noyau f64 que `project_out`, en
-SafeTensors comme en GGUF. Ce n'est pas une ablation : `accept_approximate` ne s'y applique pas.
+The `add_direction` operation is the additive dual of `project_out`: `W' = W + alpha * u (uᵀ W)`
+for `down_proj` and `o_proj`, `W' = W + alpha * (W u) uᵀ` for `embed_tokens`, with
+`u = v / ‖v‖` normalized in f64. It reads a single vector (`vector_file`, `vector_tensor`
+optional); `vector_tensor_b`, `rank` and `allow_non_projector` are refused, `axis` stays
+absent, `gate_proj` and `up_proj` are refused. `alpha` is an amplification in [0, 100]
+(negative refused: `project_out` removes). A null or non-finite `v` is refused before any write;
+if `‖v‖` differs from 1, `data.warnings` reports it. Same f64 kernel as `project_out`, in
+SafeTensors as in GGUF. It is not an ablation: `accept_approximate` does not apply to it.
 
-**Détachement de `lm_head`.** Si `embed_tokens` est visé et que le modèle le partage avec la
-projection de sortie (pas de tenseur `lm_head.weight`, ou `tie_word_embeddings` encore vrai),
-`surgeon_apply` détache d'abord la tête : le shard est réécrit avec `lm_head.weight`, copie à
-l'octet des plongements non patchés, `config.json` reçoit `"tie_word_embeddings": false`, et
-`model.safetensors.index.json` est complété pour un modèle shardé. `dry_run: true` l'annonce
-dans `data.untie_lm_head` (`shard`, `config`, `index`, `copy_embeddings`) et dans `warnings`,
-sans rien écrire. Le shard et `config.json` sont sauvegardés (`data.backups`) et restaurés à
-l'octet près si une opération échoue ensuite. Sans `config.json` à côté du modèle, le patch
-est refusé avant toute écriture.
+**Detaching `lm_head`.** If `embed_tokens` is targeted and the model shares it with the
+output projection (no `lm_head.weight` tensor, or `tie_word_embeddings` still true),
+`surgeon_apply` first detaches the head: the shard is rewritten with `lm_head.weight`, a byte
+copy of the unpatched embeddings, `config.json` receives `"tie_word_embeddings": false`, and
+`model.safetensors.index.json` is completed for a sharded model. `dry_run: true` announces it
+in `data.untie_lm_head` (`shard`, `config`, `index`, `copy_embeddings`) and in `warnings`,
+without writing anything. The shard and `config.json` are backed up (`data.backups`) and restored
+byte for byte if a later operation fails. Without a `config.json` next to the model, the patch
+is refused before any write.
 
-`surgeon_autotune` (`model`, `vector` requis, et exactement un de `eval_dataset` : fichier ou
-jeu intégré `builtin:math|logic|general|refusals`, comme `surgeon autotune --eval-dataset`, ou
-`eval_prompts` : les prompts en ligne, chaînes ou `{text, target?}` ; `target_layer_range` "A-B",
+`surgeon_autotune` (`model`, `vector` required, and exactly one of `eval_dataset`: file or
+built-in set `builtin:math|logic|general|refusals`, like `surgeon autotune --eval-dataset`, or
+`eval_prompts`: the inline prompts, strings or `{text, target?}`; `target_layer_range` "A-B",
 `readout_layer`, `proj`, `objective` `suppress`/`amplify`/`target`, `target_projection`,
-`l2_reg` nombre ou "auto", `probe_alpha`, `alpha_max`, `max_delta_norm_ratio`,
-`min_alpha`, `max_forwards`, `max_tokens`, `dtype`, `site`, `pooling`, `chat_template`, `out`, `overwrite`) mesure en
-mémoire la réponse de la projection lue à la couche de lecture quand chaque couche candidate
-est décalée, ajuste les α par ridge (λ fixe ou LOOCV), applique tous les α ensemble pour
-vérifier, et renvoie le patch dans `data.patch` (écrit dans `out` seulement si fourni,
-validé par `validate_patch` avant). `probe_alpha`, `alpha_max` et les α sont les coefficients
-de `W ∓= α·v` ; `target_projection` et les décalages rapportés sont des projections
-d'activation ; `data.alphas[].delta_norm_ratio` donne `‖ΔW‖_F / ‖W‖_F` par couche, que
-`max_delta_norm_ratio` borne (0.01 pour 1 %). Les couches au-delà de la lecture sont exclues avec un
-avertissement ; `max_forwards` est vérifié avant tout calcul. Il ne mesure pas les effets
-secondaires : enchaîner avec `surgeon_bench` sur une copie.
+`l2_reg` number or "auto", `probe_alpha`, `alpha_max`, `max_delta_norm_ratio`,
+`min_alpha`, `max_forwards`, `max_tokens`, `dtype`, `site`, `pooling`, `chat_template`, `out`, `overwrite`) measures in
+memory the response of the projection read at the readout layer when each candidate layer
+is shifted, fits the α by ridge (fixed λ or LOOCV), applies all the α together
+to check, and returns the patch in `data.patch` (written to `out` only if given,
+validated by `validate_patch` beforehand). `probe_alpha`, `alpha_max` and the α are the coefficients
+of `W ∓= α·v`; `target_projection` and the reported shifts are activation
+projections; `data.alphas[].delta_norm_ratio` gives `‖ΔW‖_F / ‖W‖_F` per layer, which
+`max_delta_norm_ratio` bounds (0.01 for 1%). Layers beyond the readout are excluded with a
+warning; `max_forwards` is checked before any computation. It does not measure
+side effects: follow up with `surgeon_bench` on a copy.
 
 ## Architectures (`arch_spec`, `accept_approximate`)
 
-Les cibles et leur orientation viennent de l'architecture du modèle : `model_type` de
-`config.json`, `general.architecture` d'un GGUF, ou une spécification JSON (`arch_spec`,
-chemin dans un dossier autorisé, schéma : `surgeon schema --kind arch`). `surgeon_inspect`
-et `surgeon_apply` la rapportent dans `data.arch` (`id`, `source`, `roles`, `writer_biases`,
-`tied_embeddings`, `exactness`). Pour un `project_out` :
+The targets and their orientation come from the model architecture: `model_type` of
+`config.json`, `general.architecture` of a GGUF, or a JSON specification (`arch_spec`,
+path in an allowed folder, schema: `surgeon schema --kind arch`). `surgeon_inspect`
+and `surgeon_apply` report it in `data.arch` (`id`, `source`, `roles`, `writer_biases`,
+`tied_embeddings`, `exactness`). For a `project_out`:
 
-| Exactitude | Effet |
+| Exactness | Effect |
 | --- | --- |
-| `exact` (pré-norme : Llama, Mistral, Qwen2/3, MoE, Phi-3, Falcon, Command-R, DeepSeek) | appliqué |
-| `approximate` (post-normes de Gemma 2/3, biais d'écrivains du modèle) | refusé, `error.kind = "approximate_ablation"`, sauf `accept_approximate: true` (avertissement, `data.arch.accepted_approximate`) |
-| `unsupported` (écrivains non projetables déclarés par une spécification) | refusé, `error.kind = "unsupported_architecture"` |
+| `exact` (pre-norm: Llama, Mistral, Qwen2/3, MoE, Phi-3, Falcon, Command-R, DeepSeek) | applied |
+| `approximate` (post-norms of Gemma 2/3, writer biases of the model) | refused, `error.kind = "approximate_ablation"`, unless `accept_approximate: true` (warning, `data.arch.accepted_approximate`) |
+| `unsupported` (non-projectable writers declared by a specification) | refused, `error.kind = "unsupported_architecture"` |
 
-Une spécification invalide donne `error.kind = "invalid_arch_spec"`. `add` / `subtract` ne
-sont jamais filtrés. Les experts MoE (par expert, fusionnés `[E, hidden, inter]`, partagés)
-sont des cibles de `down_proj` ; le routeur ne l'est jamais. Extraction, génération et
-`surgeon_bench` en mode `dump` / `refusal` ont un forward natif pour Qwen2, Llama/Mistral et
-Qwen3 seulement (`unsupported_architecture` sinon).
+An invalid specification gives `error.kind = "invalid_arch_spec"`. `add` / `subtract` are
+never filtered. MoE experts (per expert, merged `[E, hidden, inter]`, shared)
+are `down_proj` targets; the router never is. Extraction, generation and
+`surgeon_bench` in `dump` / `refusal` mode have a native forward for Qwen2, Llama/Mistral and
+Qwen3 only (`unsupported_architecture` otherwise).
 
-## GGUF quantifié (`surgeon_apply` avec `gguf: true`)
+## Quantized GGUF (`surgeon_apply` with `gguf: true`)
 
-`surgeon_inspect` accepte un `.gguf` : `data.format = "gguf"`, `data.tied_embeddings`, et
-pour chaque cible (`blk.{i}.ffn_{gate,up,down}.weight` par défaut ;
-`blk.{i}.attn_output.weight` et `token_embd.weight` avec `proj` `o_proj` / `embed_tokens`)
-son `ggml_type`, son `orientation` (`reader`, `writer`, `writer_local`), sa forme
-`[lignes, colonnes]`, sa taille, `patchable` (F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0,
-Q4_K, Q5_K, Q6_K) et `patchable_reason` quand il ne l'est pas.
+`surgeon_inspect` accepts a `.gguf`: `data.format = "gguf"`, `data.tied_embeddings`, and
+for each target (`blk.{i}.ffn_{gate,up,down}.weight` by default;
+`blk.{i}.attn_output.weight` and `token_embd.weight` with `proj` `o_proj` / `embed_tokens`)
+its `ggml_type`, its `orientation` (`reader`, `writer`, `writer_local`), its shape
+`[rows, columns]`, its size, `patchable` (F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0,
+Q4_K, Q5_K, Q6_K) and `patchable_reason` when it is not.
 
-`surgeon_apply` gagne ces champs, le nombre d'outils ne change pas :
+`surgeon_apply` gains these fields, the number of tools does not change:
 
-| Champ | Défaut | Rôle |
+| Field | Default | Role |
 | --- | --- | --- |
-| `gguf` | `false` | Obligatoire pour un `.gguf` : sans lui, `error.kind = "invalid_input"` (la re-quantification perd de l'information, jamais par surprise). |
-| `requant` | `keep-scales` | `keep-scales` garde `d`, `m` / `dmin` et les sous-échelles ; `recompute` recalcule les échelles des blocs touchés. |
-| `allow_tied_embedding` | `false` | Autorise `token_embd` quand le fichier n'a pas d'`output.weight` (la tête de sortie le lit aussi et change avec lui) ; refusé sinon (`invalid_input`), avertissement dans le rapport sinon. |
-| `refine_passes` | 1 | `project_out` : passes de quantification mesurées, de 1 à 5 (hors bornes : `invalid_input`). |
-| `residual_target` | 0.05 | `project_out` : arrêt du raffinement quand `requant_residual_fraction` vaut au plus cette part, dans `]0, 1]`. |
+| `gguf` | `false` | Required for a `.gguf`: without it, `error.kind = "invalid_input"` (re-quantization loses information, never by surprise). |
+| `requant` | `keep-scales` | `keep-scales` keeps `d`, `m` / `dmin` and the sub-scales; `recompute` recomputes the scales of the touched blocks. |
+| `allow_tied_embedding` | `false` | Allows `token_embd` when the file has no `output.weight` (the output head reads it too and changes with it); refused otherwise (`invalid_input`), warning in the report otherwise. |
+| `refine_passes` | 1 | `project_out`: measured quantization passes, from 1 to 5 (out of range: `invalid_input`). |
+| `residual_target` | 0.05 | `project_out`: stops the refinement when `requant_residual_fraction` is at most this share, in `]0, 1]`. |
 
-`project_out` fonctionne sur les écrivains du flux résiduel d'un GGUF (`down_proj`, `o_proj`,
-`embed_tokens`) : chaque tenseur est déquantifié, projeté comme en SafeTensors, puis
-re-quantifié. Une ablation GGUF n'est jamais complète : `data.gguf.tensors[]` donne
-`residual_fraction` (`‖Bᵀ deq(W')‖ / ‖Bᵀ W‖`), `requant_residual_fraction` (la part ramenée
-par la re-quantification) et `refine_passes`. Quand l'exactitude compte : SafeTensors non
-quantifiés, patch, conversion, puis quantification.
+`project_out` works on the residual stream writers of a GGUF (`down_proj`, `o_proj`,
+`embed_tokens`): each tensor is dequantized, projected as in SafeTensors, then
+re-quantized. A GGUF ablation is never complete: `data.gguf.tensors[]` gives
+`residual_fraction` (`‖Bᵀ deq(W')‖ / ‖Bᵀ W‖`), `requant_residual_fraction` (the share brought back
+by re-quantization) and `refine_passes`. When exactness matters: unquantized SafeTensors,
+patch, conversion, then quantization.
 
 ```json
 {"name": "surgeon_apply", "arguments": {"model": "qwen2.5-7b-q4_k_m.gguf",
@@ -658,53 +658,53 @@ quantifiés, patch, conversion, puis quantification.
   "alpha": 0.5, "axis": "cols"}]}, "gguf": true, "dry_run": true}}
 ```
 
-Mêmes garde-fous que pour les SafeTensors, en plus stricts :
-- la sauvegarde est **toujours** créée, même avec `backup: false` et `--allow-no-backup` ;
-- un marqueur `<modèle>.surgeon-inprogress` existe pendant l'écriture ; s'il est trouvé au
-  départ, `error.kind = "apply_in_progress"` (restaurer le backup qu'il désigne) ;
-- l'en-tête est haché avant et après, puis chaque tenseur patché est relu ;
-- `--read-only` refuse l'outil, et `dry_run` calcule toutes les métriques sans écrire.
+Same guardrails as for SafeTensors, stricter:
+- the backup is **always** created, even with `backup: false` and `--allow-no-backup`;
+- a marker `<model>.surgeon-inprogress` exists during the write; if it is found at
+  start, `error.kind = "apply_in_progress"` (restore the backup it designates);
+- the header is hashed before and after, then each patched tensor is read back;
+- `--read-only` refuses the tool, and `dry_run` computes all the metrics without writing.
 
-Erreurs propres au GGUF :
+GGUF-specific errors:
 
-| `error.kind` | Signification |
+| `error.kind` | Meaning |
 | --- | --- |
-| `unsupported_quant_type` | Une cible n'est pas en F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K ni Q6_K ; toutes les cibles sont vérifiées avant la première écriture. |
-| `invalid_gguf` | Fichier illisible, tronqué, big-endian ou multi-parties. |
-| `invalid_target` | Cible non 2D, ou colonnes non multiples du bloc. |
+| `unsupported_quant_type` | A target is not in F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K or Q6_K; all the targets are checked before the first write. |
+| `invalid_gguf` | Unreadable, truncated, big-endian or multi-part file. |
+| `invalid_target` | Non-2D target, or columns that are not multiples of the block. |
 
-`data.gguf.tensors[]` donne la fidélité par tenseur (`realized_over_intended`,
+`data.gguf.tensors[]` gives the per-tensor fidelity (`realized_over_intended`,
 `correlation_intended_realized`, `unchanged_fraction`, `saturated_elements`,
-`nmse_vs_exact`, `warning`, et pour `project_out` les champs de résidu ci-dessus),
-`data.gguf.preflight` le travail prévu (`tensors`, `target_bytes`, `work_bytes`,
-`estimated_seconds`, `backup_bytes`), et `data.io` donne les blocs écrits, le débit et les
-défauts de page (absent en `dry_run`). Un `warning` signale un patch perdu sous le demi-pas, ou des
-valeurs écrêtées : il faut alors réessayer avec `requant: "recompute"`, puis valider avec
-`surgeon_bench` (`ppl`) contre le fichier d'origine.
+`nmse_vs_exact`, `warning`, and for `project_out` the residual fields above),
+`data.gguf.preflight` the planned work (`tensors`, `target_bytes`, `work_bytes`,
+`estimated_seconds`, `backup_bytes`), and `data.io` gives the blocks written, the throughput and the
+page faults (absent in `dry_run`). A `warning` flags a patch lost under the half-step, or
+clipped values: retry then with `requant: "recompute"`, and validate with
+`surgeon_bench` (`ppl`) against the original file.
 
-## Différence de checkpoints (`surgeon_diff`)
+## Checkpoint difference (`surgeon_diff`)
 
-Équivalent de `surgeon diff` : pour chaque tenseur 2D, une approximation de rang `rank`
-(SVD randomisé) de `tuned - base` ; pour chaque tenseur 1D, le delta exact. Le résultat est un
-fichier `.surgery` neuf, jamais une modification en place. Un `out` existant est une erreur
-sauf avec `overwrite: true`.
+Equivalent of `surgeon diff`: for each 2D tensor, an approximation of rank `rank`
+(randomized SVD) of `tuned - base`; for each 1D tensor, the exact delta. The result is a
+new `.surgery` file, never an in-place modification. An existing `out` is an error
+unless `overwrite: true`.
 
-| Champ | Requis | Défaut | Rôle |
+| Field | Required | Default | Role |
 | --- | --- | --- | --- |
-| `base` | oui | | Checkpoint de base (`.safetensors` ou dossier shardé) |
-| `tuned` | oui | | Checkpoint affiné, mêmes noms, formes et dtypes |
-| `out` | oui | | `.surgery` écrit |
-| `rank` | non | 16 | Rang de l'approximation (au moins 1) |
-| `factor_dtype` | non | `f16` | `f16`, `bf16` ou `f32` |
-| `include`, `exclude` | non | | Regex sur le nom des tenseurs |
-| `include_embeddings` | non | `false` | Inclut `embed_tokens` et `lm_head` |
-| `max_rel_error` | non | | Seuil d'erreur relative de reconstruction |
-| `on_high_error` | non | `warn` | `warn`, `skip` ou `full` (delta exact) au-delà du seuil |
-| `seed` | non | 0 | Graine du SVD randomisé |
-| `overwrite` | non | `false` | Remplace `out` |
+| `base` | yes | | Base checkpoint (`.safetensors` or sharded folder) |
+| `tuned` | yes | | Fine-tuned checkpoint, same names, shapes and dtypes |
+| `out` | yes | | `.surgery` written |
+| `rank` | no | 16 | Rank of the approximation (at least 1) |
+| `factor_dtype` | no | `f16` | `f16`, `bf16` or `f32` |
+| `include`, `exclude` | no | | Regex on the tensor names |
+| `include_embeddings` | no | `false` | Includes `embed_tokens` and `lm_head` |
+| `max_rel_error` | no | | Relative reconstruction error threshold |
+| `on_high_error` | no | `warn` | `warn`, `skip` or `full` (exact delta) beyond the threshold |
+| `seed` | no | 0 | Seed of the randomized SVD |
+| `overwrite` | no | `false` | Replaces `out` |
 
-Les options `--oversample`, `--power-iters` et `--timestamp` de la ligne de commande ne sont pas
-exposées : les valeurs par défaut s'appliquent et l'en-tête reste reproductible.
+The command-line options `--oversample`, `--power-iters` and `--timestamp` are not
+exposed: the defaults apply and the header stays reproducible.
 
 ```json
 { "name": "surgeon_diff",
@@ -712,45 +712,45 @@ exposées : les valeurs par défaut s'appliquent et l'en-tête reste reproductib
                  "out": "finetune.surgery", "rank": 16 } }
 ```
 
-Succès, `structuredContent` réel du serveur (liste des tenseurs abrégée à deux entrées, chemin
-remplacé par `<MODELS_DIR>`, sur la paire factice de `cargo run --example make_fake_checkpoints`) :
+Success, real `structuredContent` of the server (tensor list abbreviated to two entries, path
+replaced by `<MODELS_DIR>`, on the fake pair of `cargo run --example make_fake_checkpoints`):
 
 ```json
 {"command":"diff","data":{"surgery":{"bytes":9908,"factor_dtype":"f16","out":"<MODELS_DIR>/mcp.surgery","rank":4,"sha256":"08780993d50f2d3efb5541b3ec433fd470adbe9957df5a59c239305a8bc16b36","skipped_filtered":2,"skipped_identical":1,"tensors":[{"energy":1.0,"kind":"full_delta","name":"model.layers.0.input_layernorm.weight","rank":0,"rel_error":0.0},{"energy":0.9999999737902472,"kind":"lowrank","name":"model.layers.0.mlp.down_proj.weight","rank":4,"rel_error":4.455349812212725e-8}],"warnings":[]}},"error":null,"exit_code":0,"ok":true,"warnings":[]}
 ```
 
-`skipped_filtered` compte `embed_tokens` et `lm_head` (exclus par défaut), `skipped_identical` les
-tenseurs strictement identiques. Ce que le résultat ne dit pas tout seul : un `.surgery` est une
-APPROXIMATION du fine-tune complet (exact seulement si la différence a un rang au plus `rank`,
-ce qui est le cas de cette paire factice) et sa taille vaut environ la somme de `r (m + n)` fois
-les octets du dtype, soit des centaines de Mo pour un 7B à rang 16. Il ne s'applique pas via
-`surgeon_apply` (`surgeon apply --patch x.surgery`, ligne de commande uniquement).
+`skipped_filtered` counts `embed_tokens` and `lm_head` (excluded by default), `skipped_identical` the
+strictly identical tensors. What the result does not say by itself: a `.surgery` is an
+APPROXIMATION of the full fine-tune (exact only if the difference has a rank of at most `rank`,
+which is the case for this fake pair) and its size is about the sum of `r (m + n)` times
+the bytes of the dtype, i.e. hundreds of MB for a 7B at rank 16. It is not applied through
+`surgeon_apply` (`surgeon apply --patch x.surgery`, command line only).
 
-## Fusion et extraction LoRA (`surgeon_lora`)
+## LoRA merge and extraction (`surgeon_lora`)
 
-Un seul outil, un champ `mode` obligatoire (`merge` ou `extract`) et des champs typés optionnels
-(objet plat, sans `oneOf`), comme `surgeon_bench`. Le serveur vérifie que les champs
-correspondent au mode : un champ requis absent ou un champ de l'autre mode donne
-`isError: true`, `error.kind = "invalid_arguments"` et une entrée par champ dans `error.issues`.
-Une propriété inconnue du schéma est aussi une `invalid_arguments`.
+A single tool, a required `mode` field (`merge` or `extract`) and optional typed fields
+(flat object, without `oneOf`), like `surgeon_bench`. The server checks that the fields
+match the mode: a missing required field or a field of the other mode gives
+`isError: true`, `error.kind = "invalid_arguments"` and one entry per field in `error.issues`.
+A property unknown to the schema is also an `invalid_arguments`.
 
-| `mode` | Requis | Optionnels |
+| `mode` | Required | Optional |
 | --- | --- | --- |
 | `merge` | `model`, `lora` | `alpha`, `adapter_config`, `scale` (1), `dry_run`, `backup_dir` |
-| `extract` | `base`, `patched` ou `delta` (un seul des deux), `out` | `rank` (16), `dtype` (`f32`, `f16`, `bf16`), `target_modules` (regex), `seed` (0), `overwrite` |
+| `extract` | `base`, `patched` or `delta` (only one of the two), `out` | `rank` (16), `dtype` (`f32`, `f16`, `bf16`), `target_modules` (regex), `seed` (0), `overwrite` |
 
-`merge` calcule `W <- W + scale * (lora_alpha / r) * B A` en place. `lora_alpha` vient du
-`adapter_config.json` voisin de `lora` (ou de `adapter_config`) ; `alpha` le remplace ; sans
-l'un ni l'autre, c'est une erreur d'usage. La sauvegarde est TOUJOURS faite : il n'existe pas de
-paramètre pour la sauter, et `--allow-no-backup` ne concerne que `backup: false` d'un patch
-`surgeon_apply`. Une erreur ou une annulation (`notifications/cancelled`) restaure les fichiers
-(`error.kind = "cancelled"` dans le second cas). Faire d'abord `dry_run: true`.
+`merge` computes `W <- W + scale * (lora_alpha / r) * B A` in place. `lora_alpha` comes from the
+`adapter_config.json` next to `lora` (or from `adapter_config`); `alpha` overrides it; with
+neither, it is a usage error. The backup is ALWAYS made: there is no
+parameter to skip it, and `--allow-no-backup` concerns only `backup: false` of a
+`surgeon_apply` patch. An error or a cancellation (`notifications/cancelled`) restores the files
+(`error.kind = "cancelled"` in the second case). Do a `dry_run: true` first.
 
-`extract` écrit un adaptateur de rang `rank` au format PEFT (`out`, plus `adapter_config.json`
-à côté ; un `out` qui est un dossier existant reçoit `adapter_model.safetensors`) sans toucher
-aux modèles. La différence vient de `patched`, ou de `delta`, un `.safetensors` qui la contient
-par tenseur 2D, chacun vérifié contre la forme du même tenseur dans `base`. Limites : le format PEFT n'est pas testé contre HuggingFace en
-CI ; la fusion dans un GGUF n'est pas supportée.
+`extract` writes an adapter of rank `rank` in PEFT format (`out`, plus `adapter_config.json`
+next to it; an `out` that is an existing folder receives `adapter_model.safetensors`) without touching
+the models. The difference comes from `patched`, or from `delta`, a `.safetensors` that contains it
+per 2D tensor, each checked against the shape of the same tensor in `base`. Limits: the PEFT format is not tested against HuggingFace in
+CI; merging into a GGUF is not supported.
 
 ```json
 { "name": "surgeon_lora",
@@ -765,166 +765,166 @@ CI ; la fusion dans un GGUF n'est pas supportée.
                  "out": "adapter/adapter_model.safetensors", "rank": 16 } }
 ```
 
-Succès de `merge` avec `dry_run: true` (rien n'est écrit, `elements_modified` vaut 0 ; liste
-abrégée à deux entrées) :
+Success of `merge` with `dry_run: true` (nothing is written, `elements_modified` is 0; list
+abbreviated to two entries):
 
 ```json
 {"command":"lora merge","data":{"backups":[],"lora":{"dry_run":true,"effective_scale":1.0,"lora_alpha":4.0,"max_abs_delta":0.0,"per_tensor":[{"elements_modified":0,"max_abs_delta":0.0,"name":"model.layers.0.mlp.down_proj.weight"},{"elements_modified":0,"max_abs_delta":0.0,"name":"model.layers.0.mlp.up_proj.weight"}],"rank":4,"tensors":6,"warnings":[]},"warnings":[]},"error":null,"exit_code":0,"ok":true,"warnings":[]}
 ```
 
-Succès de `extract` (le dossier de `out` doit déjà exister ; un `out` existant est refusé sans
-`overwrite: true`) :
+Success of `extract` (the folder of `out` must already exist; an existing `out` is refused without
+`overwrite: true`):
 
 ```json
 {"command":"lora extract","data":{"lora":{"config":"<MODELS_DIR>/ex2/adapter_config.json","dtype":"f32","mean_rel_error":4.325878840151349e-8,"out":"<MODELS_DIR>/ex2/adapter_model.safetensors","per_tensor":[{"energy":0.9999999737902472,"name":"model.layers.0.mlp.down_proj.weight","rel_error":4.455349812212725e-8},{"energy":0.9999999835510746,"name":"model.layers.0.mlp.up_proj.weight","rel_error":3.924179396550512e-8}],"rank":4,"tensors":6,"warnings":[]},"warnings":[]},"error":null,"exit_code":0,"ok":true,"warnings":[]}
 ```
 
-## Graphe de poids (`surgeon_graph`)
+## Weight graph (`surgeon_graph`)
 
-Équivalent de `surgeon graph` : un nœud par matrice du flux résiduel, une arête de chaque
-écriture vers les lectures strictement postérieures, avec alignement de sous-espaces,
-couplage, angle principal, bornes certifiées de `sigma1`, de `D_spec` et du rang effectif
-énergétique, kurtosis et canaux outliers. Aucun passage avant. Le détail des formules et
-du schéma est dans [docs/GRAPH.md](GRAPH.md).
+Equivalent of `surgeon graph`: one node per residual stream matrix, an edge from each
+write to the strictly later reads, with subspace alignment,
+coupling, principal angle, certified bounds on `sigma1`, `D_spec` and the energy
+effective rank, kurtosis and outlier channels. No forward pass. The detail of the formulas and
+of the schema is in [docs/GRAPH.md](GRAPH.md).
 
-| Champ | Défaut | Rôle |
+| Field | Default | Role |
 | --- | --- | --- |
-| `model` | requis | `.safetensors`, dossier shardé ou `.gguf`, dans un dossier autorisé |
-| `out_dir` | absent | Écrit `graph.json`, `graph.dot`, `graph.mmd`, `matrices.csv`, `edges.csv`, `graph.ndjson` ; absent : synthèse bornée seulement, aucun fichier |
-| `format` | `["json"]` | `json`, `dot`, `mmd`, `csv`, `ndjson` (`graph.ndjson`, flux `GraphPatch` ouvert par `surgeon-gui`) |
-| `layers`, `matrices` | tout | Filtres de couches (`0`, `1-3`, `0,2,4`, `all`) et de matrices (`q`, `k`, `v`, `o`, `gate`, `up`, `down`, `embed`, `lm_head`) |
-| `rank`, `oversample`, `power_iters`, `seed` | 32, 8, 2, 0 | SVD randomisé ; même graine, mêmes nombres |
-| `full_spectrum_max_dim` | 2048 | Obsolète, sans effet (accepté pour la compatibilité) ; le spectre exact n'est qu'un repli pour `min(m,n) <= rank + oversample + 4` |
-| `edges` | `adjacent` | `adjacent`, `all` ou `topk:N` |
-| `min_alignment`, `edge_weight` | 0, `alignment` | Filtre d'alignement brut et poids (`alignment` ou `coupling`) |
-| `vector` | absent | Vecteur JSON ou `.bin` f32 pour `e_write`/`e_read` |
-| `kurtosis_threshold`, `color_scale`, `palette` | 10, `quantile`, `diverging` | Seuil d'outlier et rendu DOT/Mermaid |
-| `max_nodes`, `cache_dir`, `no_cache`, `resume`, `estimate`, `jobs`, `overwrite` | | Mêmes sémantiques qu'en CLI |
-| `max_seconds` | absent | Plafond wall-clock ; au-delà, `error.kind = "cancelled"` et aucun fichier |
-| `baseline` | absent | Référence : modèle (mêmes paramètres) ou `graph.json` déjà écrit ; ajoute `baseline_diff` (synthèse : compteurs, `top_changed_layers`, `warnings`) |
-| `fast_hash` | `false` | Empreinte rapide `fast-...` au lieu du SHA-256 complet ; `model.hash_mode = "fast"` |
+| `model` | required | `.safetensors`, sharded folder or `.gguf`, in an allowed folder |
+| `out_dir` | absent | Writes `graph.json`, `graph.dot`, `graph.mmd`, `matrices.csv`, `edges.csv`, `graph.ndjson`; absent: bounded summary only, no file |
+| `format` | `["json"]` | `json`, `dot`, `mmd`, `csv`, `ndjson` (`graph.ndjson`, `GraphPatch` stream opened by `surgeon-gui`) |
+| `layers`, `matrices` | all | Filters on layers (`0`, `1-3`, `0,2,4`, `all`) and matrices (`q`, `k`, `v`, `o`, `gate`, `up`, `down`, `embed`, `lm_head`) |
+| `rank`, `oversample`, `power_iters`, `seed` | 32, 8, 2, 0 | Randomized SVD; same seed, same numbers |
+| `full_spectrum_max_dim` | 2048 | Obsolete, no effect (accepted for compatibility); the exact spectrum is only a fallback for `min(m,n) <= rank + oversample + 4` |
+| `edges` | `adjacent` | `adjacent`, `all` or `topk:N` |
+| `min_alignment`, `edge_weight` | 0, `alignment` | Raw alignment filter and weight (`alignment` or `coupling`) |
+| `vector` | absent | JSON vector or f32 `.bin` for `e_write`/`e_read` |
+| `kurtosis_threshold`, `color_scale`, `palette` | 10, `quantile`, `diverging` | Outlier threshold and DOT/Mermaid rendering |
+| `max_nodes`, `cache_dir`, `no_cache`, `resume`, `estimate`, `jobs`, `overwrite` | | Same semantics as in the CLI |
+| `max_seconds` | absent | Wall-clock cap; beyond it, `error.kind = "cancelled"` and no file |
+| `baseline` | absent | Reference: model (same parameters) or an already written `graph.json`; adds `baseline_diff` (summary: counters, `top_changed_layers`, `warnings`) |
+| `fast_hash` | `false` | Fast fingerprint `fast-...` instead of the full SHA-256; `model.hash_mode = "fast"` |
 
-Sans `out_dir`, `data` est une synthèse bornée : `model`, `parameters`, `global`, au plus
-200 entrées de `nodes`, au plus 20 `top_edges`, `outputs` et `truncated`. Le graphe complet
-n'est jamais renvoyé en ligne ; il faut `out_dir` et lire `graph.json` (schéma :
-`surgeon schema --kind graph`). Avec `--read-only`, un appel sans `out_dir` ni `cache_dir`
-reste autorisé (lecture seule) ; fournir l'un des deux donne `error.kind = "read_only"`
-avant toute écriture. Tous les chemins (`model`, `out_dir`, `cache_dir`, `vector`,
-`baseline`) passent par le bac à sable `--allow-dir` ; `model`, `vector` et `baseline`
-peuvent aussi être lus dans une racine `--allow-read`, ce qui permet de comparer une copie
-de travail à son modèle d'origine sans jamais écrire dans ce dernier.
+Without `out_dir`, `data` is a bounded summary: `model`, `parameters`, `global`, at most
+200 entries of `nodes`, at most 20 `top_edges`, `outputs` and `truncated`. The full graph
+is never returned inline; you need `out_dir` and read `graph.json` (schema:
+`surgeon schema --kind graph`). With `--read-only`, a call without `out_dir` or `cache_dir`
+remains allowed (read-only); providing either gives `error.kind = "read_only"`
+before any write. All the paths (`model`, `out_dir`, `cache_dir`, `vector`,
+`baseline`) go through the `--allow-dir` sandbox; `model`, `vector` and `baseline`
+can also be read from an `--allow-read` root, which makes it possible to compare a working copy
+with its origin model without ever writing to the latter.
 
-Exemple d'appel sans écriture :
+Example of a call without writing:
 
 ```json
 {"name": "surgeon_graph", "arguments": {"model": "qwen2-mini", "rank": 8, "edges": "topk:2"}}
 ```
 
-## Garde-fous communs aux deux outils
+## Guardrails common to both tools
 
-- Tous les chemins sont relatifs au premier dossier autorisé. Ceux qui sont écrits (`out`,
-  `model`, `backup_dir`) sont confinés aux dossiers `--allow-dir` ; ceux qui sont seulement lus
-  (`base`, `tuned`, `patched`, `delta`, `lora`, `adapter_config`) peuvent aussi être dans une
-  racine `--allow-read`, celle du modèle d'origine.
-- Avec un `progressToken` dans `_meta`, un `notifications/progress` est envoyé par tenseur traité.
-- Les erreurs sont des résultats `isError: true` avec l'enveloppe habituelle ; `command` vaut
-  `diff`, `lora merge` ou `lora extract`.
+- All the paths are relative to the first allowed folder. Those that are written (`out`,
+  `model`, `backup_dir`) are confined to the `--allow-dir` folders; those that are only read
+  (`base`, `tuned`, `patched`, `delta`, `lora`, `adapter_config`) can also be in an
+  `--allow-read` root, that of the origin model.
+- With a `progressToken` in `_meta`, a `notifications/progress` is sent per processed tensor.
+- Errors are `isError: true` results with the usual envelope; `command` is
+  `diff`, `lora merge` or `lora extract`.
 
-Exemples d'erreurs, sorties réelles du serveur (`structuredContent` de chaque réponse) :
+Error examples, real server outputs (`structuredContent` of each response):
 
-Champ d'un autre mode (`surgeon_lora`, mode `merge` avec `out` et sans `lora`) :
-
-```json
-{"command":"lora merge","data":null,"error":{"issues":[{"message":"requis en mode merge","path":"lora"},{"message":"non utilisé en mode merge","path":"out"}],"kind":"invalid_arguments","message":"champs incohérents avec le mode merge"},"exit_code":2,"ok":false,"warnings":[]}
-```
-
-Chemin hors des dossiers autorisés (`surgeon_diff`, `base` hors `--allow-dir`) :
+Field of another mode (`surgeon_lora`, `merge` mode with `out` and without `lora`):
 
 ```json
-{"command":"diff","data":null,"error":{"kind":"path_not_allowed","message":"« base » : chemin hors des dossiers autorisés (--allow-dir)"},"exit_code":2,"ok":false,"warnings":[]}
+{"command":"lora merge","data":null,"error":{"issues":[{"message":"required in mode merge","path":"lora"},{"message":"not used in mode merge","path":"out"}],"kind":"invalid_arguments","message":"fields inconsistent with mode merge"},"exit_code":2,"ok":false,"warnings":[]}
 ```
 
-Serveur lancé avec `--read-only` :
+Path outside the allowed folders (`surgeon_diff`, `base` outside `--allow-dir`):
 
 ```json
-{"command":"diff","data":null,"error":{"kind":"read_only","message":"serveur lancé avec --read-only : surgeon_diff écrit des fichiers, il est désactivé"},"exit_code":2,"ok":false,"warnings":[]}
+{"command":"diff","data":null,"error":{"kind":"path_not_allowed","message":"\"base\": path outside the allowed folders (--allow-dir)"},"exit_code":2,"ok":false,"warnings":[]}
 ```
 
-## Garde-fous
+Server launched with `--read-only`:
 
-- **Chemins confinés** : chaque chemin (modèle, prompts, `vector_file`, `backup_dir`,
-  `export_gguf`, `llama_cpp_dir`, `base_dir`, `out` de l'extraction, pour `surgeon_bench`
-  `before`, `after`, `text`, `dataset`, `prompts`, `baseline_model`, `out`, et pour
-  `surgeon_autotune` `vector`, `eval_dataset`, `out`) ; pour `surgeon_graph`, `model`,
-  `out_dir`, `cache_dir`, `vector` et `baseline`.
-  est résolu par le système (liens symboliques, `..`) et doit tomber sous un dossier
-  autorisé, sinon `error.kind = "path_not_allowed"`, sans révéler la cible. Un jeu intégré
-  `builtin:<jeu>` n'est pas un fichier : il est lu dans le binaire, hors sandbox.
-- **Sauvegarde imposée** avant toute écriture, vérifiée par SHA-256 ; une sauvegarde ratée
-  bloque l'écriture.
-- **Checkpoints intouchables** : un fichier partagé avec un checkpoint (plus d'un lien
-  physique) est recopié avant toute écriture en place, et aucun outil n'écrit sous
+```json
+{"command":"diff","data":null,"error":{"kind":"read_only","message":"server started with --read-only: surgeon_diff writes files, it is disabled"},"exit_code":2,"ok":false,"warnings":[]}
+```
+
+## Guardrails
+
+- **Confined paths**: each path (model, prompts, `vector_file`, `backup_dir`,
+  `export_gguf`, `llama_cpp_dir`, `base_dir`, `out` for extraction; `before`, `after`,
+  `text`, `dataset`, `prompts`, `baseline_model`, and `out` for `surgeon_bench`;
+  `vector`, `eval_dataset`, and `out` for `surgeon_autotune`; and `model`, `out_dir`,
+  `cache_dir`, `vector`, and `baseline` for `surgeon_graph`) is resolved by the system
+  (symbolic links, `..`) and must fall under an allowed folder, otherwise
+  `error.kind = "path_not_allowed"`, without revealing the target. A built-in set
+  `builtin:<set>` is not a file: it is read from the binary, outside the sandbox.
+- **Enforced backup** before any write, verified by SHA-256; a failed backup
+  blocks the write.
+- **Untouchable checkpoints**: a file shared with a checkpoint (more than one hard
+  link) is copied before any in-place write, and no tool writes under
   `work/checkpoints/`.
-- **Rollback automatique** sur erreur, NaN/Inf, annulation (`notifications/cancelled`,
-  `error.kind = "cancelled"`) ou panic. Un panic devient une erreur `-32603` et le
-  serveur continue.
-- **Arrêt quand stdin se ferme** (cycle de vie MCP sur stdio : le client ferme l'entrée du
-  serveur). L'appel en cours est annulé comme par `notifications/cancelled` (vérifié entre
-  tenseurs, prompts et tokens), les requêtes déjà lues mais pas commencées ne sont pas
-  exécutées, et `surgeon mcp` se termine (code 0) dès que l'appel a rendu la main, en le
-  notant sur stderr. S'il ne la rend pas en 3 s (`server::EXIT_GRACE`), le processus sort
-  quand même (code 1). Un client par script lit donc ses réponses avant de fermer stdin.
-  `mcp::serve` (tests, intégrations en processus) garde l'ancienne lecture : tout ce qui a
-  été lu reçoit sa réponse, puis la fin.
-- **Progression** : avec `_meta.progressToken`, une `notifications/progress` par tenseur
-  (apply), par prompt (eval), ou une pour les poids puis une par prompt (extract) ; pour
-  `surgeon_bench`, par prompt (`dump`), par bloc de 64 positions (`logits`), par chunk de
-  llama-perplexity (`ppl`, `total` absent tant qu'il n'est pas annoncé ; en `native`, par
-  fenêtre) et par question
-  (`eval`) ; pour `surgeon_autotune`, une par forward.
-- **Annulation de `surgeon_bench`** : `notifications/cancelled` tue et attend le processus
-  llama.cpp en cours (aucun zombie) ; un dump annulé ne laisse aucun fichier.
-- **Extraction sans écriture partielle** : fichiers temporaires puis `rename`, vecteur et
-  compagnon ensemble ; un `out` ou un compagnon existant exige `overwrite: true` ;
-  annulation ou erreur, aucun fichier n'est laissé. `--read-only` refuse `surgeon_extract`.
-- **Pas de tableau de bord** : `surgeon tui` est interactif et n'est pas exposé en MCP.
+- **Automatic rollback** on error, NaN/Inf, cancellation (`notifications/cancelled`,
+  `error.kind = "cancelled"`) or panic. A panic becomes a `-32603` error and the
+  server continues.
+- **Shutdown when stdin closes** (MCP lifecycle over stdio: the client closes the server's
+  input). The call in progress is cancelled as by `notifications/cancelled` (checked between
+  tensors, prompts and tokens), requests already read but not started are not
+  executed, and `surgeon mcp` exits (code 0) as soon as the call has returned, noting it
+  on stderr. If it does not return within 3 s (`server::EXIT_GRACE`), the process exits
+  anyway (code 1). A scripted client therefore reads its responses before closing stdin.
+  `mcp::serve` (tests, in-process integrations) keeps the old reading: everything that was
+  read gets its response, then the end.
+- **Progress**: with `_meta.progressToken`, one `notifications/progress` per tensor
+  (apply), per prompt (eval), or one for the weights then one per prompt (extract); for
+  `surgeon_bench`, per prompt (`dump`), per block of 64 positions (`logits`), per chunk of
+  llama-perplexity (`ppl`, `total` absent until it is announced; in `native`, per
+  window) and per question
+  (`eval`); for `surgeon_autotune`, one per forward.
+- **Cancellation of `surgeon_bench`**: `notifications/cancelled` kills and waits for the running
+  llama.cpp process (no zombie); a cancelled dump leaves no file.
+- **Extraction without partial writes**: temporary files then `rename`, vector and
+  companion together; an existing `out` or companion requires `overwrite: true`;
+  on cancellation or error, no file is left. `--read-only` refuses `surgeon_extract`.
+- **No dashboard**: `surgeon tui` is interactive and is not exposed over MCP.
 
-## Décision sur un patch (`surgeon_pipeline`)
+## Decision on a patch (`surgeon_pipeline`)
 
-Arguments plats : `action`, `job_dir`, `config` (pour `plan` et `start` ; absent pour
-`start`, le job existant reprend). Le flux d'un agent :
+Flat arguments: `action`, `job_dir`, `config` (for `plan` and `start`; absent for
+`start`, the existing job resumes). An agent's flow:
 
-1. `plan` : disque, durée estimée, puissance (`dev_underpowered` annonce un INCONCLUSIVE
-   garanti).
-2. `start` : lance `surgeon pipeline run --watch-stdin` en sous-processus et renvoie
-   `job_id` tout de suite ; un seul job à la fois par serveur (`error.kind = "busy"`).
-3. `status` jusqu'à `report_available` : étape, `units_done` / `units_total`,
-   `eta_secs`, portes Dev déjà tranchées.
-4. `report` : verdict `GO`, `NO_GO` ou `INCONCLUSIVE`, agrégats seulement pour le Test.
-5. `promote_patch` après un GO : écrit `promoted/patch.json` ; l'appliquer est une décision
-   séparée (`surgeon_apply`, sauvegarde imposée).
+1. `plan`: disk, estimated duration, power (`dev_underpowered` announces a guaranteed
+   INCONCLUSIVE).
+2. `start`: launches `surgeon pipeline run --watch-stdin` as a subprocess and returns
+   `job_id` right away; a single job at a time per server (`error.kind = "busy"`).
+3. `status` until `report_available`: stage, `units_done` / `units_total`,
+   `eta_secs`, Dev gates already decided.
+4. `report`: verdict `GO`, `NO_GO` or `INCONCLUSIVE`, aggregates only for the Test.
+5. `promote_patch` after a GO: writes `promoted/patch.json`; applying it is a separate
+   decision (`surgeon_apply`, enforced backup).
 
-Garde-fous propres : la configuration doit contenir un pilier `safety` et aucun
-`--allow-*` de la ligne de commande n'existe ici ; chaque fichier qu'elle nomme (modèle,
-vecteurs, jeux Dev et Test, gabarits, registre) passe le bac à sable ; un jeu Test déjà
-consulté est refusé (`test_set_already_used`) ; tout chemin sous un dossier `private/` de
-job (marqueur `.surgeon-private`) est refusé par le bac à sable, pour tous les outils ; le
-travailleur s'annule quand le serveur se ferme (stdin), et est tué après 15 s sinon. Une
-progression par `progressToken` n'est pas émise : `start` rend la main tout de suite et
-l'avancement se lit par `status`.
+Own guardrails: the configuration must contain a `safety` pillar and no
+command-line `--allow-*` exists here; each file it names (model,
+vectors, Dev and Test sets, templates, registry) goes through the sandbox; a Test set already
+consulted is refused (`test_set_already_used`); any path under a job `private/`
+folder (marker `.surgeon-private`) is refused by the sandbox, for all the tools; the
+worker cancels itself when the server closes (stdin), and is killed after 15 s otherwise. Progress
+through `progressToken` is not emitted: `start` returns right away
+and the advancement is read through `status`.
 
-## Protocole
+## Protocol
 
-Versions acceptées à l'`initialize` : `2024-11-05`, `2025-03-26`, `2025-06-18`,
-`2025-11-25` (révisions à handshake). Une version inconnue reçoit la plus récente. La
-révision `2026-07-28`, sans handshake, n'est pas implémentée : un client récent qui sonde
-`server/discover` reçoit `-32601` et revient à `initialize`.
+Versions accepted at `initialize`: `2024-11-05`, `2025-03-26`, `2025-06-18`,
+`2025-11-25` (handshake revisions). An unknown version gets the most recent one. The
+`2026-07-28` revision, without handshake, is not implemented: a recent client that probes
+`server/discover` receives `-32601` and falls back to `initialize`.
 
-| Code | Cas |
+| Code | Case |
 | --- | --- |
-| `-32700` | JSON invalide (`id: null`) |
-| `-32600` | Requête invalide, batch, `initialize` en double, ligne de plus de 16 Mio |
-| `-32601` | Méthode inconnue |
-| `-32602` | `tools/call` mal formé, outil inconnu, propriété inconnue pour `surgeon_bench` |
-| `-32603` | Panic pendant un outil |
-| `-32002` | `tools/*` avant `initialize` |
+| `-32700` | Invalid JSON (`id: null`) |
+| `-32600` | Invalid request, batch, duplicate `initialize`, line longer than 16 MiB |
+| `-32601` | Unknown method |
+| `-32602` | Malformed `tools/call`, unknown tool, unknown property for `surgeon_bench` |
+| `-32603` | Panic during a tool |
+| `-32002` | `tools/*` before `initialize` |

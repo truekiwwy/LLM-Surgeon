@@ -1,30 +1,31 @@
-# Studio : projets, jobs et flux d'événements
+# Studio: projects, jobs and event stream
 
-Le socle de l'espace `Projets` de `crates/surgeon-gui` : des projets persistants, un
-gestionnaire de jobs qui appelle le moteur comme bibliothèque, et un flux d'événements unique
-(NDJSON versionné) que la vue 3D, le journal et un agent lisent de la même façon.
+The foundation of the `Projects` space of `crates/surgeon-gui`: persistent projects, a job
+manager that calls the engine as a library, and a single event stream (versioned NDJSON)
+that the 3D view, the log and an agent all read the same way.
 
-Code : `crates/surgeon-gui/src/studio/` (`project`, `copy`, `jobs`, `exec`, `bus`, `ledger`,
-`forms`, `view`, `selftest`) et, côté moteur, `src/events.rs` et `weight_surgeon::mcp::call_tool`.
+Code: `crates/surgeon-gui/src/studio/` (`project`, `copy`, `jobs`, `exec`, `bus`, `ledger`,
+`forms`, `view`, `selftest`) and, on the engine side, `src/events.rs` and
+`weight_surgeon::mcp::call_tool`.
 
-## 1. Projet
+## 1. Project
 
-Un projet est un dossier `<workspace>/<nom>/` (workspace par défaut : `~/surgeon-studio`,
-option `surgeon-gui --workspace <DOSSIER>`) :
+A project is a folder `<workspace>/<name>/` (default workspace: `~/surgeon-studio`, option
+`surgeon-gui --workspace <FOLDER>`):
 
-| Chemin | Contenu |
+| Path | Content |
 | --- | --- |
-| `project.surgeon.json` | Manifeste versionné (schéma : [schemas/project.surgeon.schema.json](schemas/project.surgeon.schema.json)) |
-| `runs/<id>/` | `params.json` (outil, arguments, priorité, budgets), `status.json`, `events.ndjson`, `out/` |
-| `artifacts/` | Vecteurs, graphes, patchs et dumps que l'utilisateur garde |
-| `copies/<id>/` | Copies de travail, les seuls modèles que le studio écrit |
-| `chat/` | Conversations, actions et journal des preuves de l'agent ([AGENTS.md](AGENTS.md)) |
-| `ledger.jsonl` | Journal d'expériences, en ajout seul |
-| `project.lock` | PID du studio qui a ouvert le projet ; tenu aussi par chaque job en cours, jusqu'à la fin de son thread |
+| `project.surgeon.json` | Versioned manifest (schema: [schemas/project.surgeon.schema.json](schemas/project.surgeon.schema.json)) |
+| `runs/<id>/` | `params.json` (tool, arguments, priority, budgets), `status.json`, `events.ndjson`, `out/` |
+| `artifacts/` | Vectors, graphs, patches and dumps that the user keeps |
+| `copies/<id>/` | Working copies, the only models the studio writes |
+| `chat/` | Conversations, actions and evidence log of the agent ([AGENTS.md](AGENTS.md)) |
+| `ledger.jsonl` | Experiment log, append only |
+| `project.lock` | PID of the studio that opened the project; also held by each running job, until the end of its thread |
 
-Le nom de projet accepte 1 à 64 lettres, chiffres, `-`, `_` et `.`, sans point initial.
+A project name accepts 1 to 64 letters, digits, `-`, `_` and `.`, with no leading dot.
 
-### Manifeste
+### Manifest
 
 ```json
 {
@@ -36,110 +37,111 @@ Le nom de projet accepte 1 à 64 lettres, chiffres, `-`, `_` et `.`, sans point 
 }
 ```
 
-- `source` référence le modèle d'origine : chemin canonique, SHA-256 (d'un fichier, ou des
-  fichiers de premier niveau d'un dossier, noms et contenus, comme `surgeon pipeline`) et
-  taille. Le hachage est fait à la création (quelques secondes par Go).
-- Écriture atomique (fichier temporaire puis renommage) : un arrêt brutal laisse l'ancien
-  manifeste ou le nouveau, jamais un mélange.
-- Lecture stricte : JSON illisible, `schema_version` absent, champ inconnu ou version
-  inconnue sont refusés avec la raison, et le fichier n'est pas touché. Le projet apparaît
-  alors « illisible » dans la liste.
-- Version 1 : c'est la première. Un manifeste plus récent est refusé (« mettez le studio à
-  jour ») plutôt que réécrit. La v2 ajoutera sa migration depuis la v1 dans `load_manifest`.
+- `source` references the original model: canonical path, SHA-256 (of a file, or of the
+  top-level files of a folder, names and contents, as in `surgeon pipeline`) and size. The
+  hash is computed at creation (a few seconds per GB).
+- Atomic write (temporary file then rename): a hard stop leaves the old manifest or the new
+  one, never a mix.
+- Strict read: unreadable JSON, a missing `schema_version`, an unknown field or an unknown
+  version are rejected with the reason, and the file is not touched. The project then
+  appears as "unreadable" in the list.
+- Version 1: it is the first. A newer manifest is rejected ("update it") rather than
+  rewritten. v2 will add its migration from v1 in `load_manifest`.
 
-### États
+### States
 
-| État | Signification |
+| State | Meaning |
 | --- | --- |
-| `Prêt` (`ready`) | Aucun job ne tourne, rien à signaler |
-| `En cours` (`running`) | Au moins un job tourne |
-| `Interrompu` (`interrupted`) | Le studio s'est arrêté pendant un run |
-| `Attention requise` (`needs_attention`) | Un run a échoué ou dépassé son budget |
+| `Ready` (`ready`) | No job is running, nothing to report |
+| `Running` (`running`) | At least one job is running |
+| `Interrupted` (`interrupted`) | The studio stopped during a run |
+| `Attention needed` (`needs_attention`) | A run failed or exceeded its budget |
 
-Transitions permises (toute autre est refusée) :
+Allowed transitions (any other is rejected):
 
-| Depuis | Événement | Vers |
+| From | Event | To |
 | --- | --- | --- |
-| tout état | un job démarre | `En cours` |
-| `En cours` | le dernier job se termine bien, ou est annulé | `Prêt` |
-| `En cours` | un job échoue ou dépasse son budget | `Attention requise` |
-| `En cours` | ouverture après un arrêt brutal | `Interrompu` |
-| `Interrompu`, `Attention requise` | l'utilisateur acquitte (`Ignorer`, `Vu`) | `Prêt` |
+| any state | a job starts | `Running` |
+| `Running` | the last job ends well, or is cancelled | `Ready` |
+| `Running` | a job fails or exceeds its budget | `Attention needed` |
+| `Running` | opening after a hard stop | `Interrupted` |
+| `Interrupted`, `Attention needed` | the user acknowledges (`Ignore`, `Seen`) | `Ready` |
 
-Quand plusieurs jobs se terminent pendant que le projet est `En cours`, c'est la pire fin
-qui compte (échec, puis annulation, puis succès).
+When several jobs end while the project is `Running`, the worst ending counts (failure, then
+cancellation, then success).
 
-Tant qu'un job tourne ou attend, le studio ne quitte pas le projet : ouvrir un autre projet,
-changer de dossier de projets (assistant, réglages, dossier déposé ou passé en argument) et
-ouvrir un projet qui vient d'être créé sont refusés avec « un job tourne : attendez ou
-annulez-le » (`Studio::can_switch`), dans la bannière ou la notification. Pendant la création
-d'un projet, ce refus vaut aussi. Le thread d'un job, détaché, garde `project.lock` jusqu'à ce
-qu'il ait fini d'écrire, même si la fenêtre se ferme entre-temps.
+While a job runs or waits, the studio does not leave the project: opening another project,
+changing the projects folder (wizard, settings, dropped folder or folder passed as an
+argument) and opening a project that has just been created are rejected with "a job is
+running: wait or cancel it before changing project" (`Studio::can_switch`), in the banner or
+the notification. While a project is being created, this rejection applies too. The thread
+of a job, detached, keeps `project.lock` until it has finished writing, even if the window
+closes meanwhile.
 
-## 2. Copies de travail : garanties
+## 2. Working copies: guarantees
 
-Le modèle d'origine n'est jamais écrit par le studio.
+The studio never writes the original model.
 
-1. Il n'est jamais passé à un outil qui écrit un modèle en place. `surgeon_apply` (hors
-   `dry_run: true`), `surgeon_lora` en `mode: merge`, `surgeon_restore`,
-   `surgeon_checkpoint` (hors `list`) et `surgeon_sweep` exigent un `model` situé sous
-   `copies/` du projet ; sinon le job est refusé avant d'être mis en file.
-2. Aucun argument de sortie (`out`, `out_dir`, `backup_dir`, `export_gguf`, `judge_cache`,
-   `cache_dir`, `job_dir`) ne peut viser le modèle d'origine ou son dossier.
-3. La copie (`Copie de travail`, outil interne `studio_copy`) vérifie d'abord l'espace
-   libre du volume de `copies/` : taille du modèle plus une marge de 256 Mio, sinon refus
-   avant toute écriture. Elle remplit `copies/<id>.partial/`, puis renomme en
-   `copies/<id>/` ; une erreur ou une annulation supprime le dossier partiel.
-4. `std::fs::copy` laisse le système cloner le fichier quand il le sait (clonefile sur
-   APFS, copy_file_range sur btrfs et XFS, CopyFileEx sur ReFS ou Dev Drive) et copie les
-   octets sinon. Le studio ne vérifie pas lequel a eu lieu.
-5. Le moteur reçoit comme dossiers autorisés (sandbox MCP) le dossier du projet et celui du
-   modèle d'origine, et garde ses propres garanties : sauvegarde vérifiée imposée avant
-   `apply`, rollback en cas d'erreur ou d'annulation.
+1. It is never passed to a tool that writes a model in place. `surgeon_apply` (outside
+   `dry_run: true`), `surgeon_lora` in `mode: merge`, `surgeon_restore`,
+   `surgeon_checkpoint` (outside `list`) and `surgeon_sweep` require a `model` located under
+   `copies/` of the project; otherwise the job is rejected before being queued.
+2. No output argument (`out`, `out_dir`, `backup_dir`, `export_gguf`, `judge_cache`,
+   `cache_dir`, `job_dir`) can target the original model or its folder.
+3. The copy (`Working copy`, internal tool `studio_copy`) first checks the free space of the
+   volume of `copies/`: model size plus a 256 MiB margin, otherwise it is rejected before
+   any write. It fills `copies/<id>.partial/`, then renames to `copies/<id>/`; an error or a
+   cancellation deletes the partial folder.
+4. `std::fs::copy` lets the system clone the file when it knows how (clonefile on APFS,
+   copy_file_range on btrfs and XFS, CopyFileEx on ReFS or Dev Drive) and copies the bytes
+   otherwise. The studio does not check which one happened.
+5. The engine receives as allowed folders (MCP sandbox) the project folder and that of the
+   original model, and keeps its own guarantees: a verified backup enforced before `apply`,
+   rollback on error or cancellation.
 
-Une copie est un dossier plat : seuls les fichiers de premier niveau d'un modèle sont copiés
-(config, tokenizer, poids), comme pour le SHA-256 de la source. Promouvoir un résultat
-reste une action explicite, hors de ce socle.
+A copy is a flat folder: only the top-level files of a model are copied (config, tokenizer,
+weights), as for the SHA-256 of the source. Promoting a result remains an explicit action,
+outside this foundation.
 
-## 3. Gestionnaire de jobs
+## 3. Job manager
 
-- **Job** : un appel d'outil MCP du moteur (`surgeon_check`, `surgeon_inspect`,
+- **Job**: an MCP tool call of the engine (`surgeon_check`, `surgeon_inspect`,
   `surgeon_apply`, `surgeon_extract`, `surgeon_bench` (logits, ppl, eval, refusal, dump,
-  judge-sample, judge-eval), `surgeon_eval` (génération), `surgeon_graph`,
+  judge-sample, judge-eval), `surgeon_eval` (generation), `surgeon_graph`,
   `surgeon_autotune`, `surgeon_diff`, `surgeon_lora`, `surgeon_pipeline`,
-  `surgeon_backends`) ou une copie de travail. L'appel passe par
-  `weight_surgeon::mcp::call_tool`, le chemin exact de `surgeon mcp` : même schéma
-  d'arguments, même sandbox, mêmes cœurs `core_*` que la CLI.
-- **Estimation** : `Estimer` lance d'abord le mode aperçu de l'outil (`surgeon_graph`
-  `estimate`, `surgeon_apply` et `surgeon_lora` `dry_run`, `surgeon_pipeline` `plan`) comme
-  un run ordinaire ; avec une `durée max`, la mise en file exige l'estimation de ces
-  paramètres exacts et la refuse si elle dépasse le budget ([GUI_3D.md](GUI_3D.md)).
-- **Formulaires** : un par outil, générés depuis `surgeon schema --kind tools` (les
-  `inputSchema` de `tools/list`) : mêmes noms, mêmes champs requis, mêmes choix. Un test
-  vérifie l'égalité pour chaque outil.
-- **File** : priorité décroissante, puis ordre d'arrivée. Un seul job lourd à la fois ;
-  `surgeon_check`, `surgeon_inspect`, `surgeon_backends` et les aperçus qui n'écrivent aucun
-  modèle (`estimate`, `dry_run`) sont légers et passent à côté ; un `plan` de pipeline reste
-  lourd (il peut calibrer en faisant tourner le modèle).
-- **`{out}`** : dans les arguments, remplacé par `runs/<id>/out.partial/`. Le dossier
-  devient `runs/<id>/out/` seulement si le run réussit (les chemins de l'enveloppe sont
-  réécrits) ; sinon il est supprimé. `params.json` garde `{out}` tel quel.
-- **Annulation** : un job en file est retiré ; un job en cours reçoit le drapeau que le
-  moteur consulte entre tenseurs, prompts et blocs (`AppDeps::interrupted`), et l'apply
-  fait son rollback.
-- **Budgets** : `max_wall_time_secs` annule le run au-delà de la durée et met le projet en
-  `Attention requise`. `max_candidates` ne vaut que pour `surgeon_pipeline` : un
-  `pipeline.json` dont `budgets.max_candidates` est plus élevé est refusé à la soumission.
-- **Arrêt brutal** : à l'ouverture, les runs restés `queued` ou `running` passent
-  `interrupted` (avec une entrée au journal), leur `out.partial` est supprimé et le projet
-  passe `Interrompu`. `Reprendre` soumet à nouveau le même `params.json` comme un nouveau
-  run (`resumed_from`), une seule fois par run interrompu.
-- **Verrou** : `project.lock` contient le PID du studio. Un autre processus vivant bloque
-  l'ouverture ; un PID mort (ou celui du processus courant) est repris.
+  `surgeon_backends`) or a working copy. The call goes through
+  `weight_surgeon::mcp::call_tool`, the exact path of `surgeon mcp`: same argument schema,
+  same sandbox, same `core_*` cores as the CLI.
+- **Estimate**: `Estimate` first runs the preview mode of the tool (`surgeon_graph`
+  `estimate`, `surgeon_apply` and `surgeon_lora` `dry_run`, `surgeon_pipeline` `plan`) like
+  an ordinary run; with a `max duration`, queueing requires the estimate of these exact
+  parameters and rejects them if it exceeds the budget ([GUI_3D.md](GUI_3D.md)).
+- **Forms**: one per tool, generated from `surgeon schema --kind tools` (the `inputSchema`
+  of `tools/list`): same names, same required fields, same choices. A test checks equality
+  for every tool.
+- **Queue**: decreasing priority, then arrival order. One heavy job at a time;
+  `surgeon_check`, `surgeon_inspect`, `surgeon_backends` and the previews that write no model
+  (`estimate`, `dry_run`) are light and run alongside; a pipeline `plan` stays heavy (it may
+  calibrate by running the model).
+- **`{out}`**: in the arguments, replaced by `runs/<id>/out.partial/`. The folder becomes
+  `runs/<id>/out/` only if the run succeeds (the paths of the envelope are rewritten);
+  otherwise it is deleted. `params.json` keeps `{out}` as is.
+- **Cancellation**: a queued job is removed; a running job receives the flag that the engine
+  checks between tensors, prompts and blocks (`AppDeps::interrupted`), and the apply rolls
+  back.
+- **Budgets**: `max_wall_time_secs` cancels the run beyond the duration and puts the project
+  in `Attention needed`. `max_candidates` applies only to `surgeon_pipeline`: a
+  `pipeline.json` whose `budgets.max_candidates` is higher is rejected at submission.
+- **Hard stop**: on opening, the runs left `queued` or `running` become `interrupted` (with
+  a log entry), their `out.partial` is deleted and the project becomes `Interrupted`.
+  `Resume` submits the same `params.json` again as a new run (`resumed_from`), only once per
+  interrupted run.
+- **Lock**: `project.lock` contains the PID of the studio. Another live process blocks the
+  opening; a dead PID (or the one of the current process) is taken over.
 
-## 4. Protocole d'événements `SurgeonEvent` (v1)
+## 4. `SurgeonEvent` event protocol (v1)
 
-Une ligne JSON par événement :
+One JSON line per event:
 
 ```json
 {"v":1,"seq":0,"t_ms":0,"event":"job_started","command":"apply"}
@@ -148,181 +150,184 @@ Une ligne JSON par événement :
 {"v":1,"seq":5,"t_ms":30,"event":"finished","exit_code":0}
 ```
 
-| `event` | Champs |
+| `event` | Fields |
 | --- | --- |
 | `job_started` | `command` |
-| `progress` | `done`, `total` (absent si inconnu), `unit` (`tensor`, `matrix`, `prompt`, `question`, `chunk`, `block`, `verdict`, `forward`, `weight_file`, `file`…) |
-| `node_state` | `node_id` (nom de tenseur ou id de nœud du graphe), `state` : `pending`, `running`, `done`, `failed` |
-| `metric` | `node_id` (optionnel), `name`, `value` (fini) |
-| `log` | `level` : `info`, `warn`, `error` ; `message` |
-| `artifact` | `kind`, `path`, `sha256` (absent si non haché) |
+| `progress` | `done`, `total` (absent if unknown), `unit` (`tensor`, `matrix`, `prompt`, `question`, `chunk`, `block`, `verdict`, `forward`, `weight_file`, `file`…) |
+| `node_state` | `node_id` (tensor name or graph node id), `state`: `pending`, `running`, `done`, `failed` |
+| `metric` | `node_id` (optional), `name`, `value` (finite) |
+| `log` | `level`: `info`, `warn`, `error`; `message` |
+| `artifact` | `kind`, `path`, `sha256` (absent if not hashed) |
 | `warning` | `message` |
 | `finished` | `exit_code` |
-| `failed` | `kind` (le `error.kind` de l'enveloppe), `message`, `exit_code` |
-| `cancelled` | — |
+| `failed` | `kind` (the `error.kind` of the envelope), `message`, `exit_code` |
+| `cancelled` | none |
 
-- `v` : version du format. Un lecteur refuse une version plus récente ; les champs ajoutés
-  dans une même version sont optionnels et ignorés par un lecteur plus ancien.
-- `seq` part de 0 sans trou : un trou signale une ligne perdue. `t_ms` compte depuis le
-  début du flux. La première ligne est `job_started`, la dernière `finished`, `failed` ou
+- `v`: format version. A reader rejects a newer version; fields added within the same
+  version are optional and ignored by an older reader.
+- `seq` starts at 0 with no gap: a gap signals a lost line. `t_ms` counts from the start of
+  the stream. The first line is `job_started`, the last is `finished`, `failed` or
   `cancelled`.
-- Schéma JSON d'une ligne : `surgeon schema --kind events`. Exemple de chaque événement :
-  `tests/fixtures/events/v1.ndjson` (test de compatibilité dans les deux sens).
-- Le moteur émet aujourd'hui `node_state` en `done` seulement (tenseur décalé, matrice du
-  graphe analysée, prompt évalué) ; `pending`, `running` et `failed` font partie du format.
-  Un tenseur décalé par `apply` porte aussi `metric` `max_abs_delta` (le plus grand |ΔW|
-  de ce tenseur), que la vue 3D colore.
+- JSON Schema of a line: `surgeon schema --kind events`. Example of each event:
+  `tests/fixtures/events/v1.ndjson` (compatibility test in both directions).
+- The engine currently emits `node_state` as `done` only (tensor shifted, graph matrix
+  analyzed, prompt evaluated); `pending`, `running` and `failed` are part of the format. A
+  tensor shifted by `apply` also carries the `metric` `max_abs_delta` (the largest |ΔW| of
+  that tensor), which the 3D view colors.
 
-### Côté moteur : `--events`
+### Engine side: `--events`
 
 ```bash
 surgeon --json --events run.ndjson apply --model copie/ --patch patch.json
-surgeon --json --events - bench refusal ...   # les événements sur stderr
+surgeon --json --events - bench refusal ...   # events on stderr
 ```
 
-Option globale, additive : sans elle rien ne change, et avec elle l'enveloppe JSON de stdout
-reste identique (test `tests/events.rs`). Les lignes viennent des `ProgressEvent` que les
-cœurs envoient déjà à la CLI et au serveur MCP (`events::from_progress`) ; un fichier non
-créable arrête la commande avant tout travail (`invalid_input`). Une erreur d'écriture en
-cours de route ajoute un avertissement à l'enveloppe. Les commandes qui ne publient pas de
-progression (`check`, `inspect`, `pipeline`…) n'écrivent que la première et la dernière
-ligne. `schema`, `mcp` et `tui` l'ignorent.
+Global option, additive: without it nothing changes, and with it the JSON envelope on stdout
+stays identical (test `tests/events.rs`). The lines come from the `ProgressEvent`s that the
+cores already send to the CLI and the MCP server (`events::from_progress`); a file that
+cannot be created stops the command before any work (`invalid_input`). A write error along
+the way adds a warning to the envelope. Commands that publish no progress (`check`,
+`inspect`, `pipeline`…) write only the first and the last line. `schema`, `mcp` and `tui`
+ignore it.
 
-### Côté studio : canal, coalescence, rejeu
+### Studio side: channel, coalescing, replay
 
-- Le fil du job écrit chaque ligne dans `runs/<id>/events.ndjson` (une écriture et un flush
-  par ligne) puis la passe à la fenêtre par un canal borné (1024 lignes).
-- Contre-pression : une ligne `progress` qui ne trouve pas de place est sautée pour l'écran
-  seulement (le fichier l'a, le nombre de lignes sautées est affiché) ; toute autre ligne
-  attend de la place, ce qui ralentit le job au lieu de la perdre.
-- La fenêtre replie le canal au plus 60 fois par seconde (`RunView`).
-- Rejeu : `RunView::replay` reconstruit un run depuis son fichier ; à la fin d'un run, la
-  vue affichée est celle du fichier. Une dernière ligne tronquée (arrêt brutal pendant
-  l'écriture) est ignorée ; une ligne illisible ailleurs est une erreur.
-- La vue 3D dessine l'état de chaque nœud qu'un run a atteint (id de nœud ou nom de
-  tenseur), en direct ou en rejeu avec une barre de lecture : [GUI_3D.md](GUI_3D.md).
+- The job thread writes each line to `runs/<id>/events.ndjson` (one write and one flush per
+  line) then passes it to the window through a bounded channel (1024 lines).
+- Backpressure: a `progress` line that finds no room is skipped for the screen only (the
+  file has it, the number of skipped lines is displayed); any other line waits for room,
+  which slows the job down instead of losing the line.
+- The window folds the channel at most 60 times per second (`RunView`).
+- Replay: `RunView::replay` rebuilds a run from its file; at the end of a run, the displayed
+  view is the one from the file. A truncated last line (hard stop during the write) is
+  ignored; an unreadable line elsewhere is an error.
+- The 3D view draws the state of each node that a run has reached (node id or tensor name),
+  live or in replay with a playback bar: [GUI_3D.md](GUI_3D.md).
 
-## 5. Journal d'expériences
+## 5. Experiment log
 
-`ledger.jsonl` : une ligne par run terminé, annulé ou interrompu, jamais réécrite (ajout
-avec une seule écriture puis `sync`). Chaque entrée contient :
+`ledger.jsonl`: one line per finished, cancelled or interrupted run, never rewritten (append
+with a single write then `sync`). Each entry contains:
 
-- `run_id`, `tool`, `label`, `params` (avec `{out}`), `resumed_from` ;
-- `started_unix`, `finished_unix`, `verdict` (`ok`, `failed`, `cancelled`,
-  `interrupted`), `exit_code`, `result` (le `data` de l'enveloppe), `error` ;
-- `hashes` : `model` (le SHA-256 enregistré de la source si le run la lit, sinon
-  l'empreinte rapide `fast-…` du moteur sur la copie, prise avant le run), `inputs`
-  (SHA-256 des fichiers d'entrée de 512 Mio au plus, par nom d'argument), `binary`
-  (SHA-256 de l'exécutable du studio, qui contient le moteur), `seed` ;
-- `versions` : version du studio, du protocole d'événements et du manifeste.
+- `run_id`, `tool`, `label`, `params` (with `{out}`), `resumed_from`;
+- `started_unix`, `finished_unix`, `verdict` (`ok`, `failed`, `cancelled`, `interrupted`),
+  `exit_code`, `result` (the `data` of the envelope), `error`;
+- `hashes`: `model` (the recorded SHA-256 of the source if the run reads it, otherwise the
+  engine's quick fingerprint `fast-…` on the copy, taken before the run), `inputs` (SHA-256
+  of the input files of at most 512 MiB, by argument name), `binary` (SHA-256 of the studio
+  executable, which contains the engine), `seed`;
+- `versions`: version of the studio, of the event protocol and of the manifest.
 
-`Exporter JSON` et `Exporter Markdown` écrivent `ledger.json` et `ledger.md` à la racine
-du projet.
+`Export JSON` and `Export Markdown` write `ledger.json` and `ledger.md` at the root of the
+project.
 
-### Extraire un vecteur, couches causales
+### Extract a vector, causal layers
 
-Le bouton `Extraire un vecteur` du panneau Projet (et la palette, `Ctrl+K`) ouvre un
-dialogue qui lance, sur le modèle d'origine du projet (lu, jamais écrit), l'un de deux jobs
-du gestionnaire (`studio/vectors.rs`) :
+The `Extract a vector` button of the Project panel (and the palette, `Ctrl+K`) opens a
+dialog that runs, on the original model of the project (read, never written), one of two job
+kinds of the manager (`studio/vectors.rs`):
 
-- **Balayage contrastif** : `surgeon_extract` avec `layers`, méthode `mean_diff` ou `svd`
-  (PCA des paires), écrit `work/<nom>.safetensors` : `direction` (meilleure couche) et
-  `layers.<i>` par couche, lisibles aussitôt par `surgeon_compose` et le radar d'interférence ;
-- **Traçage causal** : `surgeon_causal_trace` (`resid`, `attn` ou `mlp`), sans fichier.
+- **Contrastive sweep**: `surgeon_extract` with `layers`, method `mean_diff` or `svd` (PCA
+  of the pairs), writes `work/<name>.safetensors`: `direction` (best layer) and
+  `layers.<i>` per layer, immediately readable by `surgeon_compose` and the interference
+  radar;
+- **Causal tracing**: `surgeon_causal_trace` (`resid`, `attn` or `mlp`), no file.
 
-Les prompts s'écrivent un par ligne ; le dialogue refuse avant le job des ensembles vides,
-des paires inégales (traçage, `svd`), un nom hors `[A-Za-z0-9._-]` et une sélection de
-couches illisible. Le dernier traçage et le dernier balayage réussis du projet (ledger et
-`chat/mcp_runs.jsonl`, donc aussi ceux d'un agent) donnent les scores par couche : le Mode
-Live garde allumées les couches de la fenêtre causale, et l'Inspecteur affiche pour la
-couche du tenseur sélectionné le score causal, sa place dans la fenêtre, l'AUC et la marge.
+Prompts are written one per line; the dialog rejects before the job empty sets, unequal
+pairs (tracing, `svd`), a name outside `[A-Za-z0-9._-]` and an unreadable layer selection.
+The last successful tracing and the last successful sweep of the project (ledger and
+`chat/mcp_runs.jsonl`, so also those of an agent) give the per-layer scores: Live mode keeps
+the layers of the causal window lit, and the Inspector shows, for the layer of the selected
+tensor, the causal score, its place in the window, the AUC and the margin.
 
-### Checkpoints et front de Pareto
+### Checkpoints and Pareto front
 
-Le volet `Pareto` du panneau de droite de l'agent (à côté de `Résultats` et `Preuves`) lit
-`work/checkpoints/` du projet (`studio/checkpoints.rs`), relu seulement quand
-`heads.json` change :
+The `Pareto` pane of the right-hand panel of the agent (next to `Results` and `Evidence`)
+reads `work/checkpoints/` of the project (`studio/checkpoints.rs`), reread only when
+`heads.json` changes:
 
-- l'arbre des checkpoints, l'état actuel de la copie marqué `actuel`, et l'empreinte disque
-  réelle (un fichier partagé par liens physiques compté une fois) ;
-- les checkpoints mesurés (gain en ordonnée, dérive en abscisse) et leur front non dominé ;
-- pour le checkpoint sélectionné : parent, SHA-256, taille propre, cible avant et après,
-  gain et dérive.
+- the checkpoint tree, the current state of the copy marked `current`, and the real disk
+  footprint (a file shared by hard links counted once);
+- the measured checkpoints (gain on the vertical axis, drift on the horizontal axis) and
+  their non-dominated front;
+- for the selected checkpoint: parent, SHA-256, own size, target before and after, gain and
+  drift.
 
-`Restaurer ce checkpoint` lance le job `surgeon_checkpoint` `restore`. Une fois ce run
-réussi, le studio relance le dernier `surgeon_graph` et le dernier `surgeon_bench` réussis
-de cette copie avec leurs propres arguments : la vue 3D, qui suit le graphe le plus récent,
-et le banc Avant/Après du volet `Résultats` décrivent alors les poids restaurés.
+`Restore this checkpoint` runs the `surgeon_checkpoint` `restore` job. Once this run has
+succeeded, the studio reruns the last successful `surgeon_graph` and the last successful
+`surgeon_bench` of that copy with their own arguments: the 3D view, which follows the most
+recent graph, and the Before/After bench of the `Results` pane then describe the restored
+weights.
 
-### Perplexité et export Ollama (volet Résultats)
+### Perplexity and Ollama export (Results pane)
 
-Un run `surgeon_bench` `ppl` affiche dans son titre « Perplexité <avant> → <après> · <Δ %> »
-(2 décimales, delta signé). Le point d'état est vert quand Δ <= +2 %, ambre jusqu'à +5 %,
-rouge au-dessus. Sans référence (`baseline_model`), seule la valeur est affichée.
+A `surgeon_bench` `ppl` run shows in its title "Perplexity <before> → <after> · <Δ %>" (2
+decimals, signed delta). The status dot is green when Δ <= +2 %, amber up to +5 %, red
+above. Without a reference (`baseline_model`), only the value is shown.
 
-Un sélecteur de format se trouve à côté du bouton « Exporter vers Ollama » :
+A format selector sits next to the "Export to Ollama" button:
 
-| Format | Ce que fait l'export |
+| Format | What the export does |
 | --- | --- |
-| `SafeTensors` (défaut) | Le Modelfile pointe sur le dossier de la copie de travail (`ollama create` le convertit). Pour un projet GGUF, sans copie SafeTensors, il pointe comme avant sur le `.gguf` le plus récent du projet. |
-| `GGUF Q8_0`, `GGUF Q4_K_M` | Le job `studio_export` quantifie la copie SafeTensors en `runs/<id>/out/<copie>-Q8_0.gguf` ou `<copie>-Q4_K_M.gguf`. |
+| `SafeTensors` (default) | The Modelfile points to the working copy folder (`ollama create` converts it). For a GGUF project, with no SafeTensors copy, it points as before to the most recent `.gguf` of the project. |
+| `GGUF Q8_0`, `GGUF Q4_K_M` | The `studio_export` job quantizes the SafeTensors copy to `runs/<id>/out/<copy>-Q8_0.gguf` or `<copy>-Q4_K_M.gguf`. |
 
-`studio_export` est un job interne du studio, pas un outil MCP (le nombre d'outils reste 23).
-Il prend la place du job lourd, affiche sa progression par tenseur et s'annule. Il quantifie en
-Rust (pas de llama.cpp ni de python), tenseur par tenseur depuis les shards mappés en mémoire ;
-la copie et l'origine ne sont que lues. Le fichier s'écrit dans `out.partial/` et n'est renommé
-qu'au succès : un échec ou une annulation ne laisse aucun fichier partiel. À la fin,
-`<projet>/Modelfile` est écrit avec ce nouveau `.gguf` (paramètres d'échantillonnage, contexte
-et stops lus depuis la copie, comme avant) et la commande
-`ollama create <nom> -f "<projet>/Modelfile"` s'affiche avec son bouton de copie.
+`studio_export` is an internal studio job, not an MCP tool (the number of tools stays 23).
+It takes the place of the heavy job, shows its progress per tensor and can be cancelled. It
+quantizes in Rust (no llama.cpp or python), tensor by tensor from the memory-mapped shards;
+the copy and the original are only read. The file is written to `out.partial/` and renamed
+only on success: a failure or a cancellation leaves no partial file. At the end,
+`<project>/Modelfile` is written with this new `.gguf` (sampling parameters, context and
+stops read from the copy, as before) and the command
+`ollama create <name> -f "<project>/Modelfile"` is displayed with its copy button.
 
-Il faut une copie SafeTensors (dossier avec `config.json`) d'une famille convertie nativement :
-Qwen2, Llama 2/3/3.1/3.2, Mistral, Gemma, Gemma 2, Phi-3. Sinon le panneau le dit.
+It needs a SafeTensors copy (a folder with `config.json`) of a natively converted family:
+Qwen2, Llama 2/3/3.1/3.2, Mistral, Gemma, Gemma 2, Phi-3. Otherwise the panel says so.
 
-Quantification (`weight_surgeon::eval::quantize_safetensors`, le convertisseur de la conversion
-native SafeTensors vers GGUF) :
+Quantization (`weight_surgeon::eval::quantize_safetensors`, the converter of the native
+SafeTensors to GGUF conversion):
 
-- `Q8_0` : toutes les matrices en Q8_0 (`quantize_row_q8_0_ref`) ; `general.file_type` 7.
-- `Q4_K_M` : le mélange de types de llama-quantize ; Q6_K pour `output.weight` (ou
-  `token_embd.weight` quand la tête est liée), Q6_K pour `attn_v` et `ffn_down` sur le premier
-  et le dernier huitième des couches puis une couche sur trois entre les deux, Q5_K pour
-  `attn_qkv` fusionné de Phi-3, Q4_K ailleurs ; `general.file_type` 15.
-- Repli quand la longueur d'une ligne n'est pas un multiple de 256 : Q4_K devient Q5_0, Q5_K
-  devient Q5_1, Q6_K devient Q8_0 ; pas un multiple de 32 : F16. Les tenseurs à une dimension
-  (normes, biais) restent en F32.
+- `Q8_0`: all matrices in Q8_0 (`quantize_row_q8_0_ref`); `general.file_type` 7.
+- `Q4_K_M`: the type mix of llama-quantize; Q6_K for `output.weight` (or `token_embd.weight`
+  when the head is tied), Q6_K for `attn_v` and `ffn_down` on the first and last eighth of
+  the layers then one layer in three between them, Q5_K for the fused `attn_qkv` of Phi-3,
+  Q4_K elsewhere; `general.file_type` 15.
+- Fallback when the length of a row is not a multiple of 256: Q4_K becomes Q5_0, Q5_K
+  becomes Q5_1, Q6_K becomes Q8_0; not a multiple of 32: F16. One-dimensional tensors
+  (norms, biases) stay in F32.
 
-Limite : les K-quants utilisent un quantificateur min/max (échelles arrondies vers le haut),
-pas la recherche itérative d'échelle de llama-quantize, et aucune matrice d'importance.
+Limit: the K-quants use a min/max quantizer (scales rounded up), not the iterative scale
+search of llama-quantize, and no importance matrix.
 
-Mesuré sur Qwen2.5-0.5B-Instruct (extrait wikitext, ctx 512, 12 blocs, `llama-perplexity` sur
-CPU) : F16 17.07, Q8_0 17.18, Q4_K_M 17.50, contre 17.44 pour le Q4_K_M de llama-quantize
-depuis le même F16. Le fichier Q4_K_M a exactement la taille de celui de llama-quantize
-(397 807 232 octets), donc le même mélange de types. La quantification a pris environ 2 s pour
-ce modèle, en build release.
+Measured on Qwen2.5-0.5B-Instruct (wikitext excerpt, ctx 512, 12 blocks, `llama-perplexity`
+on CPU): F16 17.07, Q8_0 17.18, Q4_K_M 17.50, against 17.44 for the Q4_K_M of
+llama-quantize from the same F16. The Q4_K_M file has exactly the size of the llama-quantize
+one (397 807 232 bytes), so the same type mix. Quantization took about 2 s for this model,
+in a release build.
 
-## 6. Graphe éphémère
+## 6. Ephemeral graph
 
-`surgeon-gui graph.json`, `surgeon-gui graph.ndjson` ou le champ `Graphe éphémère` de
-l'espace `Projets` ouvrent un graphe dans la vue 3D sans créer de projet.
+`surgeon-gui graph.json`, `surgeon-gui graph.ndjson` or the `Ephemeral graph` field of the
+`Projects` space open a graph in the 3D view without creating a project.
 
-## 7. Vérification
+## 7. Verification
 
 ```bash
-cargo test --test events --test compat --test deps_purity     # moteur
-cd crates/surgeon-gui && cargo test                           # studio, sans GPU
-cargo run -- --self-test                                       # bout en bout, sans fenêtre
+cargo test --test events --test compat --test deps_purity     # engine
+cd crates/surgeon-gui && cargo test                           # studio, no GPU
+cargo run -- --self-test                                       # end to end, no window
 ```
 
-`--self-test` crée un espace temporaire, un projet sur un petit modèle SafeTensors, une
-copie de travail, lance `surgeon_check` par le moteur, vérifie le refus d'un apply sur
-l'origine et son empreinte inchangée, le rejeu de chaque run, le journal et les
-formulaires, puis supprime tout.
+`--self-test` creates a temporary workspace, a project on a small SafeTensors model, a
+working copy, runs `surgeon_check` through the engine, checks that an apply on the original
+is rejected and that its fingerprint is unchanged, the replay of each run, the log and the
+forms, then deletes everything.
 
-## Limites connues
+## Known limits
 
-- Pas de télémétrie, aucune donnée ne sort de la machine ; aucun secret n'est écrit par ce
-  socle (les arguments des jobs sont journalisés tels quels : ne pas y mettre de secret).
-- Un job lancé par l'agent en mode « Demander » porte `"read_only": true` dans son
-  `params.json` : le moteur le reçoit comme `surgeon mcp --read-only`.
-- Un job `surgeon_pipeline start` lance un travailleur détaché : le run du studio se
-  termine quand le travailleur est lancé, son avancement se suit par `action: status`.
+- No telemetry, no data leaves the machine; no secret is written by this foundation (job
+  arguments are logged as is: do not put a secret in them).
+- A job launched by the agent in "Ask" mode carries `"read_only": true` in its
+  `params.json`: the engine receives it as `surgeon mcp --read-only`.
+- A `surgeon_pipeline start` job launches a detached worker: the studio run ends when the
+  worker is launched, and its progress is followed with `action: status`.
