@@ -1363,7 +1363,11 @@ mod tests {
         assert_eq!((bench.after.rate, bench.before.unwrap().rate), (1.0, 0.0));
         assert_eq!((bench.gained, bench.lost), (1, 0));
         let first = &bench.items[0];
-        assert!(first.question.as_deref().unwrap().starts_with("A store sells pens"));
+        assert!(first
+            .question
+            .as_deref()
+            .unwrap()
+            .starts_with("A store sells pens"));
         assert_eq!(first.before.as_ref().unwrap().text, "5");
     }
 

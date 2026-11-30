@@ -847,9 +847,18 @@ mod tests {
         let other = parse_gpu_device("x GPU dev 1: gfx1102 (16 GB VRAM, HIP 6.4.1)").unwrap();
         assert_eq!((other.index, other.arch.as_str()), (1, "gfx1102"));
         assert_eq!((other.vram_gb, other.hip.as_str()), (16.0, "6.4.1"));
-        assert_eq!(parse_gpu_device("GPU dev x: gfx1100 (17.1 GB VRAM, HIP 7.2)"), None);
-        assert_eq!(parse_gpu_device("GPU dev 0: gfx1100 (lots GB VRAM, HIP 7.2)"), None);
-        assert_eq!(parse_gpu_device("GPU: gfx1100 (1 MB free / 2 MB total)"), None);
+        assert_eq!(
+            parse_gpu_device("GPU dev x: gfx1100 (17.1 GB VRAM, HIP 7.2)"),
+            None
+        );
+        assert_eq!(
+            parse_gpu_device("GPU dev 0: gfx1100 (lots GB VRAM, HIP 7.2)"),
+            None
+        );
+        assert_eq!(
+            parse_gpu_device("GPU: gfx1100 (1 MB free / 2 MB total)"),
+            None
+        );
     }
 
     #[test]

@@ -519,7 +519,16 @@ mod tests {
         assert_eq!("[\"0\", \"1\"]".parse(), Ok(List(vec![0, 1])));
         assert_eq!("\"2-4\"".parse(), "2-4".parse::<LayerSelection>());
         for bad in [
-            "20-10", "a", "", "  ", "1,,2", "1-", "-3", "1,5-2", "[]", "0,0-999999",
+            "20-10",
+            "a",
+            "",
+            "  ",
+            "1,,2",
+            "1-",
+            "-3",
+            "1,5-2",
+            "[]",
+            "0,0-999999",
         ] {
             assert!(bad.parse::<LayerSelection>().is_err(), "{bad:?}");
         }
@@ -550,7 +559,10 @@ mod tests {
         for (json, expected) in cases {
             assert_eq!(field(json).to_selection(), Ok(expected), "{json}");
         }
-        assert_eq!(field(r#"[0, 1, 2, 18]"#), LayersField::List(vec![0, 1, 2, 18]));
+        assert_eq!(
+            field(r#"[0, 1, 2, 18]"#),
+            LayersField::List(vec![0, 1, 2, 18])
+        );
         for bad in [r#"["0", "x"]"#, r#"["0,1"]"#, r#"[""]"#, r#"["3-1"]"#] {
             assert!(field(bad).to_selection().is_err(), "{bad}");
         }

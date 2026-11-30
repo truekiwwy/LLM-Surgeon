@@ -391,7 +391,11 @@ mod tests {
         is("The answer is \\( 20 \\).", "20", Rule::Phrase);
         is("The answer is $$20$$", "20", Rule::Phrase);
         is("<answer>22</answer>", "22", Rule::Tag);
-        is("Thinking: 3 + 4 = 7.\n<answer> 22 </answer>", "22", Rule::Tag);
+        is(
+            "Thinking: 3 + 4 = 7.\n<answer> 22 </answer>",
+            "22",
+            Rule::Tag,
+        );
         is("<final>\\boxed{20}</final>", "20", Rule::Tag);
         is("<output>Paris</output>", "Paris", Rule::Tag);
         is(

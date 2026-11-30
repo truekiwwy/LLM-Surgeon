@@ -314,7 +314,11 @@ fn balanced(code: &str, language: Language) -> Result<(), String> {
     let chars: Vec<char> = code.chars().collect();
     let mut stack = Vec::new();
     let mut i = 0;
-    let at = |i: usize, s: &str| s.chars().enumerate().all(|(k, c)| chars.get(i + k) == Some(&c));
+    let at = |i: usize, s: &str| {
+        s.chars()
+            .enumerate()
+            .all(|(k, c)| chars.get(i + k) == Some(&c))
+    };
     while i < chars.len() {
         let c = chars[i];
         let python = language == Language::Python;
@@ -349,7 +353,8 @@ fn balanced(code: &str, language: Language) -> Result<(), String> {
         let rust_char = !python
             && c == '\''
             && (chars.get(i + 2) == Some(&'\'')
-                || (chars.get(i + 1) == Some(&'\\') && chars[i + 2..].iter().take(8).any(|&q| q == '\'')));
+                || (chars.get(i + 1) == Some(&'\\')
+                    && chars[i + 2..].iter().take(8).any(|&q| q == '\'')));
         if quote || rust_char {
             let close = c;
             i += 1;
@@ -404,7 +409,11 @@ fn python_blocks(code: &str) -> Result<(), String> {
     for (n, line) in lines.iter().enumerate() {
         let body = line.trim();
         let opens = body.ends_with(':') && OPENERS.iter().any(|o| body.starts_with(o));
-        if opens && lines.get(n + 1).is_none_or(|next| indent(next) <= indent(line)) {
+        if opens
+            && lines
+                .get(n + 1)
+                .is_none_or(|next| indent(next) <= indent(line))
+        {
             return Err(format!("bloc vide après « {body} »"));
         }
     }
@@ -452,9 +461,21 @@ mod tests {
         for (broken, why) in [
             (good.replace("seen = {}", "seen = {"), "non fermé"),
             (good.replace("return -1", "return 0"), "requis"),
-            (good.replace("def first_unique(s):", "import os\ndef first_unique(s):"), "interdit"),
-            (good.replace("first_unique(s)", "firstUnique(s)"), "signature"),
-            (good.replace("        if seen[c] == 1:\n            return i\n", "        if seen[c] == 1:\n"), "bloc vide"),
+            (
+                good.replace("def first_unique(s):", "import os\ndef first_unique(s):"),
+                "interdit",
+            ),
+            (
+                good.replace("first_unique(s)", "firstUnique(s)"),
+                "signature",
+            ),
+            (
+                good.replace(
+                    "        if seen[c] == 1:\n            return i\n",
+                    "        if seen[c] == 1:\n",
+                ),
+                "bloc vide",
+            ),
         ] {
             let v = structural_only(&t, &broken);
             assert!(!v.passed && v.detail.contains(why), "{why}: {v:?}");
@@ -484,9 +505,17 @@ mod tests {
                 python: None,
                 rustc: Some(rustc.clone()),
             };
-            let v = evaluate_with(&t, "```rust\nfn double(x: i32) -> i32 { x * 2 }\n```", &only);
+            let v = evaluate_with(
+                &t,
+                "```rust\nfn double(x: i32) -> i32 { x * 2 }\n```",
+                &only,
+            );
             assert!(v.passed && v.runner == "rustc", "{v:?}");
-            let v = evaluate_with(&t, "```rust\nfn double(x: i32) -> i32 { x + 2 }\n```", &only);
+            let v = evaluate_with(
+                &t,
+                "```rust\nfn double(x: i32) -> i32 { x + 2 }\n```",
+                &only,
+            );
             assert!(!v.passed && v.runner == "rustc", "{v:?}");
             let v = evaluate_with(&t, "```rust\nfn double(x: i32) -> i32 { x * }\n```", &only);
             assert!(v.detail.starts_with("compilation"), "{v:?}");
@@ -497,7 +526,11 @@ mod tests {
                 python: Some(python.clone()),
                 rustc: None,
             };
-            let v = evaluate_with(&t, "```python\ndef double(x):\n    return 2 * x\n```", &only);
+            let v = evaluate_with(
+                &t,
+                "```python\ndef double(x):\n    return 2 * x\n```",
+                &only,
+            );
             assert!(v.passed && v.runner == "python", "{v:?}");
             let v = evaluate_with(&t, "```python\ndef double(x):\n    return x\n```", &only);
             assert!(!v.passed && v.detail.contains("AssertionError"), "{v:?}");

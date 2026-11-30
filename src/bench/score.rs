@@ -23,7 +23,6 @@ use regex::Regex;
 use super::dataset::{self, Check, DatasetFormat, Item};
 use super::error::{BenchError, Result};
 use super::extract_answer::{extract, number_re, strip_end_markers, Rule};
-use super::{code_eval, ifeval, markers};
 use super::generation::{by_prompt, GenOptions};
 use super::prompt::Template;
 use super::ref_cache::{self, Lookup, RefCache};
@@ -32,6 +31,7 @@ use super::report::{
     Verdict,
 };
 use super::sha256_file;
+use super::{code_eval, ifeval, markers};
 use crate::eval::{
     ensure_gguf_as, truncate_chars, CommandRunner, EvalError, LoopDetector, LoopDetectorConfig,
     LoopVerdict, TextGenerator, LLAMA_DIR_REQUIRED,
@@ -200,9 +200,9 @@ pub fn answers_match(extracted: &str, gold: &str) -> bool {
 /// An extracted decimal with at least 3 places (`0.1389`) rounds the gold (`5/36`) to
 /// that many places; 2 places stay too coarse to tell `1/3` from `0.33`.
 fn rounded(written: &str, x: f64, y: f64) -> bool {
-    let places = written
-        .split_once('.')
-        .map_or(0, |(_, f)| f.chars().take_while(char::is_ascii_digit).count());
+    let places = written.split_once('.').map_or(0, |(_, f)| {
+        f.chars().take_while(char::is_ascii_digit).count()
+    });
     places >= 3 && (x - y).abs() <= 0.5 * 10f64.powi(-(places as i32)) + REL_TOLERANCE * y.abs()
 }
 
@@ -1161,7 +1161,7 @@ mod tests {
         ] {
             let item = Item {
                 id: "x".into(),
-                question: "q".into(),
+                question: "q".into(),
                 gold: gold.into(),
                 check: Default::default(),
             };
@@ -1197,7 +1197,7 @@ mod tests {
         ] {
             let item = Item {
                 id: "x".into(),
-                question: "q".into(),
+                question: "q".into(),
                 gold: gold.into(),
                 check: Default::default(),
             };
@@ -1211,7 +1211,7 @@ mod tests {
     fn scoring_a_thousand_outputs_is_fast() {
         let item = Item {
             id: "x".into(),
-            question: "q".into(),
+            question: "q".into(),
             gold: "1,234".into(),
             check: Default::default(),
         };

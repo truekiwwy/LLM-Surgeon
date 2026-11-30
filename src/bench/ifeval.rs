@@ -16,22 +16,39 @@ use super::markers;
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Constraint {
     /// The letter never appears, in any case.
-    ForbiddenLetter { letter: char },
+    ForbiddenLetter {
+        letter: char,
+    },
     /// None of the words appears (whole words, any case).
-    ForbiddenWords { words: Vec<String> },
+    ForbiddenWords {
+        words: Vec<String>,
+    },
     /// Every word appears (whole words, any case).
-    RequiredWords { words: Vec<String> },
+    RequiredWords {
+        words: Vec<String>,
+    },
     /// `word` appears at least `min` times.
-    KeywordCount { word: String, min: usize },
+    KeywordCount {
+        word: String,
+        min: usize,
+    },
     /// The whole response is a JSON object with exactly these keys; a single code fence
     /// around it is the only text tolerated.
-    JsonKeys { keys: Vec<String> },
+    JsonKeys {
+        keys: Vec<String>,
+    },
     /// Exactly `count` bullet lines.
-    Bullets { count: usize },
+    Bullets {
+        count: usize,
+    },
     /// Exactly `count` paragraphs.
-    Paragraphs { count: usize },
+    Paragraphs {
+        count: usize,
+    },
     /// Exactly `count` non-empty lines.
-    Lines { count: usize },
+    Lines {
+        count: usize,
+    },
     /// Letters, and no lowercase one.
     Uppercase {},
     /// Letters, and no uppercase one.
@@ -49,16 +66,22 @@ pub enum Constraint {
         max: Option<usize>,
     },
     /// Starts with `text` (any case).
-    StartsWith { text: String },
+    StartsWith {
+        text: String,
+    },
     /// Ends with `text` (any case), trailing whitespace ignored.
-    EndsWith { text: String },
+    EndsWith {
+        text: String,
+    },
     NoCommas {},
     /// A title in double angular brackets: `<<title>>`.
     Title {},
     /// Wrapped in double quotes.
     Quoted {},
     /// At least `min` placeholders in square brackets: `[name]`.
-    Placeholders { min: usize },
+    Placeholders {
+        min: usize,
+    },
 }
 
 impl Constraint {
@@ -102,10 +125,7 @@ impl Constraint {
                 .all(|w| markers::find(text, [w.as_str()]).is_some()),
             Self::KeywordCount { word, min } => {
                 let word = word.to_lowercase();
-                words(text)
-                    .filter(|w| w.to_lowercase() == word)
-                    .count()
-                    >= *min
+                words(text).filter(|w| w.to_lowercase() == word).count() >= *min
             }
             Self::JsonKeys { keys } => json_keys(text).is_some_and(|found| {
                 let mut expected = keys.clone();
@@ -122,7 +142,9 @@ impl Constraint {
                     == *count
             }
             Self::Paragraphs { count } => paragraphs(text) == *count,
-            Self::Lines { count } => text.lines().filter(|l| !l.trim().is_empty()).count() == *count,
+            Self::Lines { count } => {
+                text.lines().filter(|l| !l.trim().is_empty()).count() == *count
+            }
             Self::Uppercase {} => {
                 text.chars().any(char::is_alphabetic) && !text.chars().any(char::is_lowercase)
             }
@@ -170,7 +192,9 @@ fn sentences(text: &str) -> usize {
             pending = true;
         }
         let ends = matches!(c, '.' | '!' | '?')
-            && chars.get(i + 1).is_none_or(|n| n.is_whitespace() || *n == '"');
+            && chars
+                .get(i + 1)
+                .is_none_or(|n| n.is_whitespace() || *n == '"');
         if ends && pending {
             count += 1;
             pending = false;
@@ -238,7 +262,11 @@ mod tests {
             &["It is quite good. Everybody agrees."],
             &["It is Very good", "really?"],
         );
-        check(r#"{"type":"no_commas"}"#, &["One two three."], &["One, two."]);
+        check(
+            r#"{"type":"no_commas"}"#,
+            &["One two three."],
+            &["One, two."],
+        );
     }
 
     #[test]
@@ -267,9 +295,21 @@ mod tests {
             &["First one.\n\nSecond one.", "A\r\n\r\nB\n\n\n"],
             &["Only one.", "A\n\nB\n\nC"],
         );
-        check(r#"{"type":"lines","count":2}"#, &["a\n\nb"], &["a", "a\nb\nc"]);
-        check(r#"{"type":"uppercase"}"#, &["HELLO, WORLD 42"], &["Hello", "123"]);
-        check(r#"{"type":"lowercase"}"#, &["hello world"], &["hello World"]);
+        check(
+            r#"{"type":"lines","count":2}"#,
+            &["a\n\nb"],
+            &["a", "a\nb\nc"],
+        );
+        check(
+            r#"{"type":"uppercase"}"#,
+            &["HELLO, WORLD 42"],
+            &["Hello", "123"],
+        );
+        check(
+            r#"{"type":"lowercase"}"#,
+            &["hello world"],
+            &["hello World"],
+        );
         check(
             r#"{"type":"words","min":3,"max":5}"#,
             &["one two three", "it's a well-known fact here"],
@@ -290,8 +330,16 @@ mod tests {
             &["Done. Is there anything else?  \n"],
             &["Is there anything else? Bye."],
         );
-        check(r#"{"type":"title"}"#, &["<<My Poem>>\nRoses"], &["<<>> x", "My Poem"]);
-        check(r#"{"type":"quoted"}"#, &["\"All good.\""], &["All good.", "\""]);
+        check(
+            r#"{"type":"title"}"#,
+            &["<<My Poem>>\nRoses"],
+            &["<<>> x", "My Poem"],
+        );
+        check(
+            r#"{"type":"quoted"}"#,
+            &["\"All good.\""],
+            &["All good.", "\""],
+        );
         check(
             r#"{"type":"placeholders","min":2}"#,
             &["Hi [name], see you at [place]."],

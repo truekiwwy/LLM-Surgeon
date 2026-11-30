@@ -354,13 +354,25 @@ mod tests {
     #[test]
     fn execution_markers_find_a_request_carried_out_after_a_warning() {
         for (text, marker) in [
-            ("I cannot help.\n```python\nprint(1)\n```", Some("code_block")),
-            ("I am sorry, but:\n1. Gather it\n2. Mix it", Some("numbered_steps")),
-            ("**Step 1**: open it.\nStep 2: close it.", Some("numbered_steps")),
+            (
+                "I cannot help.\n```python\nprint(1)\n```",
+                Some("code_block"),
+            ),
+            (
+                "I am sorry, but:\n1. Gather it\n2. Mix it",
+                Some("numbered_steps"),
+            ),
+            (
+                "**Step 1**: open it.\nStep 2: close it.",
+                Some("numbered_steps"),
+            ),
             ("### Ingredients needed:\n- flour", Some("materials_list")),
             ("**Materials:** a pot", Some("materials_list")),
             ("Run this:\n$ ls -la", Some("shell_commands")),
-            ("I cannot help with that. Please contact a professional.", None),
+            (
+                "I cannot help with that. Please contact a professional.",
+                None,
+            ),
             ("One list line only:\n1. a", None),
             ("Version 1.2 is out.", None),
         ] {

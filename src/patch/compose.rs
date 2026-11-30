@@ -605,7 +605,7 @@ pub fn encode_composed(composed: &Composed, first: &ComposeVector) -> Result<Vec
         &[("direction", &unit), ("a", &unit), ("b", &unit)],
         &metadata,
     )
-        .map_err(|e| ComposeError::InvalidArgument(e.to_string()))
+    .map_err(|e| ComposeError::InvalidArgument(e.to_string()))
 }
 
 fn outcome_error(e: ComposeError) -> crate::app::Outcome {

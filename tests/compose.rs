@@ -113,12 +113,21 @@ fn the_composed_direction_is_orthogonal_to_the_kept_one_and_its_patch_applies() 
     let direction = tensor("direction");
     assert_eq!(direction, tensor("a"));
     assert_eq!(direction, tensor("b"));
-    let norm = direction.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
+    let norm = direction
+        .iter()
+        .map(|x| f64::from(*x).powi(2))
+        .sum::<f64>()
+        .sqrt();
     assert!((norm - 1.0).abs() < 1e-6, "‖direction‖ = {norm}");
     let (_, meta) = safetensors::SafeTensors::read_metadata(&bytes).unwrap();
-    let raw: f64 = meta.metadata().as_ref().unwrap()["raw_norm"].parse().unwrap();
+    let raw: f64 = meta.metadata().as_ref().unwrap()["raw_norm"]
+        .parse()
+        .unwrap();
     assert_eq!(raw, c["result_norm"].as_f64().unwrap());
-    assert!(raw < 1.0, "orthogonalized against the kept direction: {raw}");
+    assert!(
+        raw < 1.0,
+        "orthogonalized against the kept direction: {raw}"
+    );
 
     // The recipe is in the patch, and the patch is one the engine applies to this model.
     let patch: Value =

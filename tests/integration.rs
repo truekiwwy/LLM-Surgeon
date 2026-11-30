@@ -4285,7 +4285,10 @@ fn bench_human_output_golden_in_truecolor() {
 
 #[test]
 fn bench_list_names_every_builtin_set_on_the_cli_and_over_mcp() {
-    let out = binary().args(["--json", "bench", "--list"]).output().unwrap();
+    let out = binary()
+        .args(["--json", "bench", "--list"])
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(0));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["command"], "bench list");
@@ -4309,14 +4312,21 @@ fn bench_list_names_every_builtin_set_on_the_cli_and_over_mcp() {
             .unwrap()
     };
     assert_eq!(
-        (size("builtin:math"), size("builtin:code"), size("builtin:ifeval")),
+        (
+            size("builtin:math"),
+            size("builtin:code"),
+            size("builtin:ifeval")
+        ),
         (50, 40, 40)
     );
     assert_eq!(size("builtin:refusals"), 30);
     assert!(sets.iter().all(|s| s["evaluator"].as_str().is_some()));
 
     let dir = tempfile::tempdir().unwrap();
-    let lines = [init("2025-06-18"), call(1, "surgeon_bench", json!({"mode": "list"}))];
+    let lines = [
+        init("2025-06-18"),
+        call(1, "surgeon_bench", json!({"mode": "list"})),
+    ];
     let responses = session(&deps(), &mcp_cfg(dir.path()), &lines);
     let (is_error, env) = envelope(&responses, 1);
     assert!(!is_error, "{env}");

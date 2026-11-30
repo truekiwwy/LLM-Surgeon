@@ -77,7 +77,10 @@ mod tests {
         let file = Path::new("data.json");
         assert_eq!(Template::from_cli(None, file).unwrap(), Template::default());
         let math = Template::from_cli(None, Path::new("builtin:math")).unwrap();
-        assert!(math.render("x").contains("boxed"), "a built-in set brings its template");
+        assert!(
+            math.render("x").contains("boxed"),
+            "a built-in set brings its template"
+        );
         let raw = Template::from_cli(None, Path::new("builtin:ifeval")).unwrap();
         assert_eq!(raw.render("Write a haiku."), "Write a haiku.");
         let dir = tempfile::tempdir().unwrap();
@@ -85,7 +88,9 @@ mod tests {
         std::fs::write(&path, "<<{question}>>").unwrap();
         let spec = format!("@{}", path.display());
         assert_eq!(
-            Template::from_cli(Some(&spec), Path::new("builtin:math")).unwrap().render("a"),
+            Template::from_cli(Some(&spec), Path::new("builtin:math"))
+                .unwrap()
+                .render("a"),
             "<<a>>"
         );
         assert_ne!(t.sha256(), Template::default().sha256());

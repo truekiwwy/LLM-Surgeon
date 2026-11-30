@@ -3457,7 +3457,8 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
                 baseline_model: a.baseline_model.clone(),
                 limit: a.limit,
                 max_new_tokens: a.max_new_tokens,
-                template: Template::from_cli(a.prompt_template.as_deref(), &a.dataset).map_err(invalid)?,
+                template: Template::from_cli(a.prompt_template.as_deref(), &a.dataset)
+                    .map_err(invalid)?,
                 chat_template: a.chat_template,
                 format: a.format,
                 llama_cpp_dir: a.llama_cpp_dir.clone(),

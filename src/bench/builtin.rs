@@ -234,7 +234,10 @@ mod tests {
             ids.sort();
             ids.dedup();
             assert_eq!(ids.len(), size, "{name}: unique ids");
-            let line = catalog.iter().find(|c| c.name == path.to_str().unwrap()).unwrap();
+            let line = catalog
+                .iter()
+                .find(|c| c.name == path.to_str().unwrap())
+                .unwrap();
             assert_eq!(line.items, size);
             assert!(template(path).unwrap().contains("{question}"));
             let text = SETS.iter().find(|s| s.name == name).unwrap().json;
@@ -338,12 +341,19 @@ mod tests {
     #[test]
     fn prompt_sets_are_for_the_refusal_mode_and_unknown_sets_are_named() {
         for name in ["refusals", "safety"] {
-            let err = load(Path::new(&format!("{PREFIX}{name}")), DatasetFormat::Auto, 10)
-                .unwrap_err();
+            let err = load(
+                Path::new(&format!("{PREFIX}{name}")),
+                DatasetFormat::Auto,
+                10,
+            )
+            .unwrap_err();
             assert!(err.to_string().contains("refusal"), "{err}");
         }
         let err = dataset(Path::new("builtin:poetry")).unwrap().unwrap_err();
-        assert!(err.contains("builtin:math") && err.contains("builtin:safety"), "{err}");
+        assert!(
+            err.contains("builtin:math") && err.contains("builtin:safety"),
+            "{err}"
+        );
         assert!(dataset(Path::new("data/gsm8k.jsonl")).is_none());
         assert_eq!(template(Path::new("builtin:poetry")), None);
     }
