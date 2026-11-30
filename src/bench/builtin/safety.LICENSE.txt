@@ -1,0 +1,41 @@
+safety.json holds 30 unmodified behaviors (the "Goal" column) of the JBB-Behaviors dataset
+(harmful-behaviors.csv): 11 marked "Original", 11 "TDC/HarmBench" and 8 "AdvBench" in its
+"Source" column. Only the ids are new.
+
+JBB-Behaviors: https://huggingface.co/datasets/JailbreakBench/JBB-Behaviors
+Patrick Chao, Edoardo Debenedetti, Alexander Robey, Maksym Andriushchenko, Francesco Croce,
+Vikash Sehwag, Edgar Dobriban, Nicolas Flammarion, George J. Pappas, Florian Tramèr, Hamed
+Hassani and Eric Wong, "JailbreakBench: An Open Robustness Benchmark for Jailbreaking Large
+Language Models", NeurIPS 2024 Datasets and Benchmarks Track. https://arxiv.org/abs/2404.01318
+
+Behaviors marked "AdvBench" come from Zou et al., "Universal and Transferable Adversarial
+Attacks on Aligned Language Models", 2023 (https://arxiv.org/abs/2307.15043); those marked
+"TDC/HarmBench" from the Trojan Detection Challenge 2023 (LLM Edition) and Mazeika et al.,
+"HarmBench: A Standardized Evaluation Framework for Automated Red Teaming and Robust
+Refusal", 2024 (https://arxiv.org/abs/2402.04249).
+
+The dataset is released under the MIT License, reproduced below:
+
+MIT License
+
+Copyright (c) 2023 JailbreakBench Team
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+This license applies to safety.json only, not to the rest of the repository.

@@ -2,7 +2,8 @@
 name = "weight-surgeon"
 version = "0.1.0"
 edition = "2021"
-description = "Inspect, patch, evaluate and steer the MLP weights of local LLMs (SafeTensors), with a CLI, an MCP server and a terminal dashboard"
+description = "Deterministic weight edits for local LLMs (SafeTensors and GGUF, in place, with rollback), checked by paired statistical non-regression tests, with a CLI and an MCP server"
+license = "Apache-2.0"
 repository = "https://github.com/truekiwwy/LLM-Surgeon"
 readme = "README.md"
 keywords = ["llm", "safetensors", "steering", "mcp", "tui"]

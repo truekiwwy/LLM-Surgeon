@@ -3,6 +3,7 @@ name = "surgeon-tui"
 version = "0.1.0"
 edition = "2021"
 description = "Fast terminal inspector for LLM weight topology (Safetensors/GGUF), with an IPC bridge for AI coding agents"
+license = "Apache-2.0"
 repository = "https://github.com/truekiwwy/LLM-Surgeon"
 readme = "README.md"
 keywords = ["llm", "safetensors", "gguf", "tui", "ratatui"]

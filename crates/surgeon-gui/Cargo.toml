@@ -2,7 +2,8 @@
 name = "surgeon-gui"
 version = "0.1.0"
 edition = "2021"
-description = "Native viewer of the weight-surgeon graph: 3D layouts, baseline diff, live GraphPatch streams and backend setup"
+description = "Desktop app of weight-surgeon: guided studio, AI agent, 3D model graph, checkpoint Pareto front and backend setup"
+license = "Apache-2.0"
 repository = "https://github.com/truekiwwy/LLM-Surgeon"
 readme = "README.md"
 keywords = ["llm", "safetensors", "egui", "visualization", "graph"]

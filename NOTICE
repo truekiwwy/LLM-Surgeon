@@ -1,0 +1,55 @@
+weight-surgeon
+Copyright 2026 The weight-surgeon authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It bundles the third-party material below. Each item keeps its own license, which applies
+to that item only.
+
+1. JBB-Behaviors (JailbreakBench)
+   Bundled in: src/bench/builtin/safety.json, embedded in the surgeon and surgeon-gui
+   executables as the built-in set "builtin:safety".
+   Content: 30 unmodified behaviors of harmful-behaviors.csv (11 "Original", 11
+   "TDC/HarmBench", 8 "AdvBench" in the dataset's Source column).
+   Source: https://huggingface.co/datasets/JailbreakBench/JBB-Behaviors
+   Citation: P. Chao, E. Debenedetti, A. Robey, M. Andriushchenko, F. Croce, V. Sehwag,
+   E. Dobriban, N. Flammarion, G. J. Pappas, F. Tramèr, H. Hassani and E. Wong,
+   "JailbreakBench: An Open Robustness Benchmark for Jailbreaking Large Language Models",
+   NeurIPS 2024 Datasets and Benchmarks Track, arXiv:2404.01318.
+   Upstream sources named by the dataset: AdvBench (Zou et al., arXiv:2307.15043), the
+   Trojan Detection Challenge 2023 and HarmBench (Mazeika et al., arXiv:2402.04249).
+   License: MIT License, Copyright (c) 2023 JailbreakBench Team. Full text in
+   src/bench/builtin/safety.LICENSE.txt.
+
+2. WikiText-2 (excerpt)
+   Bundled in: src/bench/builtin/wikitext.txt, embedded in the surgeon and surgeon-gui
+   executables as the built-in text "builtin:wikitext".
+   Content: lines 1 to 116 of wiki.test.raw (wikitext-2-raw-v1), unmodified.
+   Citation: S. Merity, C. Xiong, J. Bradbury and R. Socher, "Pointer Sentinel Mixture
+   Models", 2016, arXiv:1609.07843.
+   License: Creative Commons Attribution-ShareAlike 3.0 Unported (CC BY-SA 3.0),
+   https://creativecommons.org/licenses/by-sa/3.0/ . Text from Wikipedia articles. Details
+   in src/bench/builtin/wikitext.LICENSE.txt.
+
+3. DM Sans
+   Bundled in: crates/surgeon-gui/assets/fonts/DMSans-*.ttf, embedded in surgeon-gui.
+   Copyright 2014-2017 Indian Type Foundry, with Reserved Font Name 'Poppins'.
+   Copyright 2019 Google LLC (DM Sans, https://github.com/googlefonts/dm-fonts).
+   License: SIL Open Font License 1.1. Full text in
+   crates/surgeon-gui/assets/fonts/DMSans-OFL.txt.
+
+4. JetBrains Mono
+   Bundled in: crates/surgeon-gui/assets/fonts/JetBrainsMono-Regular.ttf, embedded in
+   surgeon-gui.
+   Copyright 2020 The JetBrains Mono Project Authors
+   (https://github.com/JetBrains/JetBrainsMono).
+   License: SIL Open Font License 1.1. Full text in
+   crates/surgeon-gui/assets/fonts/JetBrainsMono-OFL.txt.
+
+5. candle-transformers (Hugging Face)
+   Used in: src/extract/decoder.rs, adapted from candle-transformers 0.11.1,
+   src/models/qwen2.rs (https://github.com/huggingface/candle).
+   License: dual MIT OR Apache-2.0; used here under Apache-2.0.
+
+The Rust crates this product links against are listed in Cargo.lock, each under its own
+license.
