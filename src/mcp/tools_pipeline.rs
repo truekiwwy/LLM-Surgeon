@@ -31,17 +31,17 @@ const GRACE: Duration = Duration::from_secs(15);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PipelineAction {
-    /// Estimations (disque, durée, puissance) ; écrit plan.json sauf --read-only.
+    /// Estimates (disk, duration, power); writes plan.json unless --read-only.
     Plan,
-    /// Lance (ou reprend) le job en arrière-plan ; renvoie job_id tout de suite.
+    /// Starts (or resumes) the job in the background; returns job_id right away.
     Start,
-    /// Étape, avancement, temps restant, portes Dev déjà évaluées.
+    /// Stage, progress, time left, Dev gates already evaluated.
     Status,
-    /// Demande l'arrêt ; la copie de travail est supprimée.
+    /// Asks for a stop; the working copy is deleted.
     Cancel,
-    /// Rapport final (agrégats seulement pour le Test).
+    /// Final report (aggregates only for the Test).
     Report,
-    /// Écrit le patch retenu (promoted/patch.json) après un GO ; ne l'applique jamais.
+    /// Writes the chosen patch (promoted/patch.json) after a GO; never applies it.
     PromotePatch,
 }
 

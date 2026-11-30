@@ -162,12 +162,12 @@ pub type Result<T> = std::result::Result<T, AutotuneError>;
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Objective {
-    /// Amener la projection vers neg_mean_proj.
+    /// Bring the projection toward neg_mean_proj.
     #[default]
     Suppress,
-    /// Amener la projection vers pos_mean_proj.
+    /// Bring the projection toward pos_mean_proj.
     Amplify,
-    /// Amener la projection vers --target-projection.
+    /// Bring the projection toward --target-projection.
     Target,
 }
 

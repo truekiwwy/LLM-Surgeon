@@ -30,11 +30,11 @@ const MAX_ENTRIES: usize = 2000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FileAction {
-    /// Contenu d'un dossier autorisé ; sans path, les dossiers autorisés et le premier d'entre eux.
+    /// Content of an allowed folder; without path, the allowed folders and the first of them.
     List,
-    /// Fichier texte d'un dossier autorisé (1 Mio au plus, data.truncated au-delà).
+    /// Text file of an allowed folder (1 MiB at most, data.truncated beyond).
     Read,
-    /// Fichier de travail sous work/ (créé avec ses dossiers).
+    /// Work file under work/ (created with its folders).
     Write,
 }
 

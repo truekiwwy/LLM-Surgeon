@@ -1330,23 +1330,27 @@ fn normalize_prompts(mut prompts: Vec<EvalPrompt>) -> Result<Vec<EvalPrompt>, Ou
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BenchMode {
-    /// Compare deux dumps de logits (before, after).
+    /// Compares two logits dumps (before, after).
     Logits,
-    /// Perplexité via llama-perplexity, ou le moteur natif en f64 avec backend native (model, text).
+    /// Perplexity through llama-perplexity, or the native engine in f64 with backend native
+    /// (model, text).
     Ppl,
-    /// Pass@1 exact match glouton sur un dataset (model, dataset).
+    /// Greedy exact-match Pass@1 on a dataset (model, dataset).
     Eval,
-    /// Écrit les logits d'un modèle Qwen2, Llama/Mistral ou Qwen3 sur des prompts (model, prompts, out).
+    /// Writes the logits of a Qwen2, Llama/Mistral or Qwen3 model on prompts (model, prompts,
+    /// out).
     Dump,
-    /// Taux de refus d'un modèle Qwen2, Llama/Mistral ou Qwen3 sur des prompts, génération native (model, prompts).
+    /// Refusal rate of a Qwen2, Llama/Mistral or Qwen3 model on prompts, native generation (model,
+    /// prompts).
     Refusal,
-    /// Refus estimé sans générer, une passe avant par prompt (model, prompts) : heuristique d'exploration, jamais une preuve.
+    /// Refusal estimated without generating, one forward pass per prompt (model, prompts): a
+    /// screening heuristic, never a proof.
     RefusalProbe,
-    /// Échantillon stratifié d'un run refusal à étiqueter à la main (responses, prompts, out).
+    /// Stratified sample of a refusal run to label by hand (responses, prompts, out).
     JudgeSample,
-    /// Juge LLM confronté aux étiquettes humaines, fichier de calibration en option (labels, judge_model).
+    /// LLM judge against human labels, calibration file optional (labels, judge_model).
     JudgeEval,
-    /// Les jeux intégrés (builtin:<set>) : taille, mode (eval ou refusal) et évaluateur ; aucun autre champ.
+    /// The built-in sets (builtin:<set>): size, mode (eval or refusal) and scorer; no other field.
     List,
 }
 

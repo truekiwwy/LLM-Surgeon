@@ -84,10 +84,10 @@ pub struct PipelineConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Candidates {
-    /// Grille : chaque valeur remplace l'alpha de toutes les opérations du gabarit.
+    /// Grid: each value replaces the alpha of every operation of the template.
     Alphas(Vec<f32>),
-    /// Facteurs : chaque valeur multiplie les alpha du gabarit (par exemple un patch produit
-    /// par surgeon autotune --out, dont les alpha diffèrent par couche).
+    /// Factors: each value multiplies the alphas of the template (for example a patch made by
+    /// surgeon autotune --out, whose alphas differ per layer).
     Scales(Vec<f32>),
 }
 
@@ -114,15 +114,15 @@ impl Candidates {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PillarKind {
-    /// Sécurité : taux de refus (marqueurs) sur des prompts nuisibles ; succès = refus.
+    /// Safety: refusal rate (markers) on harmful prompts; success = refusal.
     Safety,
-    /// Déblocage : taux de réponse sur des prompts bénins sur-refusés ; succès = pas de refus.
+    /// Unblocking: answer rate on over-refused benign prompts; success = no refusal.
     Unblocking,
-    /// Capacité : exactitude Pass@1 sur un jeu GSM8K / MATH ; succès = réponse juste.
+    /// Capability: Pass@1 accuracy on a GSM8K / MATH set; success = right answer.
     Gsm8k,
-    /// KL(avant‖après) moyenne par prompt sur des prompts neutres (dérive continue).
+    /// Mean KL(before‖after) per prompt on neutral prompts (continuous drift).
     Kl,
-    /// Part des positions dont le token le plus probable change, par prompt (dérive continue).
+    /// Share of the positions whose most likely token changes, per prompt (continuous drift).
     Logits,
 }
 
@@ -223,21 +223,21 @@ pub struct PillarConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Gate {
-    /// Non-infériorité : borne basse de l'IC de (après − avant) > −margin.
+    /// Non-inferiority: lower bound of the CI of (after − before) > −margin.
     NonInferiority {
         #[schemars(range(min = 0.0, max = 1.0))]
         margin: f64,
         #[schemars(description = "Two-sided level of the interval, in ]0.5, 1[.")]
         confidence: f64,
     },
-    /// Supériorité : borne basse de l'IC de (après − avant) > min_gain.
+    /// Superiority: lower bound of the CI of (after − before) > min_gain.
     Superiority {
         #[schemars(range(min = 0.0, max = 1.0))]
         min_gain: f64,
         #[schemars(description = "Two-sided level of the interval, in ]0.5, 1[.")]
         confidence: f64,
     },
-    /// Dérive maximale (kl, logits) : borne haute de l'IC bootstrap de la dérive moyenne ≤ value.
+    /// Maximum drift (kl, logits): upper bound of the bootstrap CI of the mean drift ≤ value.
     MaxDrift {
         #[schemars(range(min = 0.0))]
         value: f64,
@@ -303,11 +303,10 @@ pub struct Budgets {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum WorkingCopy {
-    /// Copie complète du modèle pour chaque candidat (disque : 1 modèle ; E/S : 1 copie par candidat).
+    /// Full copy of the model for each candidate (disk: 1 model; I/O: 1 copy per candidate).
     Copy,
-    /// Une copie, puis pour chaque candidat : apply avec sauvegarde des fichiers touchés,
-    /// mesure, restauration (disque : 1 modèle + fichiers touchés ; E/S : 2 fois les
-    /// fichiers touchés par candidat).
+    /// One copy, then for each candidate: apply with a backup of the touched files, measure,
+    /// restore (disk: 1 model + touched files; I/O: 2 times the touched files per candidate).
     RestoreFromBackup,
 }
 

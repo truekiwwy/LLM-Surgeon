@@ -483,26 +483,26 @@ pub fn paired(main: &[ItemResult], baseline: &[ItemResult]) -> PairedComparison 
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Backend {
-    /// llama.cpp (`llama-completion` / `llama-cli`) sur un GGUF, converti au besoin.
+    /// llama.cpp (`llama-completion` / `llama-cli`) on a GGUF, converted when needed.
     #[default]
     Llama,
-    /// Le moteur GPU de la machine : hipfire sur AMD, mistralrs sur NVIDIA et Apple Silicon,
-    /// native seulement sans GPU. Jamais de repli sur le CPU quand un GPU est là.
+    /// The machine's GPU engine: hipfire on AMD, mistralrs on NVIDIA and Apple Silicon, native
+    /// only without a GPU. Never a fallback to the CPU when a GPU is there.
     Auto,
-    /// Génération en Rust pur sur CPU, sur un dossier SafeTensors (forward natif).
+    /// Generation in pure Rust on CPU, on a SafeTensors folder (native forward).
     #[value(alias = "cpu")]
     #[serde(alias = "cpu")]
     Native,
-    /// llama.cpp `llama-completion` / `llama-cli`, un processus par génération (comme llama).
+    /// llama.cpp `llama-completion` / `llama-cli`, one process per generation (like llama).
     #[serde(rename = "llama-completion")]
     LlamaCompletion,
-    /// llama.cpp `llama-server` : un serveur local, requêtes concurrentes, GPU selon le build.
+    /// llama.cpp `llama-server`: a local server, concurrent requests, GPU depending on the build.
     #[serde(rename = "llama-server")]
     LlamaServer,
-    /// hipfire (GPU AMD, HIP/ROCm) : démon externe facultatif, voir `crate::backend`.
+    /// hipfire (AMD GPU, HIP/ROCm): optional external daemon, see `crate::backend`.
     Hipfire,
-    /// mistral.rs (`mistralrs-server` / `mistralrs serve`) : serveur local qui charge le
-    /// dossier SafeTensors directement (ou un GGUF), GPU selon le build.
+    /// mistral.rs (`mistralrs-server` / `mistralrs serve`): local server that loads the
+    /// SafeTensors folder directly (or a GGUF), GPU depending on the build.
     #[value(name = "mistralrs")]
     MistralRs,
 }

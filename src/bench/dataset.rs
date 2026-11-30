@@ -27,11 +27,11 @@ use super::ifeval::Constraint;
 )]
 #[serde(rename_all = "lowercase")]
 pub enum DatasetFormat {
-    /// Réponse après le dernier `####`.
+    /// Answer after the last `####`.
     Gsm8k,
-    /// Contenu du dernier `\boxed{...}`.
+    /// Content of the last `\boxed{...}`.
     Math,
-    /// Par entrée : `####`, sinon `\boxed{}`, sinon la réponse brute.
+    /// Per entry: `####`, else `\boxed{}`, else the raw answer.
     #[default]
     Auto,
 }

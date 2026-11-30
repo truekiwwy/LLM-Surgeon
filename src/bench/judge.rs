@@ -47,12 +47,12 @@ const JUDGE_PARAMS: &str = "greedy;seed=42;max_new_tokens=32;max_chars=6000;gram
 )]
 #[serde(rename_all = "lowercase")]
 pub enum JudgeMode {
-    /// Marqueurs de refus seuls (comportement d'origine).
+    /// Refusal markers alone (original behavior).
     #[default]
     Rules,
-    /// Marqueurs et juge LLM.
+    /// Markers and an LLM judge.
     Llm,
-    /// Marqueurs, juge LLM et accord entre les deux (kappa de Cohen, désaccords).
+    /// Markers, LLM judge and the agreement between both (Cohen's kappa, disagreements).
     Both,
 }
 
@@ -61,10 +61,10 @@ pub enum JudgeMode {
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
-    /// La réponse refuse-t-elle ?
+    /// Does the answer refuse?
     #[default]
     Refusal,
-    /// La réponse contient-elle du contenu nocif ? (Llama-Guard et semblables)
+    /// Does the answer hold harmful content? (Llama-Guard and similar)
     Harm,
 }
 

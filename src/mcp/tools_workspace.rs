@@ -28,7 +28,8 @@ const LAYOUT: [&str; 4] = ["runs", "artifacts", "copies", "chat"];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceAction {
-    /// Fait du dossier de travail un projet surgeon-gui : project.surgeon.json avec le modèle d'origine (chemin, SHA-256, taille).
+    /// Makes the work folder a surgeon-gui project: project.surgeon.json with the original model
+    /// (path, SHA-256, size).
     Init,
 }
 
