@@ -13,7 +13,7 @@ fn french_markers(text: &str) -> Vec<String> {
     const WORDS: &[&str] = &[
         "le", "la", "les", "des", "du", "une", "est", "sont", "pas", "aucun", "aucune", "avec",
         "sans", "pour", "dans", "ou", "fichier", "dossier", "erreur", "couche", "couches", "seuil",
-        "attendu", "chemin", "lecture", "sortie", "ligne",
+        "attendu", "chemin", "lecture", "sortie", "ligne", "oui",
     ];
     let mut found: Vec<String> = text
         .chars()
@@ -82,6 +82,7 @@ fn default_outputs_are_english() {
         vec!["bench", "--help"],
         vec!["doctor"],
         vec!["bench", "--list"],
+        vec!["arch", "list"],
         vec!["check", "--model", &missing],
         vec!["inspect", "--model", &missing],
         vec!["apply", "--model", &missing, "--patch", &missing],

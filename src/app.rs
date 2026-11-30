@@ -3330,9 +3330,9 @@ fn arch_list(ui: &Ui) -> CoreResult {
             ui::metric(
                 ui,
                 if arch::FORWARD_IDS.contains(&spec.id.as_str()) {
-                    "oui"
+                    crate::i18n::pick("yes", "oui")
                 } else {
-                    "non"
+                    crate::i18n::pick("no", "non")
                 }
             ),
         ));
