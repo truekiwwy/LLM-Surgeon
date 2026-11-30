@@ -13,55 +13,55 @@ use clap::Parser;
      agents, system)"
 )]
 pub struct Cli {
-    /// graph.json, graph.ndjson (suivi en direct), `-` (NDJSON sur l'entrée standard), un
-    /// workspace *.surgeon-studio.json ou un dossier. Sans argument : l'Atelier.
+    /// graph.json, graph.ndjson (followed live), `-` (NDJSON on standard input), a
+    /// *.surgeon-studio.json workspace or a folder. With no argument: the Workshop.
     #[arg(value_name = "PATH")]
     pub inputs: Vec<PathBuf>,
-    /// Dossier des projets du Studio (défaut : celui des réglages, sinon ~/Documents/weight-surgeon).
+    /// Folder of the Studio projects (default: the one of the settings, else
+    /// ~/Documents/weight-surgeon).
     #[arg(long, value_name = "FOLDER")]
     pub workspace: Option<PathBuf>,
-    /// Vérifie le moteur, l'initialisation graphique, l'écriture du workspace et le studio
-    /// (projets, copies, jobs, rejeu, journal), puis quitte (code 0 si tout va bien, 1 sinon).
+    /// Checks the engine, the graphics setup, the workspace writing and the studio (projects,
+    /// copies, jobs, replay, log), then exits (code 0 when all is well, 1 otherwise).
     #[arg(long)]
     pub self_test: bool,
-    /// Rend l'écran courant hors écran dans ce PNG, puis quitte.
+    /// Renders the current screen off screen to this PNG, then exits.
     #[arg(long, value_name = "PNG")]
     pub screenshot: Option<PathBuf>,
-    /// La vue ouverte : agent (défaut ; agent:advance ou agent:scalping pour le formulaire),
-    /// graph, settings (settings:providers pour une section des réglages), ou wizard:1 à
-    /// wizard:4 (une étape de l'assistant).
+    /// The open view: agent (default; agent:advance or agent:scalping for the form), graph,
+    /// settings (settings:providers for one section of the settings), or wizard:1 to wizard:4 (one
+    /// step of the wizard).
     #[arg(long, value_name = "SCREEN", default_value = "agent")]
     pub screen: String,
-    /// Taille de la capture en pixels, `LARGEURxHAUTEUR` (et taille de la fenêtre au lancement).
+    /// Size of the capture in pixels, `WIDTHxHEIGHT` (and size of the window at launch).
     #[arg(long, value_name = "LxH", default_value = "1440x900", value_parser = parse_size)]
     pub size: [u32; 2],
-    /// Pixels par point : 1.0, 1.25, 1.5, 2.0 (capture et fenêtre).
-    #[arg(long, value_name = "FACTEUR", default_value_t = 1.0)]
+    /// Pixels per point: 1.0, 1.25, 1.5, 2.0 (capture and window).
+    #[arg(long, value_name = "FACTOR", default_value_t = 1.0)]
     pub scale: f32,
-    /// Aucune transition (accessibilité, captures stables).
+    /// No transitions (accessibility, stable captures).
     #[arg(long)]
     pub no_motion: bool,
-    /// Un espace de démonstration jetable et rempli : petit modèle analysé par le moteur,
-    /// graphe de test avec sa référence, agent scripté en attente d'approbation. Hors réseau.
+    /// A throwaway, filled demo space: a small model analyzed by the engine, a test graph with its
+    /// reference, a scripted agent waiting for approval. Offline.
     #[arg(long)]
     pub demo_data: bool,
-    /// Rejoue le events.ndjson d'un run sur la vue 3D du graphe ouvert (barre de lecture).
+    /// Replays the events.ndjson of a run on the 3D view of the open graph (playback bar).
     #[arg(long, value_name = "EVENTS")]
     pub replay: Option<PathBuf>,
-    /// Efface les réglages du bureau (settings.json) : l'assistant se relance au prochain
-    /// démarrage. Les composants installés et le config.toml du moteur sont conservés.
+    /// Clears the desktop settings (settings.json): the wizard runs again at the next start. The
+    /// installed components and the engine's config.toml are kept.
     #[arg(long)]
     pub reset_settings: bool,
-    /// Retire de la distribution WSL ce que l'installation de hipfire a écrit pour une carte
-    /// hors de la matrice ROCm (la ligne gfx1102 de dids.conf), puis quitte.
+    /// Removes from the WSL distribution what the hipfire installation wrote for a card outside
+    /// the ROCm matrix (the gfx1102 line of dids.conf), then exits.
     #[arg(long)]
     pub hipfire_cleanup: bool,
-    /// Installe ou met à jour le Skill weight-surgeon dans le dossier de skills de ce harnais
-    /// (claude : ~/.claude/skills, codex : ~/.codex/skills, agents : ~/.agents/skills), puis
-    /// quitte.
-    #[arg(long, value_name = "HARNAIS", value_enum)]
+    /// Installs or updates the weight-surgeon Skill in the skills folder of this harness (claude:
+    /// ~/.claude/skills, codex: ~/.codex/skills, agents: ~/.agents/skills), then exits.
+    #[arg(long, value_name = "HARNESS", value_enum)]
     pub install_skill: Option<crate::integration::Harness>,
-    /// Affiche la configuration MCP qui lance `surgeon mcp` (chemin absolu), puis quitte.
+    /// Prints the MCP configuration that starts `surgeon mcp` (absolute path), then exits.
     #[arg(long)]
     pub mcp_config: bool,
 }
