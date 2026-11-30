@@ -48,15 +48,17 @@ pub enum PipelineAction {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Arguments de surgeon_pipeline : une action sur un dossier de job, dans un dossier autorisé."
+    description = "Arguments of surgeon_pipeline: an action on a job folder, in an allowed \
+     folder."
 )]
 pub struct PipelineToolArgs {
     pub action: PipelineAction,
-    #[schemars(description = "Dossier du job (créé au besoin), dans un dossier autorisé.")]
+    #[schemars(description = "Job folder (created if needed), in an allowed folder.")]
     pub job_dir: PathBuf,
     #[serde(default)]
     #[schemars(
-        description = "plan, start : pipeline.json (surgeon schema --kind pipeline). Absent pour start : reprise du job existant. Tous les fichiers qu'il nomme doivent être dans un dossier autorisé."
+        description = "plan, start: pipeline.json (surgeon schema --kind pipeline). Absent for \
+         start: the existing job resumes. Every file it names must be in an allowed folder."
     )]
     pub config: Option<PathBuf>,
 }
@@ -135,11 +137,24 @@ fn schema_value<T: JsonSchema>() -> Value {
 pub(super) fn definition() -> Value {
     let annotations = json!({
         "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false,
-        "title": "Décision atomique sur un patch", "openWorldHint": false,
+        "title": crate::i18n::pick("Atomic decision on a patch", "Décision atomique sur un patch"), "openWorldHint": false,
     });
     json!({
         "name": TOOL_PIPELINE,
-        "description": "Orchestre la décision sur un patch sans jamais modifier le modèle d'origine : candidats d'alpha appliqués à une copie de travail, piliers (safety, unblocking, gsm8k, kl, logits) mesurés sur leurs jeux Dev dans l'ordre de coût avec arrêt à la première porte non GO (non_inferiority, superiority, max_drift ; intervalles appariés de Newcombe, bootstrap sur les prompts), choix du candidat sur le Dev seulement, puis UNE consultation du Test Set (registre append-only ; agrégats seulement, aucun item de test exposé). action : plan (estimations disque, durée, puissance), start (lance le travailleur et renvoie job_id tout de suite ; un job à la fois ; reprise si le job existe), status (étape, avancement, temps restant, portes Dev), cancel, report (verdict GO / NO_GO / INCONCLUSIVE), promote_patch (écrit promoted/patch.json après un GO ; l'appliquer reste une décision séparée via surgeon_apply). La porte safety est obligatoire.",
+        "description": crate::i18n::pick(
+            "Orchestrates the decision on a patch without ever modifying the original \
+         model: alpha candidates applied to a working copy, pillars (safety, unblocking, \
+         gsm8k, kl, logits) measured on their Dev sets in order of cost, stopping at the first \
+         gate that is not GO (non_inferiority, superiority, max_drift; paired Newcombe \
+         intervals, bootstrap over the prompts), choice of the candidate on the Dev only, then \
+         ONE consultation of the Test Set (append-only registry; aggregates only, no test item \
+         exposed). action: plan (disk, time and power estimates), start (launches the worker \
+         and returns job_id at once; one job at a time; resumes if the job exists), status \
+         (stage, progress, remaining time, Dev gates), cancel, report (verdict GO / NO_GO / \
+         INCONCLUSIVE), promote_patch (writes promoted/patch.json after a GO; applying it \
+         stays a separate decision through surgeon_apply). The safety gate is mandatory.",
+            "Orchestre la décision sur un patch sans jamais modifier le modèle d'origine : candidats d'alpha appliqués à une copie de travail, piliers (safety, unblocking, gsm8k, kl, logits) mesurés sur leurs jeux Dev dans l'ordre de coût avec arrêt à la première porte non GO (non_inferiority, superiority, max_drift ; intervalles appariés de Newcombe, bootstrap sur les prompts), choix du candidat sur le Dev seulement, puis UNE consultation du Test Set (registre append-only ; agrégats seulement, aucun item de test exposé). action : plan (estimations disque, durée, puissance), start (lance le travailleur et renvoie job_id tout de suite ; un job à la fois ; reprise si le job existe), status (étape, avancement, temps restant, portes Dev), cancel, report (verdict GO / NO_GO / INCONCLUSIVE), promote_patch (écrit promoted/patch.json après un GO ; l'appliquer reste une décision séparée via surgeon_apply). La porte safety est obligatoire.",
+        ),
         "inputSchema": schema_value::<PipelineToolArgs>(),
         "annotations": annotations,
     })
@@ -160,7 +175,10 @@ fn read_only(ctx: &ToolContext, action: &str) -> Result<(), Outcome> {
     match ctx.cfg.read_only {
         true => Err(invalid(
             "read_only",
-            format!("action {action} refusée : serveur en --read-only"),
+            tr!(
+                "action {action} refused: server in --read-only",
+                "action {action} refusée : serveur en --read-only"
+            ),
         )),
         false => Ok(()),
     }
@@ -189,13 +207,20 @@ pub(super) fn command_name(arguments: &Value) -> &'static str {
 }
 
 pub(super) fn call(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
-    let args: PipelineToolArgs = serde_json::from_value(arguments)
-        .map_err(|e| invalid("invalid_arguments", format!("arguments invalides : {e}")))?;
+    let args: PipelineToolArgs = serde_json::from_value(arguments).map_err(|e| {
+        invalid(
+            "invalid_arguments",
+            tr!("invalid arguments: {e}", "arguments invalides : {e}"),
+        )
+    })?;
     let job_dir = sandboxed(ctx, "job_dir", &args.job_dir)?;
     match args.action {
         PipelineAction::Plan => {
             let Some(config) = &args.config else {
-                return Err(invalid("invalid_arguments", "config requis pour plan"));
+                return Err(invalid(
+                    "invalid_arguments",
+                    crate::i18n::pick("config required for plan", "config requis pour plan"),
+                ));
             };
             let config = checked_config(ctx, config)?;
             let options = RunOptions::default();
@@ -246,12 +271,17 @@ fn status(ctx: &ToolContext, job_dir: &Path) -> CoreResult {
 fn start(ctx: &ToolContext, config: Option<&Path>, job_dir: &Path) -> CoreResult {
     if ctx.pipeline.busy() {
         return Err(failure(crate::pipeline::PipelineError::Busy(
-            "un job tourne déjà sur ce serveur (un seul à la fois)".into(),
+            crate::i18n::pick(
+                "a job is already running on this server (one at a time)",
+                "un job tourne déjà sur ce serveur (un seul à la fois)",
+            )
+            .into(),
         )));
     }
     let job = Job::new(job_dir);
     if let Some(pid) = job::holder(&job) {
-        return Err(failure(crate::pipeline::PipelineError::Busy(format!(
+        return Err(failure(crate::pipeline::PipelineError::Busy(tr!(
+            "a worker (pid {pid}) already runs this job",
             "un travailleur (pid {pid}) exécute déjà ce job"
         ))));
     }
@@ -280,8 +310,12 @@ fn start(ctx: &ToolContext, config: Option<&Path>, job_dir: &Path) -> CoreResult
     if file.options != RunOptions::default() {
         return Err(invalid(
             "invalid_arguments",
-            "ce job a été lancé avec des options de la ligne de commande (--allow-*) : \
+            crate::i18n::pick(
+                "this job was started with command line options (--allow-*): resume it on the \
+             command line",
+                "ce job a été lancé avec des options de la ligne de commande (--allow-*) : \
              reprenez-le en ligne de commande",
+            ),
         ));
     }
     let mut cmd = front::worker_command(
@@ -303,7 +337,8 @@ fn start(ctx: &ToolContext, config: Option<&Path>, job_dir: &Path) -> CoreResult
         .stderr(err)
         .spawn()
         .map_err(|e| {
-            failure(crate::pipeline::PipelineError::Io(format!(
+            failure(crate::pipeline::PipelineError::Io(tr!(
+                "worker: {e}",
                 "travailleur : {e}"
             )))
         })?;

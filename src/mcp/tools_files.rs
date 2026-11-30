@@ -41,23 +41,25 @@ pub enum FileAction {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Arguments de surgeon_files : action, puis path (requis pour read et write) et content (requis pour write)."
+    description = "Arguments of surgeon_files: action, then path (required for read and write) \
+     and content (required for write)."
 )]
 pub struct FilesToolArgs {
     pub action: FileAction,
     #[serde(default)]
     #[schemars(
-        description = "list, read : chemin absolu, ou relatif au premier dossier autorisé. write : relatif à work/ (prompts_pos.jsonl), ou absolu sous work/."
+        description = "list, read: an absolute path, or one relative to the first allowed \
+         folder. write: relative to work/ (prompts_pos.jsonl), or absolute under work/."
     )]
     pub path: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(description = "write : le texte du fichier.")]
+    #[schemars(description = "write: the text of the file.")]
     pub content: Option<String>,
     #[serde(default)]
-    #[schemars(description = "write : ajoute à la fin du fichier au lieu de le créer.")]
+    #[schemars(description = "write: appends to the end of the file instead of creating it.")]
     pub append: bool,
     #[serde(default)]
-    #[schemars(description = "write : remplace un fichier existant (sinon erreur).")]
+    #[schemars(description = "write: replaces an existing file (otherwise an error).")]
     pub overwrite: bool,
 }
 
@@ -69,10 +71,18 @@ pub(super) fn definitions() -> Vec<Value> {
         .into_root_schema_for::<FilesToolArgs>();
     vec![json!({
         "name": TOOL_FILES,
-        "description": "Fichiers de travail de l'agent. list et read parcourent les dossiers autorisés, dossiers de modèles en lecture seule compris (data.entries[].model signale un dossier de modèle). write crée des fichiers texte (.jsonl, .json, .txt, .md, .csv, .py...) uniquement sous work/ du dossier de travail et renvoie data.path, le chemin absolu à passer ensuite à surgeon_extract (pos_prompts_file, neg_prompts_file), surgeon_autotune (eval_dataset) ou surgeon_bench (dataset, prompts). Jamais de poids, de copie de travail ni de journal du projet.",
+        "description": crate::i18n::pick(
+            "Work files of the agent. list and read walk the allowed folders, \
+         read-only model folders included (data.entries[].model flags a model folder). write \
+         creates text files (.jsonl, .json, .txt, .md, .csv, .py...) only under work/ of the \
+         work folder and returns data.path, the absolute path to pass next to surgeon_extract \
+         (pos_prompts_file, neg_prompts_file), surgeon_autotune (eval_dataset) or \
+         surgeon_bench (dataset, prompts). Never weights, a working copy or a project log.",
+            "Fichiers de travail de l'agent. list et read parcourent les dossiers autorisés, dossiers de modèles en lecture seule compris (data.entries[].model signale un dossier de modèle). write crée des fichiers texte (.jsonl, .json, .txt, .md, .csv, .py...) uniquement sous work/ du dossier de travail et renvoie data.path, le chemin absolu à passer ensuite à surgeon_extract (pos_prompts_file, neg_prompts_file), surgeon_autotune (eval_dataset) ou surgeon_bench (dataset, prompts). Jamais de poids, de copie de travail ni de journal du projet.",
+        ),
         "inputSchema": serde_json::to_value(schema).unwrap_or(Value::Null),
         "annotations": {
-            "title": "Fichiers de travail",
+            "title": crate::i18n::pick("Work files", "Fichiers de travail"),
             "readOnlyHint": false,
             "destructiveHint": false,
             "idempotentHint": false,
@@ -86,7 +96,7 @@ fn invalid(kind: &str, message: impl std::fmt::Display) -> Outcome {
 }
 
 fn io_failure(path: &Path, e: std::io::Error) -> Outcome {
-    invalid("invalid_input", format!("{} : {e}", path.display()))
+    invalid("invalid_input", tr!("{}: {e}", "{} : {e}", path.display()))
 }
 
 pub(super) fn call(arguments: Value, ctx: &mut ToolContext) -> (&'static str, CoreResult) {
@@ -94,8 +104,12 @@ pub(super) fn call(arguments: Value, ctx: &mut ToolContext) -> (&'static str, Co
 }
 
 fn files(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
-    let args: FilesToolArgs = serde_json::from_value(arguments)
-        .map_err(|e| invalid("invalid_arguments", format!("arguments invalides : {e}")))?;
+    let args: FilesToolArgs = serde_json::from_value(arguments).map_err(|e| {
+        invalid(
+            "invalid_arguments",
+            tr!("invalid arguments: {e}", "arguments invalides : {e}"),
+        )
+    })?;
     match args.action {
         FileAction::List => list(&args, ctx),
         FileAction::Read => read(&args, ctx),
@@ -104,9 +118,12 @@ fn files(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
 }
 
 fn required_path(args: &FilesToolArgs) -> Result<&Path, Outcome> {
-    args.path
-        .as_deref()
-        .ok_or_else(|| invalid("invalid_arguments", "path requis"))
+    args.path.as_deref().ok_or_else(|| {
+        invalid(
+            "invalid_arguments",
+            crate::i18n::pick("path required", "path requis"),
+        )
+    })
 }
 
 fn readable(ctx: &ToolContext, path: &Path) -> Result<PathBuf, Outcome> {
@@ -153,7 +170,11 @@ fn list(args: &FilesToolArgs, ctx: &ToolContext) -> CoreResult {
             "writable_roots": sandbox.roots(),
             "read_only_roots": sandbox.read_roots(),
         }),
-        format!("{} : {total} entrée(s)\n", dir.display()),
+        tr!(
+            "{}: {total} entry(ies)\n",
+            "{} : {total} entrée(s)\n",
+            dir.display()
+        ),
     ))
 }
 
@@ -173,7 +194,11 @@ fn read(args: &FilesToolArgs, ctx: &ToolContext) -> CoreResult {
         Err(_) => {
             return Err(invalid(
                 "invalid_input",
-                format!("{} : pas un fichier texte UTF-8", path.display()),
+                tr!(
+                    "{}: not a UTF-8 text file",
+                    "{} : pas un fichier texte UTF-8",
+                    path.display()
+                ),
             ))
         }
     };
@@ -189,19 +214,25 @@ fn write(args: &FilesToolArgs, ctx: &ToolContext) -> CoreResult {
     if ctx.cfg.read_only {
         return Err(invalid(
             "read_only",
-            "serveur lancé avec --read-only : surgeon_files ne peut pas écrire",
+            crate::i18n::pick(
+                "server started with --read-only: surgeon_files cannot write",
+                "serveur lancé avec --read-only : surgeon_files ne peut pas écrire",
+            ),
         ));
     }
-    let content = args
-        .content
-        .as_deref()
-        .ok_or_else(|| invalid("invalid_arguments", "content requis"))?;
+    let content = args.content.as_deref().ok_or_else(|| {
+        invalid(
+            "invalid_arguments",
+            crate::i18n::pick("content required", "content requis"),
+        )
+    })?;
     let requested = required_path(args)?;
     let sandbox = &ctx.cfg.sandbox;
     let path = sandbox.resolve_work("path", requested).map_err(|_| {
         invalid(
             "path_not_allowed",
-            format!(
+            tr!(
+                "path: writing is limited to {}",
                 "path : l'écriture est limitée à {}",
                 sandbox.work_dir().display()
             ),
@@ -214,7 +245,8 @@ fn write(args: &FilesToolArgs, ctx: &ToolContext) -> CoreResult {
     if !allowed {
         return Err(invalid(
             "invalid_arguments",
-            format!(
+            tr!(
+                "path: extension not allowed, one of {}",
                 "path : extension non permise, au choix {}",
                 WRITABLE.join(", ")
             ),
@@ -223,7 +255,11 @@ fn write(args: &FilesToolArgs, ctx: &ToolContext) -> CoreResult {
     if path.exists() && !args.overwrite && !args.append {
         return Err(invalid(
             "output_exists",
-            format!("{} existe déjà (overwrite ou append)", path.display()),
+            tr!(
+                "{} already exists (overwrite or append)",
+                "{} existe déjà (overwrite ou append)",
+                path.display()
+            ),
         ));
     }
     if let Some(dir) = path.parent() {
@@ -243,6 +279,10 @@ fn write(args: &FilesToolArgs, ctx: &ToolContext) -> CoreResult {
     let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
     Ok(Outcome::ok(
         json!({ "path": path, "bytes": bytes }),
-        format!("{} écrit ({bytes} octets)\n", path.display()),
+        tr!(
+            "{} written ({bytes} bytes)\n",
+            "{} écrit ({bytes} octets)\n",
+            path.display()
+        ),
     ))
 }

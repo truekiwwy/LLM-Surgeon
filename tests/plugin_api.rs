@@ -264,7 +264,7 @@ fn an_unknown_mcp_method_is_a_tool_error_with_code_2() {
     assert_eq!(envelope["error"]["kind"], "invalid_arguments");
     assert_eq!(
         envelope["error"]["message"],
-        "arguments invalides : unknown variant `pca`, expected one of `mean_diff`, `svd`, `leace`"
+        "invalid arguments: unknown variant `pca`, expected one of `mean_diff`, `svd`, `leace`"
     );
 }
 

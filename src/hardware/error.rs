@@ -6,28 +6,28 @@ use std::path::PathBuf;
 /// type is `Debug + Clone`); `io::Error` and `serde_json::Error` are not.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum HardwareError {
-    #[error("chemin introuvable : {}", .0.display())]
+    #[error("{}", tr!("path not found: {}", "chemin introuvable : {}", .0.display()))]
     PathNotFound(PathBuf),
 
-    #[error("aucun fichier .safetensors dans {}", .0.display())]
+    #[error("{}", tr!("no .safetensors file in {}", "aucun fichier .safetensors dans {}", .0.display()))]
     NoSafetensors(PathBuf),
 
-    #[error("extension invalide (attendu .safetensors) : {}", .0.display())]
+    #[error("{}", tr!("invalid extension (expected .safetensors): {}", "extension invalide (attendu .safetensors) : {}", .0.display()))]
     InvalidExtension(PathBuf),
 
-    #[error("index corrompu {} : {message}", .path.display())]
+    #[error("{}", tr!("corrupt index {}: {message}", "index corrompu {} : {message}", .path.display()))]
     CorruptIndex { path: PathBuf, message: String },
 
-    #[error("shard {} référencé par l'index mais introuvable", .shard.display())]
+    #[error("{}", tr!("shard {} listed by the index but not found", "shard {} référencé par l'index mais introuvable", .shard.display()))]
     MissingShard { shard: PathBuf },
 
-    #[error("erreur d'E/S sur {} : {message}", .path.display())]
+    #[error("{}", tr!("I/O error on {}: {message}", "erreur d'E/S sur {} : {message}", .path.display()))]
     Io { path: PathBuf, message: String },
 
-    #[error("lecture de la RAM système impossible : {0}")]
+    #[error("{}", tr!("cannot read the system RAM: {0}", "lecture de la RAM système impossible : {0}", .0))]
     RamUnavailable(String),
 
-    #[error("ressources insuffisantes : {reason}")]
+    #[error("{}", tr!("insufficient resources: {reason}", "ressources insuffisantes : {reason}"))]
     InsufficientResources { reason: String },
 }
 

@@ -46,51 +46,55 @@ impl From<OnHighErrorArg> for OnHighError {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Arguments de surgeon_diff : approximation de rang r de la différence entre deux checkpoints, écrite dans un fichier .surgery."
+    description = "Arguments of surgeon_diff: a rank-r approximation of the difference between \
+     two checkpoints, written to a .surgery file."
 )]
 pub struct DiffToolArgs {
     #[schemars(
-        description = "Checkpoint de base : .safetensors ou dossier shardé, dans un dossier autorisé."
+        description = "Base checkpoint: a .safetensors or a sharded folder, in an allowed \
+         folder."
     )]
     pub base: PathBuf,
     #[schemars(
-        description = "Checkpoint affiné : mêmes noms, formes et dtypes de tenseurs que base."
+        description = "Fine-tuned checkpoint: same tensor names, shapes and dtypes as base."
     )]
     pub tuned: PathBuf,
-    #[schemars(description = "Fichier .surgery produit, dans un dossier autorisé.")]
+    #[schemars(description = "Output .surgery file, in an allowed folder.")]
     pub out: PathBuf,
     #[serde(default)]
-    #[schemars(range(min = 1), description = "Rang de l'approximation (défaut 16).")]
+    #[schemars(
+        range(min = 1),
+        description = "Rank of the approximation (default 16)."
+    )]
     pub rank: Option<u32>,
     #[serde(default)]
-    #[schemars(description = "Dtype de stockage des facteurs : f16 (défaut), bf16 ou f32.")]
+    #[schemars(description = "Storage dtype of the factors: f16 (default), bf16 or f32.")]
     pub factor_dtype: Option<FactorDtype>,
     #[serde(default)]
-    #[schemars(description = "Regex : seuls les tenseurs dont le nom correspond sont traités.")]
+    #[schemars(description = "Regex: only the tensors whose name matches are processed.")]
     pub include: Option<String>,
     #[serde(default)]
-    #[schemars(description = "Regex : les tenseurs dont le nom correspond sont ignorés.")]
+    #[schemars(description = "Regex: the tensors whose name matches are skipped.")]
     pub exclude: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "Inclut aussi embed_tokens et lm_head (exclus par défaut : énormes)."
+        description = "Also includes embed_tokens and lm_head (excluded by default: huge)."
     )]
     pub include_embeddings: bool,
     #[serde(default)]
-    #[schemars(
-        description = "Erreur relative de reconstruction au-delà de laquelle on_high_error s'applique."
-    )]
+    #[schemars(description = "Relative reconstruction error beyond which on_high_error applies.")]
     pub max_rel_error: Option<f64>,
     #[serde(default)]
     #[schemars(
-        description = "warn (défaut) : avertit ; skip : omet le tenseur ; full : stocke le delta exact."
+        description = "warn (default): warns; skip: leaves the tensor out; full: stores the \
+         exact delta."
     )]
     pub on_high_error: Option<OnHighErrorArg>,
     #[serde(default)]
-    #[schemars(description = "Graine du SVD randomisé (défaut 0) ; même graine, mêmes octets.")]
+    #[schemars(description = "Seed of the randomized SVD (default 0); same seed, same bytes.")]
     pub seed: Option<u64>,
     #[serde(default)]
-    #[schemars(description = "Remplace out s'il existe (sinon erreur).")]
+    #[schemars(description = "Replaces out if it exists (otherwise an error).")]
     pub overwrite: bool,
 }
 
@@ -115,73 +119,84 @@ impl LoraMode {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Arguments de surgeon_lora : mode, puis les champs de ce mode (merge : model, lora, alpha, adapter_config, scale, dry_run, backup_dir ; extract : base, patched ou delta, out, rank, dtype, target_modules, seed, overwrite)."
+    description = "Arguments of surgeon_lora: mode, then the fields of that mode (merge: model, \
+     lora, alpha, adapter_config, scale, dry_run, backup_dir; extract: base, patched or delta, \
+     out, rank, dtype, target_modules, seed, overwrite)."
 )]
 pub struct LoraToolArgs {
     #[schemars(
-        description = "merge : fusionne un adaptateur PEFT dans les poids, en place ; extract : extrait un adaptateur de la différence de deux checkpoints."
+        description = "merge: merges a PEFT adapter into the weights, in place; extract: \
+         extracts an adapter from the difference of two checkpoints."
     )]
     pub mode: LoraMode,
     #[serde(default)]
-    #[schemars(description = "merge : modèle modifié en place (.safetensors ou dossier shardé).")]
+    #[schemars(description = "merge: model modified in place (.safetensors or a sharded folder).")]
     pub model: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(description = "merge : adapter_model.safetensors (clés PEFT).")]
+    #[schemars(description = "merge: adapter_model.safetensors (PEFT keys).")]
     pub lora: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "merge : lora_alpha ; remplace adapter_config.json. L'un des deux est requis."
+        description = "merge: lora_alpha; replaces adapter_config.json. One of the two is \
+         required."
     )]
     pub alpha: Option<f64>,
     #[serde(default)]
-    #[schemars(description = "merge : adapter_config.json (défaut : celui à côté de lora).")]
+    #[schemars(description = "merge: adapter_config.json (default: the one next to lora).")]
     pub adapter_config: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(description = "merge : multiplicateur supplémentaire du delta (défaut 1).")]
+    #[schemars(description = "merge: extra multiplier of the delta (default 1).")]
     pub scale: Option<f64>,
     #[serde(default)]
-    #[schemars(description = "merge : valide sans écrire (défaut false).")]
+    #[schemars(description = "merge: validates without writing (default false).")]
     pub dry_run: Option<bool>,
     #[serde(default)]
-    #[schemars(description = "merge : dossier des sauvegardes ; défaut : à côté du modèle.")]
+    #[schemars(description = "merge: folder of the backups; default: next to the model.")]
     pub backup_dir: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(description = "extract : checkpoint de base.")]
+    #[schemars(description = "extract: base checkpoint.")]
     pub base: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "extract : checkpoint modifié, mêmes noms, formes et dtypes (ou delta, pas les deux)."
+        description = "extract: modified checkpoint, same names, shapes and dtypes (or delta, \
+         not both)."
     )]
     pub patched: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "extract : à la place de patched, un .safetensors de la différence (copie − base) par tenseur 2D, formes vérifiées contre base."
+        description = "extract: instead of patched, a .safetensors of the difference (copy − \
+         base) per 2D tensor, shapes checked against base."
     )]
     pub delta: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "extract : adapter_model.safetensors écrit, ou un dossier existant où l'écrire (adapter_config.json à côté)."
+        description = "extract: adapter_model.safetensors written, or an existing folder to \
+         write it in (adapter_config.json next to it)."
     )]
     pub out: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "extract : rang de l'adaptateur (défaut 16)."
+        description = "extract: rank of the adapter (default 16)."
     )]
     pub rank: Option<u32>,
     #[serde(default)]
-    #[schemars(description = "extract : dtype des matrices A et B : f32 (défaut), f16 ou bf16.")]
+    #[schemars(
+        description = "extract: dtype of the A and B matrices: f32 (default), f16 or \
+     bf16."
+    )]
     pub dtype: Option<FactorDtype>,
     #[serde(default)]
     #[schemars(
-        description = "extract : regex des tenseurs 2D retenus (défaut : projections d'attention et MLP)."
+        description = "extract: regex of the 2D tensors kept (default: attention and MLP \
+         projections)."
     )]
     pub target_modules: Option<String>,
     #[serde(default)]
-    #[schemars(description = "extract : graine du SVD randomisé (défaut 0).")]
+    #[schemars(description = "extract: seed of the randomized SVD (default 0).")]
     pub seed: Option<u64>,
     #[serde(default)]
-    #[schemars(description = "extract : remplace out s'il existe.")]
+    #[schemars(description = "extract: replaces out if it exists.")]
     pub overwrite: Option<bool>,
 }
 
@@ -205,15 +220,33 @@ pub(super) fn definitions() -> Vec<Value> {
     vec![
         tool(
             TOOL_DIFF,
-            "Différence de checkpoints",
-            "Calcule la différence entre un checkpoint de base et sa version affinée, approximée par tenseur à rang r (SVD randomisé), et l'écrit dans un fichier .surgery neuf (jamais en place). C'est une APPROXIMATION du fine-tuning complet, erreur relative reportée par tenseur ; taille environ somme r(m+n) fois les octets du dtype (des centaines de Mo pour un 7B à rang 16). Un .surgery ne s'applique pas via surgeon_apply : utiliser la CLI.",
+            crate::i18n::pick("Checkpoint difference", "Différence de checkpoints"),
+            crate::i18n::pick(
+                "Computes the difference between a base checkpoint and its fine-tuned version, \
+             approximated per tensor at rank r (randomized SVD), and writes it to a new \
+             .surgery file (never in place). It is an APPROXIMATION of the full fine-tuning, \
+             with the relative error reported per tensor; size about sum r(m+n) times the \
+             dtype bytes (hundreds of MB for a 7B at rank 16). A .surgery is not applied \
+             through surgeon_apply: use the CLI.",
+                "Calcule la différence entre un checkpoint de base et sa version affinée, approximée par tenseur à rang r (SVD randomisé), et l'écrit dans un fichier .surgery neuf (jamais en place). C'est une APPROXIMATION du fine-tuning complet, erreur relative reportée par tenseur ; taille environ somme r(m+n) fois les octets du dtype (des centaines de Mo pour un 7B à rang 16). Un .surgery ne s'applique pas via surgeon_apply : utiliser la CLI.",
+            ),
             schema_value::<DiffToolArgs>(),
             json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }),
         ),
         tool(
             TOOL_LORA,
-            "Fusion et extraction LoRA",
-            "mode merge : fusionne un adaptateur LoRA PEFT dans les poids EN PLACE (W += scale·alpha/r·B·A), sauvegarde vérifiée imposée avant écriture, rollback automatique en cas d'erreur ou d'annulation ; faire d'abord dry_run: true. mode extract : écrit un adaptateur LoRA de rang r (format PEFT, adapter_config.json à côté, out peut être un dossier) depuis la différence de deux checkpoints ou d'un fichier delta, avec l'erreur relative de chaque tenseur, sans toucher aux modèles ; base et patched peuvent être en lecture seule. Format PEFT non testé contre HuggingFace en CI ; fusion dans un GGUF non supportée.",
+            crate::i18n::pick("LoRA merge and extraction", "Fusion et extraction LoRA"),
+            crate::i18n::pick(
+                "merge mode: merges a PEFT LoRA adapter into the weights IN PLACE (W += \
+             scale·alpha/r·B·A), with a verified backup enforced before writing and automatic \
+             rollback on error or cancellation; run dry_run: true first. extract mode: writes \
+             a rank-r LoRA adapter (PEFT format, adapter_config.json next to it, out may be a \
+             folder) from the difference of two checkpoints or a delta file, with the relative \
+             error of each tensor, without touching the models; base and patched may be read \
+             only. PEFT format not tested against HuggingFace in CI; merging into a GGUF is \
+             not supported.",
+                "mode merge : fusionne un adaptateur LoRA PEFT dans les poids EN PLACE (W += scale·alpha/r·B·A), sauvegarde vérifiée imposée avant écriture, rollback automatique en cas d'erreur ou d'annulation ; faire d'abord dry_run: true. mode extract : écrit un adaptateur LoRA de rang r (format PEFT, adapter_config.json à côté, out peut être un dossier) depuis la différence de deux checkpoints ou d'un fichier delta, avec l'erreur relative de chaque tenseur, sans toucher aux modèles ; base et patched peuvent être en lecture seule. Format PEFT non testé contre HuggingFace en CI ; fusion dans un GGUF non supportée.",
+            ),
             schema_value::<LoraToolArgs>(),
             json!({ "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false }),
         ),
@@ -225,8 +258,12 @@ fn invalid(kind: &str, message: impl std::fmt::Display) -> Outcome {
 }
 
 fn parse<T: serde::de::DeserializeOwned>(arguments: Value) -> Result<T, Outcome> {
-    serde_json::from_value(arguments)
-        .map_err(|e| invalid("invalid_arguments", format!("arguments invalides : {e}")))
+    serde_json::from_value(arguments).map_err(|e| {
+        invalid(
+            "invalid_arguments",
+            tr!("invalid arguments: {e}", "arguments invalides : {e}"),
+        )
+    })
 }
 
 /// Whether the tool writes the path (`--allow-dir` only) or only reads it (an
@@ -259,7 +296,10 @@ fn required_path(
 ) -> Result<PathBuf, Outcome> {
     match path {
         Some(path) => sandboxed(ctx, argument, path, access),
-        None => Err(invalid("invalid_arguments", format!("{argument} requis"))),
+        None => Err(invalid(
+            "invalid_arguments",
+            tr!("{argument} required", "{argument} requis"),
+        )),
     }
 }
 
@@ -301,7 +341,10 @@ fn refuse_read_only(ctx: &ToolContext, tool: &str) -> Result<(), Outcome> {
     match ctx.cfg.read_only {
         true => Err(invalid(
             "read_only",
-            format!("serveur lancé avec --read-only : {tool} écrit des fichiers, il est désactivé"),
+            tr!(
+                "server started with --read-only: {tool} writes files, it is disabled",
+                "serveur lancé avec --read-only : {tool} écrit des fichiers, il est désactivé"
+            ),
         )),
         false => Ok(()),
     }
@@ -371,8 +414,8 @@ fn lora_issues(a: &LoraToolArgs) -> Vec<ValidationIssue> {
                 LoraMode::Extract => extract,
             };
             let message = match (role, present) {
-                (Some(true), false) => format!("requis en mode {mode}"),
-                (None, true) => format!("non utilisé en mode {mode}"),
+                (Some(true), false) => tr!("required in mode {mode}", "requis en mode {mode}"),
+                (None, true) => tr!("not used in mode {mode}", "non utilisé en mode {mode}"),
                 _ => return None,
             };
             Some(ValidationIssue {
@@ -384,7 +427,11 @@ fn lora_issues(a: &LoraToolArgs) -> Vec<ValidationIssue> {
     if matches!(a.mode, LoraMode::Extract) && a.patched.is_some() == a.delta.is_some() {
         issues.push(ValidationIssue {
             path: "patched".into(),
-            message: "patched ou delta, un seul des deux, est requis en mode extract".into(),
+            message: crate::i18n::pick(
+                "patched or delta, exactly one of them, is required in extract mode",
+                "patched ou delta, un seul des deux, est requis en mode extract",
+            )
+            .into(),
         });
     }
     issues
@@ -397,7 +444,11 @@ fn lora(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     if !issues.is_empty() {
         let mut failure = invalid(
             "invalid_arguments",
-            format!("champs incohérents avec le mode {}", args.mode.as_str()),
+            tr!(
+                "fields inconsistent with mode {}",
+                "champs incohérents avec le mode {}",
+                args.mode.as_str()
+            ),
         );
         if let Some(body) = failure.error.as_mut() {
             body.issues = issues;

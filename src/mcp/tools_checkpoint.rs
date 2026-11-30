@@ -22,15 +22,19 @@ const MAX_POINTS: usize = 64;
 #[serde(rename_all = "snake_case")]
 pub enum CheckpointAction {
     #[schemars(
-        description = "Instantané de la copie de travail model sous work/checkpoints/<id>/model/ : liens physiques (copie si autre volume), manifeste SHA-256, étiquette, métriques, parent."
+        description = "Snapshot of the working copy model under work/checkpoints/<id>/model/: \
+         hard links (a copy on another volume), SHA-256 manifest, label, metrics, parent."
     )]
     Create,
     #[schemars(
-        description = "Arbre des checkpoints (parent, enfants, métriques) et empreinte disque réelle : un fichier partagé par liens physiques n'est compté qu'une fois."
+        description = "Tree of the checkpoints (parent, children, metrics) and the real disk \
+         footprint: a file shared by hard links is counted once."
     )]
     List,
     #[schemars(
-        description = "Remet la copie de travail model dans l'état du checkpoint id : SHA-256 du checkpoint vérifié, puis échange atomique du dossier. Les sauvegardes .bak-* et sous-dossiers de la copie sont gardés."
+        description = "Puts the working copy model back in the state of checkpoint id: the \
+         checkpoint's SHA-256 is checked, then the folder is swapped atomically. The .bak-* \
+         backups and subfolders of the copy are kept."
     )]
     Restore,
 }
@@ -38,26 +42,27 @@ pub enum CheckpointAction {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Arguments de surgeon_checkpoint : action, la copie de travail model (create, restore), id (restore), label et metrics (create)."
+    description = "Arguments of surgeon_checkpoint: action, the working copy model (create, \
+     restore), id (restore), label and metrics (create)."
 )]
 pub struct CheckpointToolArgs {
     pub action: CheckpointAction,
     #[serde(default)]
     #[schemars(
-        description = "Copie de travail (dossier ou fichier de poids) dans un dossier autorisé en écriture (--allow-dir), jamais le modèle d'origine. Obligatoire pour create et restore."
+        description = "Working copy (a folder or a weight file) in a folder allowed for writing \
+         (--allow-dir), never the original model. Mandatory for create and restore."
     )]
     pub model: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(
-        description = "restore : identifiant du checkpoint (data.id de create, ou de list)."
-    )]
+    #[schemars(description = "restore: id of the checkpoint (data.id of create, or of list).")]
     pub id: Option<String>,
     #[serde(default)]
-    #[schemars(description = "create : étiquette libre (128 caractères au plus).")]
+    #[schemars(description = "create: free label (128 characters at most).")]
     pub label: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "create : métriques mesurées sur cet état, par exemple {\"gain\": 0.3, \"drift\": 0.02}."
+        description = "create: metrics measured on this state, for example {\"gain\": 0.3, \
+         \"drift\": 0.02}."
     )]
     pub metrics: Option<BTreeMap<String, f64>>,
 }
@@ -66,18 +71,20 @@ pub struct CheckpointToolArgs {
 #[serde(deny_unknown_fields)]
 pub struct SweepTarget {
     #[schemars(
-        description = "Métrique cible, taux de succès comme un pilier du pipeline : unblocking (réponses sans refus), safety (refus) ou gsm8k (exactitude)."
+        description = "Target metric, a success rate like a pipeline pillar: unblocking (answers \
+         without refusal), safety (refusals) or gsm8k (accuracy)."
     )]
     pub kind: PillarKind,
     #[schemars(
-        description = "Prompts (unblocking, safety) ou dataset GSM8K, fichier ou builtin:refusals, builtin:math..."
+        description = "Prompts (unblocking, safety) or a GSM8K dataset, a file or \
+         builtin:refusals, builtin:math..."
     )]
     pub dataset: PathBuf,
     #[serde(default)]
-    #[schemars(range(min = 1), description = "Tokens générés au plus par réponse.")]
+    #[schemars(range(min = 1), description = "Maximum tokens generated per answer.")]
     pub max_new_tokens: Option<u32>,
     #[serde(default)]
-    #[schemars(range(min = 1), description = "gsm8k : premières questions retenues.")]
+    #[schemars(range(min = 1), description = "gsm8k: first questions kept.")]
     pub limit: Option<u32>,
 }
 
@@ -86,51 +93,61 @@ pub struct SweepTarget {
 pub struct SweepDrift {
     #[serde(default)]
     #[schemars(
-        description = "kl (défaut) : KL(base‖candidat) moyenne par prompt ; logits : part des positions dont le token le plus probable change."
+        description = "kl (default): mean KL(base‖candidate) per prompt; logits: share of the \
+         positions whose most probable token changes."
     )]
     pub kind: Option<PillarKind>,
-    #[schemars(description = "Prompts neutres de la dérive, fichier ou builtin:general...")]
+    #[schemars(description = "Neutral prompts of the drift, a file or builtin:general...")]
     pub dataset: PathBuf,
     #[serde(default)]
-    #[schemars(range(min = 1), description = "Tokens lus au plus par prompt du dump.")]
+    #[schemars(
+        range(min = 1),
+        description = "Maximum tokens read per prompt of the dump."
+    )]
     pub max_tokens: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Arguments de surgeon_sweep : la copie de travail, les vecteurs, l'opération, la grille alphas × fenêtres layers, le budget max_drift, la métrique cible et la dérive."
+    description = "Arguments of surgeon_sweep: the working copy, the vectors, the operation, the \
+     grid alphas × layer windows, the max_drift budget, the target metric and the drift."
 )]
 pub struct SweepToolArgs {
     #[schemars(
-        description = "Copie de travail réécrite à chaque point puis remise en état ; dans un dossier autorisé en écriture (--allow-dir)."
+        description = "Working copy rewritten at each point then put back; in a folder allowed \
+         for writing (--allow-dir)."
     )]
     pub model: PathBuf,
     #[schemars(
         length(min = 1),
-        description = "Vecteurs de direction (surgeon_extract, surgeon_compose : tenseur direction ; ou tableaux JSON)."
+        description = "Direction vectors (surgeon_extract, surgeon_compose: direction tensor; or \
+         JSON arrays)."
     )]
     pub vectors: Vec<PathBuf>,
     #[serde(default)]
-    #[schemars(description = "Tenseur à lire dans chaque .safetensors (défaut direction).")]
+    #[schemars(description = "Tensor to read in each .safetensors (default direction).")]
     pub vector_tensor: Option<String>,
     pub operation: OperationKind,
     #[serde(default)]
-    #[schemars(description = "Matrices visées ; défaut o_proj et down_proj.")]
+    #[schemars(description = "Targeted matrices; default o_proj and down_proj.")]
     pub projections: Option<Vec<Projection>>,
     #[schemars(
         length(min = 1),
-        description = "Grille des coefficients, par exemple [0.5, 0.8, 1.0, 1.2] (project_out : dans [0, 1] ; add_direction : amplification ≥ 0)."
+        description = "Grid of the coefficients, for example [0.5, 0.8, 1.0, 1.2] (project_out: \
+         in [0, 1]; add_direction: amplification ≥ 0)."
     )]
     pub alphas: Vec<f32>,
     #[schemars(
         length(min = 1),
-        description = "Fenêtres de couches candidates, chacune au format layers : \"all\", \"10-20\" ou \"3,5,7\" (la fenêtre causale de surgeon_causal_trace)."
+        description = "Candidate layer windows, each in the layers format: \"all\", \"10-20\" or \
+         \"3,5,7\" (the causal window of surgeon_causal_trace)."
     )]
     pub layers: Vec<String>,
     #[schemars(
         range(min = 0.0),
-        description = "Dérive maximale admise : un point au-delà est annulé sans checkpoint."
+        description = "Maximum drift allowed: a point beyond it is cancelled without a \
+         checkpoint."
     )]
     pub max_drift: f64,
     pub target: SweepTarget,
@@ -148,10 +165,21 @@ pub(super) fn definitions() -> Vec<Value> {
     vec![
         json!({
             "name": TOOL_CHECKPOINT,
-            "description": "Checkpoints instantanés d'une copie de travail, sous work/checkpoints/ du dossier de travail. create : liens physiques des fichiers du modèle (repli sur copie si autre volume) et manifeste SHA-256, avec étiquette, métriques et parent (le dernier checkpoint créé ou restauré de cette copie) ; list : l'arbre et l'empreinte disque réelle (disk_bytes, exclusive_bytes) ; restore : vérifie le SHA-256 du checkpoint puis remet la copie dans cet état par échange atomique de dossier, sans jamais toucher au modèle d'origine. Un fichier partagé avec un checkpoint est recopié avant toute écriture en place (surgeon_apply, surgeon_lora merge) : le checkpoint ne change jamais. Les outils ne peuvent pas écrire sous work/checkpoints/.",
+            "description": crate::i18n::pick(
+                "Instant checkpoints of a working copy, under work/checkpoints/ of \
+             the work folder. create: hard links of the model files (a copy on another volume) \
+             and a SHA-256 manifest, with a label, metrics and a parent (the last checkpoint \
+             created or restored for this copy); list: the tree and the real disk footprint \
+             (disk_bytes, exclusive_bytes); restore: checks the checkpoint's SHA-256 then puts \
+             the copy back in that state by an atomic folder swap, never touching the original \
+             model. A file shared with a checkpoint is copied again before any in-place write \
+             (surgeon_apply, surgeon_lora merge): the checkpoint never changes. The tools \
+             cannot write under work/checkpoints/.",
+                "Checkpoints instantanés d'une copie de travail, sous work/checkpoints/ du dossier de travail. create : liens physiques des fichiers du modèle (repli sur copie si autre volume) et manifeste SHA-256, avec étiquette, métriques et parent (le dernier checkpoint créé ou restauré de cette copie) ; list : l'arbre et l'empreinte disque réelle (disk_bytes, exclusive_bytes) ; restore : vérifie le SHA-256 du checkpoint puis remet la copie dans cet état par échange atomique de dossier, sans jamais toucher au modèle d'origine. Un fichier partagé avec un checkpoint est recopié avant toute écriture en place (surgeon_apply, surgeon_lora merge) : le checkpoint ne change jamais. Les outils ne peuvent pas écrire sous work/checkpoints/.",
+            ),
             "inputSchema": schema::<CheckpointToolArgs>(),
             "annotations": {
-                "title": "Checkpoints d'une copie de travail",
+                "title": crate::i18n::pick("Checkpoints of a working copy", "Checkpoints d'une copie de travail"),
                 "readOnlyHint": false,
                 "destructiveHint": true,
                 "idempotentHint": false,
@@ -160,7 +188,20 @@ pub(super) fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": TOOL_SWEEP,
-            "description": "Balayage Pareto automatique sur une copie de travail : pour chaque point de la grille vecteurs × fenêtres layers × alphas (64 au plus, tous validés par dry-run avant la première écriture), applique le patch, mesure la métrique cible (target, génération gloutonne native) et la dérive (drift, logits natifs contre l'état de départ). Un point qui dépasse max_drift ou que le front domine est annulé (rollback vers le checkpoint de base) ; un point qui améliore le front de Pareto (gain plus haut ou dérive plus basse) devient un checkpoint, puis la copie revient à la base. À la fin : data.front (indices de data.points non dominés, par dérive croissante), data.best (le gain le plus haut sous max_drift, à égalité la dérive la plus basse) et la copie restaurée sur ce meilleur compromis (data.restored ; la base si aucun point n'a de gain). Erreur ou annulation : la copie revient à la base.",
+            "description": crate::i18n::pick(
+                "Automatic Pareto sweep on a working copy: for each point of the grid \
+             vectors × layer windows × alphas (64 at most, all validated by a dry run before \
+             the first write), applies the patch, measures the target metric (target, native \
+             greedy generation) and the drift (drift, native logits against the starting \
+             state). A point beyond max_drift or dominated by the front is cancelled (rollback \
+             to the base checkpoint); a point that improves the Pareto front (higher gain or \
+             lower drift) becomes a checkpoint, then the copy goes back to the base. At the \
+             end: data.front (indices of the non-dominated data.points, by increasing drift), \
+             data.best (the highest gain under max_drift, ties broken by the lowest drift) and \
+             the copy restored on that best trade-off (data.restored; the base if no point has \
+             a gain). On error or cancellation: the copy goes back to the base.",
+                "Balayage Pareto automatique sur une copie de travail : pour chaque point de la grille vecteurs × fenêtres layers × alphas (64 au plus, tous validés par dry-run avant la première écriture), applique le patch, mesure la métrique cible (target, génération gloutonne native) et la dérive (drift, logits natifs contre l'état de départ). Un point qui dépasse max_drift ou que le front domine est annulé (rollback vers le checkpoint de base) ; un point qui améliore le front de Pareto (gain plus haut ou dérive plus basse) devient un checkpoint, puis la copie revient à la base. À la fin : data.front (indices de data.points non dominés, par dérive croissante), data.best (le gain le plus haut sous max_drift, à égalité la dérive la plus basse) et la copie restaurée sur ce meilleur compromis (data.restored ; la base si aucun point n'a de gain). Erreur ou annulation : la copie revient à la base.",
+            ),
             "inputSchema": schema::<SweepToolArgs>(),
             "annotations": {
                 "title": "Balayage Pareto",
@@ -199,12 +240,21 @@ pub(super) fn call(
 }
 
 fn parse<T: serde::de::DeserializeOwned>(arguments: Value) -> Result<T, Outcome> {
-    serde_json::from_value(arguments)
-        .map_err(|e| invalid("invalid_arguments", format!("arguments invalides : {e}")))
+    serde_json::from_value(arguments).map_err(|e| {
+        invalid(
+            "invalid_arguments",
+            tr!("invalid arguments: {e}", "arguments invalides : {e}"),
+        )
+    })
 }
 
 fn working_copy(ctx: &ToolContext, model: Option<&Path>) -> Result<PathBuf, Outcome> {
-    let model = model.ok_or_else(|| invalid("invalid_arguments", "model requis"))?;
+    let model = model.ok_or_else(|| {
+        invalid(
+            "invalid_arguments",
+            crate::i18n::pick("model required", "model requis"),
+        )
+    })?;
     let sandbox = &ctx.cfg.sandbox;
     let path = sandbox
         .resolve("model", model, sandbox.base())
@@ -212,7 +262,8 @@ fn working_copy(ctx: &ToolContext, model: Option<&Path>) -> Result<PathBuf, Outc
     if sandbox.is_read_only(&path) {
         return Err(invalid(
             "path_not_allowed",
-            format!(
+            tr!(
+                "model: {} is in a read-only folder",
                 "model : {} est dans un dossier en lecture seule",
                 path.display()
             ),
@@ -221,7 +272,7 @@ fn working_copy(ctx: &ToolContext, model: Option<&Path>) -> Result<PathBuf, Outc
     if !path.exists() {
         return Err(invalid(
             "invalid_input",
-            format!("{} introuvable", path.display()),
+            tr!("{} not found", "{} introuvable", path.display()),
         ));
     }
     Ok(path)
@@ -231,7 +282,10 @@ fn refuse_read_only(ctx: &ToolContext, tool: &str) -> Result<(), Outcome> {
     match ctx.cfg.read_only {
         true => Err(invalid(
             "read_only",
-            format!("serveur lancé avec --read-only : {tool} écrit la copie de travail"),
+            tr!(
+                "server started with --read-only: {tool} writes the working copy",
+                "serveur lancé avec --read-only : {tool} écrit la copie de travail"
+            ),
         )),
         false => Ok(()),
     }
@@ -256,7 +310,8 @@ fn checkpoint(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
                         c.exclusive_bytes >> 20
                     )
                 })
-                .chain([format!(
+                .chain([tr!(
+                    "{} checkpoint(s), {} MiB on disk for {} MiB logical\n",
                     "{} checkpoint(s), {} Mio sur disque pour {} Mio logiques\n",
                     listing.checkpoints.len(),
                     listing.disk_bytes >> 20,
@@ -272,13 +327,17 @@ fn checkpoint(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
             if label.chars().count() > 128 {
                 return Err(invalid(
                     "invalid_arguments",
-                    "label : 128 caractères au plus",
+                    crate::i18n::pick(
+                        "label: 128 characters at most",
+                        "label : 128 caractères au plus",
+                    ),
                 ));
             }
             let manifest = store
                 .create(&model, &label, args.metrics.unwrap_or_default())
                 .map_err(failure)?;
-            let human = format!(
+            let human = tr!(
+                "checkpoint {} of {} ({} file(s), sha256 {})\n",
                 "checkpoint {} de {} ({} fichier(s), sha256 {})\n",
                 manifest.id,
                 model.display(),
@@ -290,11 +349,15 @@ fn checkpoint(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
         CheckpointAction::Restore => {
             refuse_read_only(ctx, TOOL_CHECKPOINT)?;
             let model = working_copy(ctx, args.model.as_deref())?;
-            let id = args
-                .id
-                .ok_or_else(|| invalid("invalid_arguments", "id requis pour restore"))?;
+            let id = args.id.ok_or_else(|| {
+                invalid(
+                    "invalid_arguments",
+                    crate::i18n::pick("id required for restore", "id requis pour restore"),
+                )
+            })?;
             let restored = store.restore(&id, &model).map_err(failure)?;
-            let human = format!(
+            let human = tr!(
+                "{} put back in the state of checkpoint {} (sha256 {})\n",
                 "{} remis dans l'état du checkpoint {} (sha256 {})\n",
                 model.display(),
                 restored.id,
@@ -320,7 +383,8 @@ fn sweep_tool(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     if grid.is_empty() || grid.len() > MAX_POINTS {
         return Err(invalid(
             "invalid_arguments",
-            format!(
+            tr!(
+                "grid of {} point(s): between 1 and {MAX_POINTS} (vectors × layers × alphas)",
                 "grille de {} point(s) : entre 1 et {MAX_POINTS} (vectors × layers × alphas)",
                 grid.len()
             ),
@@ -339,8 +403,12 @@ fn sweep_tool(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     };
     let work = ctx.cfg.sandbox.work_dir();
     let scratch = work.join(format!(".sweep-{}", std::process::id()));
-    std::fs::create_dir_all(&scratch)
-        .map_err(|e| invalid("invalid_input", format!("{} : {e}", scratch.display())))?;
+    std::fs::create_dir_all(&scratch).map_err(|e| {
+        invalid(
+            "invalid_input",
+            tr!("{}: {e}", "{} : {e}", scratch.display()),
+        )
+    })?;
     let store = Store::in_work(&work);
     let deps = ctx.deps;
     let mut lab = EngineLab {
@@ -370,7 +438,9 @@ fn sweep_tool(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     let human = match report.best {
         Some(i) => {
             let best = &report.points[i];
-            format!(
+            tr!(
+                "{} point(s), front of {}; best trade-off {}: gain {:+.4}, drift {:.4}, copy on \
+                 checkpoint {}\n",
                 "{} point(s), front de {} ; meilleur compromis {} : gain {:+.4}, dérive {:.4}, copie sur le checkpoint {}\n",
                 report.points.len(),
                 report.front.len(),
@@ -380,7 +450,9 @@ fn sweep_tool(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
                 report.restored
             )
         }
-        None => format!(
+        None => tr!(
+            "{} point(s), no gain under max_drift {}: copy put back on the base (checkpoint \
+             {})\n",
             "{} point(s), aucun gain sous max_drift {} : copie remise sur la base (checkpoint {})\n",
             report.points.len(),
             report.max_drift,

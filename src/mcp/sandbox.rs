@@ -27,14 +27,17 @@ pub struct SandboxError {
 impl fmt::Display for SandboxError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.read_only_root {
-            true => write!(
+            true => trw!(
                 f,
+                "\"{}\": read-only folder (--allow-read), only --allow-dir folders accept this \
+                 path",
                 "« {} » : dossier en lecture seule (--allow-read), seuls les dossiers \
                  --allow-dir acceptent ce chemin",
                 self.argument
             ),
-            false => write!(
+            false => trw!(
                 f,
+                "\"{}\": path outside the allowed folders (--allow-dir)",
                 "« {} » : chemin hors des dossiers autorisés (--allow-dir)",
                 self.argument
             ),
@@ -48,19 +51,24 @@ impl Sandbox {
         if dirs.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "aucun dossier autorisé",
+                crate::i18n::pick("no allowed folder", "aucun dossier autorisé"),
             ));
         }
         let roots = dirs
             .iter()
             .map(|dir| {
-                let root = std::fs::canonicalize(dir)
-                    .map_err(|e| io::Error::new(e.kind(), format!("{} : {e}", dir.display())))?;
+                let root = std::fs::canonicalize(dir).map_err(|e| {
+                    io::Error::new(e.kind(), tr!("{}: {e}", "{} : {e}", dir.display()))
+                })?;
                 match root.is_dir() {
                     true => Ok(root),
                     false => Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        format!("{} n'est pas un dossier", dir.display()),
+                        tr!(
+                            "{} is not a folder",
+                            "{} n'est pas un dossier",
+                            dir.display()
+                        ),
                     )),
                 }
             })
@@ -75,8 +83,9 @@ impl Sandbox {
     /// single weights file), canonicalized once here.
     pub fn with_read_roots(mut self, paths: &[PathBuf]) -> io::Result<Self> {
         for path in paths {
-            let root = std::fs::canonicalize(path)
-                .map_err(|e| io::Error::new(e.kind(), format!("{} : {e}", path.display())))?;
+            let root = std::fs::canonicalize(path).map_err(|e| {
+                io::Error::new(e.kind(), tr!("{}: {e}", "{} : {e}", path.display()))
+            })?;
             self.read_roots.push(root);
         }
         Ok(self)
@@ -310,7 +319,7 @@ mod tests {
         assert!(sb.resolve_read("baseline", &weights, &base).is_ok());
         let err = sb.resolve("out", &weights, &base).unwrap_err();
         assert!(
-            err.read_only_root && err.to_string().contains("lecture seule"),
+            err.read_only_root && err.to_string().contains("read-only"),
             "{err}"
         );
         let new_file = origin.path().join("new.gguf");

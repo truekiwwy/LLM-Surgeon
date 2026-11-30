@@ -11,23 +11,23 @@ pub type Result<T> = std::result::Result<T, SurgeryError>;
 #[derive(Debug, Error)]
 pub enum SurgeryError {
     /// Phase 0 stub: the command is wired but its engine is not written yet.
-    #[error("{0} : pas encore implémenté")]
+    #[error("{}", tr!("{0}: not implemented yet", "{0} : pas encore implémenté", .0))]
     NotImplemented(&'static str),
     /// Bad arguments or inconsistent inputs, nothing touched (exit 2).
-    #[error("arguments invalides : {0}")]
+    #[error("{}", tr!("invalid arguments: {0}", "arguments invalides : {0}", .0))]
     Usage(String),
     /// Malformed or corrupt `.surgery` file (exit 2).
-    #[error("fichier .surgery invalide : {0}")]
+    #[error("{}", tr!("invalid .surgery file: {0}", "fichier .surgery invalide : {0}", .0))]
     Format(#[from] FormatError),
-    #[error("{path} : {message}")]
+    #[error("{}", tr!("{path}: {message}", "{path} : {message}"))]
     Io { path: String, message: String },
     #[error(transparent)]
     Engine(#[from] EngineError),
-    #[error("opération annulée")]
+    #[error("{}", tr!("operation cancelled", "opération annulée"))]
     Cancelled,
     /// A factor does not fit the chosen `factor_dtype` (f16 overflow): the caller may retry
     /// with bf16.
-    #[error("{tensor} : un facteur déborde de {dtype}")]
+    #[error("{}", tr!("{tensor}: a factor overflows {dtype}", "{tensor} : un facteur déborde de {dtype}"))]
     FactorOverflow { tensor: String, dtype: &'static str },
     /// Execution failed after validation (NaN/Inf produced, numeric failure...), exit 3.
     #[error("{0}")]

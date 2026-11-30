@@ -50,9 +50,16 @@ pub(super) fn definitions() -> Vec<Value> {
         def(
             TOOL_FINDING,
             "Consigner un constat",
-            "Consigne un constat dans le journal des preuves du projet (onglet Preuves de surgeon-gui). Tout chiffre doit citer le run qui l'a mesuré : evidence[].run_id (le run_id que renvoie chaque appel d'outil surgeon_*) et la valeur exacte du résultat dans value ; sans run, donner le raisonnement (reasoning) : le constat sera « Déduit », sinon « Inconnu ».",
+            crate::i18n::pick(
+                "Records a finding in the project's evidence log (Evidence tab of surgeon-gui). \
+             Every figure must cite the run that measured it: evidence[].run_id (the run_id \
+             every surgeon_* tool call returns) and the exact value of the result in value; \
+             without a run, give the reasoning (reasoning): the finding will be \"Inferred\", \
+             otherwise \"Unknown\".",
+                "Consigne un constat dans le journal des preuves du projet (onglet Preuves de surgeon-gui). Tout chiffre doit citer le run qui l'a mesuré : evidence[].run_id (le run_id que renvoie chaque appel d'outil surgeon_*) et la valeur exacte du résultat dans value ; sans run, donner le raisonnement (reasoning) : le constat sera « Déduit », sinon « Inconnu ».",
+            ),
             json!({"$schema": "http://json-schema.org/draft-07/schema#", "type": "object", "properties": {
-                "text": {"type": "string", "description": "Le constat, une phrase."},
+                "text": {"type": "string", "description": crate::i18n::pick("The finding, one sentence.", "Le constat, une phrase.")},
                 "evidence": {"type": "array", "items": {"type": "object", "properties": {
                     "run_id": {"type": "string"},
                     "metric": {"type": "string"},
@@ -63,15 +70,19 @@ pub(super) fn definitions() -> Vec<Value> {
         ),
         def(
             TOOL_SHOW,
-            "Montrer dans la vue 3D",
-            "Sélectionne un nœud de la vue 3D de surgeon-gui : nom de tenseur ou identifiant de nœud du graphe (surgeon_graph).",
+            crate::i18n::pick("Show in the 3D view", "Montrer dans la vue 3D"),
+            crate::i18n::pick(
+                "Selects a node of the surgeon-gui 3D view: a tensor name or a node id of the graph \
+             (surgeon_graph).",
+                "Sélectionne un nœud de la vue 3D de surgeon-gui : nom de tenseur ou identifiant de nœud du graphe (surgeon_graph).",
+            ),
             json!({"$schema": "http://json-schema.org/draft-07/schema#", "type": "object", "properties": {"target": {"type": "string"}},
                 "required": ["target"], "additionalProperties": false}),
         ),
         def(
             TOOL_PLAN,
-            "Mettre à jour le plan",
-            "Remplace le plan affiché à l'utilisateur dans surgeon-gui (étapes courtes, dans l'ordre).",
+            crate::i18n::pick("Update the plan", "Mettre à jour le plan"),
+            crate::i18n::pick("Replaces the plan shown to the user in surgeon-gui (short steps, in order).", "Remplace le plan affiché à l'utilisateur dans surgeon-gui (étapes courtes, dans l'ordre)."),
             json!({"$schema": "http://json-schema.org/draft-07/schema#", "type": "object", "properties": {"steps": {"type": "array",
                 "items": {"type": "string"}}}, "required": ["steps"],
                 "additionalProperties": false}),
@@ -108,7 +119,7 @@ fn write(path: &Path, bytes: &[u8], append: bool) -> Result<(), Outcome> {
                 .open(path)
         })
         .and_then(|mut f| f.write_all(bytes))
-        .map_err(|e| failure("io", format!("{} : {e}", path.display())))
+        .map_err(|e| failure("io", tr!("{}: {e}", "{} : {e}", path.display())))
 }
 
 fn line(value: &Value) -> Vec<u8> {
@@ -126,7 +137,11 @@ pub(super) fn call(
         let chat = chat_dir(ctx).ok_or_else(|| {
             failure(
                 "no_project",
-                "aucun projet surgeon-gui servi (project.surgeon.json absent du premier dossier autorisé)",
+                crate::i18n::pick(
+                    "no surgeon-gui project served (project.surgeon.json missing from the first \
+                 allowed folder)",
+                    "aucun projet surgeon-gui servi (project.surgeon.json absent du premier dossier autorisé)",
+                ),
             )
         })?;
         let text = |key: &str| {
@@ -138,8 +153,12 @@ pub(super) fn call(
         };
         match name {
             TOOL_FINDING => {
-                let finding =
-                    text("text").ok_or_else(|| failure("invalid_arguments", "text manquant"))?;
+                let finding = text("text").ok_or_else(|| {
+                    failure(
+                        "invalid_arguments",
+                        crate::i18n::pick("missing text", "text manquant"),
+                    )
+                })?;
                 let evidence = match &arguments["evidence"] {
                     Value::Null => json!([]),
                     Value::Array(items) if items.iter().all(|e| e["run_id"].as_str().is_some()) => {
@@ -148,7 +167,10 @@ pub(super) fn call(
                     _ => {
                         return Err(failure(
                             "invalid_arguments",
-                            "evidence : tableau de {run_id, metric?, value?}",
+                            crate::i18n::pick(
+                                "evidence: an array of {run_id, metric?, value?}",
+                                "evidence : tableau de {run_id, metric?, value?}",
+                            ),
                         ))
                     }
                 };
@@ -164,12 +186,20 @@ pub(super) fn call(
                 write(&chat.join(FINDINGS), &line(&entry), true)?;
                 Ok(Outcome::ok(
                     json!({"recorded": true}),
-                    "constat consigné dans l'onglet Preuves".into(),
+                    crate::i18n::pick(
+                        "finding recorded in the Evidence tab",
+                        "constat consigné dans l'onglet Preuves",
+                    )
+                    .into(),
                 ))
             }
             TOOL_SHOW => {
-                let target = text("target")
-                    .ok_or_else(|| failure("invalid_arguments", "target manquant"))?;
+                let target = text("target").ok_or_else(|| {
+                    failure(
+                        "invalid_arguments",
+                        crate::i18n::pick("missing target", "target manquant"),
+                    )
+                })?;
                 let focus = json!({"target": target, "created_unix": now_unix()});
                 write(&chat.join(FOCUS), &line(&focus), false)?;
                 Ok(Outcome::ok(json!({"selected": target}), String::new()))
@@ -177,7 +207,15 @@ pub(super) fn call(
             _ => {
                 let steps: Vec<String> = arguments["steps"]
                     .as_array()
-                    .ok_or_else(|| failure("invalid_arguments", "steps : tableau de chaînes"))?
+                    .ok_or_else(|| {
+                        failure(
+                            "invalid_arguments",
+                            crate::i18n::pick(
+                                "steps: an array of strings",
+                                "steps : tableau de chaînes",
+                            ),
+                        )
+                    })?
                     .iter()
                     .filter_map(|s| s.as_str().map(str::to_owned))
                     .collect();

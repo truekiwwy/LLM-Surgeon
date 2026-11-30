@@ -11,40 +11,41 @@ pub struct ValidationIssue {
 
 impl std::fmt::Display for ValidationIssue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} : {}", self.path, self.message)
+        trw!(f, "{}: {}", "{} : {}", self.path, self.message)
     }
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum PatchError {
-    #[error("patch illisible {} : {message}", .path.display())]
+    #[error("{}", tr!("unreadable patch {}: {message}", "patch illisible {} : {message}", .path.display()))]
     PatchUnreadable { path: PathBuf, message: String },
 
     /// Malformed JSON or schema violation (unknown field, wrong type...).
-    #[error("patch JSON invalide (ligne {line}, colonne {column}) : {message}")]
+    #[error("{}", tr!("invalid patch JSON (line {line}, column {column}): {message}", "patch JSON invalide (ligne {line}, colonne {column}) : {message}"))]
     InvalidJson {
         message: String,
         line: usize,
         column: usize,
     },
 
-    #[error("patch invalide :\n{}", .0.iter().map(|i| format!("  - {i}")).collect::<Vec<_>>().join("\n"))]
+    #[error("{}", tr!("invalid patch:\n{}", "patch invalide :\n{}", .0.iter().map(|i| format!("  - {i}")).collect::<Vec<_>>().join("\n")))]
     Invalid(Vec<ValidationIssue>),
 
-    #[error("erreur d'E/S sur {} : {message}", .path.display())]
+    #[error("{}", tr!("I/O error on {}: {message}", "erreur d'E/S sur {} : {message}", .path.display()))]
     Io { path: PathBuf, message: String },
 
     /// Backup creation or verification failed. Nothing was modified.
-    #[error("backup : {0}")]
+    #[error("{}", tr!("backup: {0}", "backup : {0}", .0))]
     Backup(String),
 
     /// Error raised by an external backend (engine, hardware...), converted by the integration.
-    #[error("backend : {0}")]
+    #[error("{}", tr!("backend: {0}", "backend : {0}", .0))]
     Backend(String),
 
     /// `rolled_back`: the original was restored. `left_modified`: no backup was available
     /// and the model may be partially patched.
-    #[error("échec de l'opération {op_id} : {cause} (rollback : {rolled_back}, fichier laissé modifié : {left_modified})")]
+    #[error("{}", tr!("operation {op_id} failed: {cause} (rollback: {rolled_back}, file left modified: \
+     {left_modified})", "échec de l'opération {op_id} : {cause} (rollback : {rolled_back}, fichier laissé modifié : {left_modified})"))]
     ExecutionFailed {
         op_id: String,
         cause: String,
@@ -52,7 +53,7 @@ pub enum PatchError {
         left_modified: bool,
     },
 
-    #[error("CRITIQUE : rollback impossible après l'échec de {op_id} : {cause}")]
+    #[error("{}", tr!("CRITICAL: rollback impossible after {op_id} failed: {cause}", "CRITIQUE : rollback impossible après l'échec de {op_id} : {cause}"))]
     RollbackFailed { op_id: String, cause: String },
 }
 

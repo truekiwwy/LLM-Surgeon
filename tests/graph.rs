@@ -937,7 +937,7 @@ fn mcp_allow_read_roots_serve_baselines_and_benches_but_never_writes() {
         assert_eq!(env["error"]["kind"], "path_not_allowed", "{env}");
         assert!(env["error"]["message"]
             .as_str()
-            .is_some_and(|m| m.contains("lecture seule")));
+            .is_some_and(|m| m.contains("read-only")));
     }
     let (is_error, env) = one_call(
         &config,

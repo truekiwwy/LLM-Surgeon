@@ -154,7 +154,8 @@ pub fn cli_line(tool: &str, args: &Value, configured: Option<Backend>) -> Option
         push("backend", Some(backend.label()));
     }
     if !files.is_empty() {
-        line.push_str(&format!(
+        line.push_str(&tr!(
+            "  # {}: fields of the same name in the call, to write as files",
             "  # {} : champs de même nom de l'appel, à écrire en fichiers",
             files.join(", ")
         ));
@@ -269,7 +270,7 @@ mod tests {
         let line = cli_line("mcp__surgeon__surgeon_apply", &args, None).unwrap();
         assert_eq!(
             line.command,
-            r"surgeon apply --model C:\p\copies\copy-1 --dry-run --patch patch.json  # patch.json : champs de même nom de l'appel, à écrire en fichiers"
+            r"surgeon apply --model C:\p\copies\copy-1 --dry-run --patch patch.json  # patch.json: fields of the same name in the call, to write as files"
         );
         let args = json!({"model": "C:/My Models/m", "projections": ["o_proj", "down_proj"],
             "layers": "all", "max_tensors": 10});

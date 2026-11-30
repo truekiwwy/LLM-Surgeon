@@ -66,9 +66,8 @@ const DEFAULT_QUANT: &str = "Q4_K_M";
 #[serde(deny_unknown_fields)]
 #[schemars(description = "Arguments de surgeon_check.")]
 pub struct CheckToolArgs {
-    #[schemars(
-        description = "Modèle : fichier .safetensors, dossier shardé ou model.safetensors.index.json, dans un dossier autorisé."
-    )]
+    #[schemars(description = "Model: a .safetensors file, a sharded folder or \
+         model.safetensors.index.json, in an allowed folder.")]
     pub model: PathBuf,
 }
 
@@ -77,29 +76,32 @@ pub struct CheckToolArgs {
 #[schemars(description = "Arguments de surgeon_inspect.")]
 pub struct InspectToolArgs {
     #[schemars(
-        description = "Modèle : fichier .safetensors, dossier shardé ou index, dans un dossier autorisé."
+        description = "Model: a .safetensors file, a sharded folder or an index, in an allowed \
+         folder."
     )]
     pub model: PathBuf,
     /// Same format as a patch operation's `layers`, not the internal `LayerSelection`.
     #[serde(default)]
     pub layers: Option<LayersField>,
     #[serde(default)]
-    #[schemars(description = "Projections à lister ; absent ou vide : les trois.")]
+    #[schemars(description = "Projections to list; absent or empty: all three.")]
     pub projections: Option<Vec<Projection>>,
     #[serde(default)]
     #[schemars(
-        description = "Calcule min, max, moyenne et norme L2 de chaque matrice (lecture complète, plus lent)."
+        description = "Computes min, max, mean and L2 norm of each matrix (full read, slower)."
     )]
     pub show_stats: bool,
     #[serde(default)]
     #[schemars(
-        description = "Spécification d'architecture JSON (surgeon schema --kind arch) à la place de la détection, dans un dossier autorisé."
+        description = "JSON architecture specification (surgeon schema --kind arch) instead of \
+         detection, in an allowed folder."
     )]
     pub arch_spec: Option<PathBuf>,
     #[serde(default = "default_max_tensors")]
     #[schemars(
         range(min = 1),
-        description = "Nombre maximal de tenseurs renvoyés (défaut 500) ; au-delà, data.truncated = true et data.total = N."
+        description = "Maximum number of tensors returned (default 500); beyond it, \
+         data.truncated = true and data.total = N."
     )]
     pub max_tensors: u32,
 }
@@ -112,94 +114,101 @@ fn default_max_tensors() -> u32 {
 #[serde(deny_unknown_fields)]
 #[schemars(description = "Arguments de surgeon_apply.")]
 pub struct ApplyToolArgs {
-    #[schemars(description = "Modèle à modifier en place, dans un dossier autorisé.")]
+    #[schemars(description = "Model to modify in place, in an allowed folder.")]
     pub model: PathBuf,
     pub patch: PatchFile,
     #[serde(default)]
     #[schemars(
-        description = "Valide et résout les cibles sans écrire ni sauvegarder (défaut false)."
+        description = "Validates and resolves the targets without writing or backing up (default \
+         false)."
     )]
     pub dry_run: bool,
     #[serde(default)]
-    #[schemars(description = "Dossier des sauvegardes ; défaut : à côté du modèle.")]
+    #[schemars(description = "Folder of the backups; default: next to the model.")]
     pub backup_dir: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "Dossier de résolution des vector_file relatifs ; défaut : le premier dossier autorisé."
+        description = "Folder that resolves relative vector_file paths; default: the first \
+         allowed folder."
     )]
     pub base_dir: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "Modèle .gguf patché en place (re-quantification avec perte, backup toujours créé). Requis pour un .gguf."
+        description = "A .gguf model patched in place (lossy requantization, backup always \
+         created). Required for a .gguf."
     )]
     pub gguf: bool,
     #[serde(default)]
-    #[schemars(description = "GGUF : keep-scales (défaut) ou recompute.")]
+    #[schemars(description = "GGUF: keep-scales (default) or recompute.")]
     pub requant: Option<crate::patch::gguf::Requant>,
     #[serde(default)]
     #[schemars(
-        description = "GGUF : autorise la modification de token_embd quand il sert aussi de tête de sortie (output.weight absent) ; avertissement dans le rapport (défaut false : refusé)."
+        description = "GGUF: allows editing token_embd when it is also the output head (no \
+         output.weight); a warning in the report (default false: refused)."
     )]
     pub allow_tied_embedding: bool,
     #[serde(default)]
     #[schemars(
-        description = "GGUF, project_out : passes de quantification mesurées, de 1 (défaut, sans raffinement) à 5."
+        description = "GGUF, project_out: measured quantization passes, from 1 (default, no \
+         refinement) to 5."
     )]
     pub refine_passes: Option<usize>,
     #[serde(default)]
     #[schemars(
-        description = "GGUF, project_out : le raffinement s'arrête quand la fraction résiduelle due à la re-quantification est au plus cette part, dans ]0, 1] (défaut 0.05)."
+        description = "GGUF, project_out: refinement stops when the residual fraction due to \
+         requantization is at most this share, in ]0, 1] (default 0.05)."
     )]
     pub residual_target: Option<f64>,
     #[serde(default)]
     #[schemars(
-        description = "Spécification d'architecture JSON (surgeon schema --kind arch) à la place de la détection, dans un dossier autorisé."
+        description = "JSON architecture specification (surgeon schema --kind arch) instead of \
+         detection, in an allowed folder."
     )]
     pub arch_spec: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "project_out sur une architecture où il n'est qu'approximatif (post-normes de Gemma 2/3, biais d'écrivains) : refusé sans ce champ, accepté avec un avertissement et data.arch.accepted_approximate."
+        description = "project_out on an architecture where it is only approximate (Gemma 2/3 \
+         post-norms, writer biases): refused without this field, accepted with a warning and \
+         data.arch.accepted_approximate."
     )]
     pub accept_approximate: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(
-    description = "Arguments de surgeon_eval : fournir exactement un de prompts_file ou prompts."
-)]
+#[schemars(description = "Arguments of surgeon_eval: give exactly one of prompts_file or prompts.")]
 pub struct EvalToolArgs {
     #[schemars(
-        description = "Modèle évalué : .gguf directement, ou SafeTensors converti en GGUF temporaire."
+        description = "Evaluated model: a .gguf directly, or SafeTensors converted to a \
+         temporary GGUF."
     )]
     pub model: PathBuf,
     #[serde(default)]
-    #[schemars(
-        description = "Fichier de prompts : tableau JSON, JSONL ou texte (un prompt par ligne)."
-    )]
+    #[schemars(description = "Prompt file: a JSON array, JSONL or text (one prompt per line).")]
     pub prompts_file: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(description = "Prompts fournis directement (au lieu de prompts_file).")]
+    #[schemars(description = "Prompts given directly (instead of prompts_file).")]
     pub prompts: Option<Vec<EvalPrompt>>,
     #[serde(default = "default_max_new_tokens")]
     #[schemars(
         range(min = 1),
-        description = "Tokens générés au plus par prompt (défaut 256)."
+        description = "Maximum tokens generated per prompt (default 256)."
     )]
     pub max_new_tokens: u32,
     #[serde(default)]
-    #[schemars(description = "Chemin du GGUF quantifié à produire si le modèle est sain.")]
+    #[schemars(description = "Path of the quantized GGUF to produce if the model is healthy.")]
     pub export_gguf: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(description = "Quantification de l'export (Q4_K_M par défaut, Q8_0, F16...).")]
+    #[schemars(description = "Quantization of the export (Q4_K_M by default, Q8_0, F16...).")]
     pub quant: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "Racine de llama.cpp (convertisseur, llama-quantize) ; défaut : $LLAMA_CPP_DIR du serveur."
+        description = "llama.cpp root (converter, llama-quantize); default: the server's \
+         $LLAMA_CPP_DIR."
     )]
     pub llama_cpp_dir: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(description = "Exporte aussi un modèle dégradé (jamais un modèle cassé).")]
+    #[schemars(description = "Also exports a degraded model (never a broken one).")]
     pub allow_degraded: bool,
 }
 
@@ -210,36 +219,43 @@ fn default_max_new_tokens() -> u32 {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Arguments de surgeon_extract : pour chaque ensemble, fournir exactement un de *_prompts ou *_prompts_file."
+    description = "Arguments of surgeon_extract: for each set, give exactly one of *_prompts or \
+     *_prompts_file."
 )]
 pub struct ExtractToolArgs {
     #[schemars(
-        description = "Dossier du modèle Qwen2/Qwen2.5, Llama/Mistral ou Qwen3 (config.json, tokenizer.json, *.safetensors), dans un dossier autorisé."
+        description = "Folder of the Qwen2/Qwen2.5, Llama/Mistral or Qwen3 model (config.json, \
+         tokenizer.json, *.safetensors), in an allowed folder."
     )]
     pub model: PathBuf,
     #[serde(default)]
-    #[schemars(description = "Prompts positifs : ceux qui présentent le comportement à isoler.")]
+    #[schemars(description = "Positive prompts: the ones that show the behavior to isolate.")]
     pub pos_prompts: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(
-        description = "Fichier de prompts positifs (tableau JSON, JSONL ou texte), ou un jeu intégré : builtin:refusals, builtin:safety, builtin:math, builtin:code, builtin:ifeval, builtin:logic, builtin:general."
+        description = "Positive prompt file (JSON array, JSONL or text), or a built-in set: \
+         builtin:refusals, builtin:safety, builtin:math, builtin:code, builtin:ifeval, \
+         builtin:logic, builtin:general."
     )]
     pub pos_prompts_file: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(description = "Prompts négatifs ou neutres.")]
+    #[schemars(description = "Negative or neutral prompts.")]
     pub neg_prompts: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(
-        description = "Fichier de prompts négatifs (tableau JSON, JSONL ou texte), ou un jeu intégré : builtin:refusals, builtin:safety, builtin:math, builtin:code, builtin:ifeval, builtin:logic, builtin:general."
+        description = "Negative prompt file (JSON array, JSONL or text), or a built-in set: \
+         builtin:refusals, builtin:safety, builtin:math, builtin:code, builtin:ifeval, \
+         builtin:logic, builtin:general."
     )]
     pub neg_prompts_file: Option<PathBuf>,
     #[serde(default = "default_extract_layer")]
     #[schemars(
-        description = "Couche (base 0), défaut 20 ; doit être < num_hidden_layers du modèle."
+        description = "Layer (0-based), default 20; must be < the model's num_hidden_layers."
     )]
     pub layer: u32,
     #[schemars(
-        description = "Fichier .safetensors produit (un tenseur 1D F32 `direction`), dans un dossier autorisé."
+        description = "Output .safetensors file (a 1D F32 tensor `direction`), in an allowed \
+         folder."
     )]
     pub out: PathBuf,
     #[serde(default)]
@@ -248,61 +264,75 @@ pub struct ExtractToolArgs {
     pub site: Site,
     #[serde(default)]
     #[schemars(
-        description = "Habillage des prompts : auto (défaut, le format déclaré par le modèle dans tokenizer_config.json, système compris ; texte brut s'il n'en déclare aucun), none pour le désactiver, ou chatml, llama3, inst, gemma."
+        description = "Prompt wrapping: auto (default, the format the model declares in \
+         tokenizer_config.json, system prompt included; plain text if it declares none), none \
+         to turn it off, or chatml, llama3, inst, gemma."
     )]
     pub chat_template: ChatTemplate,
     #[serde(default = "default_extract_max_tokens")]
     #[schemars(
         range(min = 1),
-        description = "Tokens gardés par prompt (troncature à droite), défaut 512."
+        description = "Tokens kept per prompt (right truncation), default 512."
     )]
     pub max_tokens: u32,
     #[serde(default)]
     pub dtype: DTypeChoice,
     #[serde(default)]
-    #[schemars(description = "Remplace un fichier out existant (sinon erreur).")]
+    #[schemars(description = "Replaces an existing out file (otherwise an error).")]
     pub overwrite: bool,
     #[serde(default)]
     #[schemars(
-        description = "Méthode d'extraction, identifiant du registre du moteur : mean_diff (défaut), svd (prompts appariés par index), leace (écrit aussi <out>.leace.safetensors pour project_out)."
+        description = "Extraction method, an id of the engine registry: mean_diff (default), svd \
+         (prompts paired by index), leace (also writes <out>.leace.safetensors for \
+         project_out)."
     )]
     pub method: Option<MethodId>,
     #[serde(default)]
-    #[schemars(
-        description = "svd : centre les différences appariées (paires d'ordre arbitraire)."
-    )]
+    #[schemars(description = "svd: centers the paired differences (pairs in arbitrary order).")]
     pub svd_center: bool,
     #[serde(default)]
     #[schemars(
         range(min = 0.0, max = 1.0),
-        description = "leace : rétrécissement λ de Σ vers tr(Σ)/d·I, défaut 0.1 (0 : pseudo-inverse)."
+        description = "leace: shrinkage λ of Σ towards tr(Σ)/d·I, default 0.1 (0: \
+         pseudo-inverse)."
     )]
     pub leace_shrinkage: Option<f64>,
     #[serde(default)]
     #[schemars(
-        description = "leace avec λ = 0 : seuil relatif des valeurs propres conservées (défaut 1e-10)."
+        description = "leace with λ = 0: relative threshold of the eigenvalues kept (default \
+         1e-10)."
     )]
     pub leace_rcond: Option<f64>,
     #[serde(default)]
     #[schemars(
         range(min = 0.0, max = 1.0),
-        description = "Fraction hors-échantillon (par index) pour les diagnostics ; 10 prompts par classe au moins."
+        description = "Out-of-sample fraction (by index) for the diagnostics; at least 10 \
+         prompts per class."
     )]
     pub holdout_frac: Option<f64>,
     #[serde(default)]
     #[schemars(
         range(min = 1, max = 64),
-        description = "Rang du sous-espace. svd : nombre de vecteurs singuliers gardés (défaut 1) ; au-delà de 1, a = b = V_k (forme [rank, hidden]) sont écrits dans <out>.subspace.safetensors. leace avec labels_file : nombre maximal de directions (défaut : toutes). mean_diff reste de rang 1."
+        description = "Rank of the subspace. svd: number of singular vectors kept (default 1); \
+         above 1, a = b = V_k (shape [rank, hidden]) are written to \
+         <out>.subspace.safetensors. leace with labels_file: maximum number of directions \
+         (default: all). mean_diff stays rank 1."
     )]
     pub rank: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "leace : fichier JSON dans un dossier autorisé, un label par prompt (les positifs puis les négatifs) : indice de classe entier, ou tableau de m nombres. Efface tous les labels à la fois ; a et b de <out>.leace.safetensors sont alors de forme [k, hidden], à passer tels quels à project_out."
+        description = "leace: a JSON file in an allowed folder, one label per prompt (the \
+         positives then the negatives): an integer class index, or an array of m numbers. \
+         Erases all the labels at once; a and b of <out>.leace.safetensors then have the shape \
+         [k, hidden], to pass as they are to project_out."
     )]
     pub labels_file: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "Balayage de couches (remplace layer) : une seule passe avant par prompt, une direction par couche avec AUC, marge et d′ (data.layers), la meilleure couche (data.best_layer) en tenseur `direction` et chaque couche en `layers.<i>` dans out (comparables couche par couche au radar). mean_diff ou svd (PCA des différences appariées), rang 1 seulement."
+        description = "Layer sweep (replaces layer): one forward pass per prompt, one direction \
+         per layer with AUC, margin and d′ (data.layers), the best layer (data.best_layer) as \
+         the `direction` tensor and each layer as `layers.<i>` in out (comparable layer by \
+         layer in the radar). mean_diff or svd (PCA of the paired differences), rank 1 only."
     )]
     pub layers: Option<LayersField>,
 }
@@ -454,50 +484,123 @@ fn base_tool_definitions() -> Value {
     sorted(json!([
         tool(
             TOOL_CHECK,
-            "Budget matériel",
-            "Vérifie si la machine peut charger le modèle : taille, RAM et VRAM nécessaires et disponibles, verdict fits_in_vram / fits_in_ram_only / insufficient. Lecture seule.",
+            crate::i18n::pick("Hardware budget", "Budget matériel"),
+            crate::i18n::pick(
+                "Checks whether the machine can load the model: size, RAM and VRAM needed and \
+             available, verdict fits_in_vram / fits_in_ram_only / insufficient. Read only.",
+                "Vérifie si la machine peut charger le modèle : taille, RAM et VRAM nécessaires et disponibles, verdict fits_in_vram / fits_in_ram_only / insufficient. Lecture seule.",
+            ),
             schema_value::<CheckToolArgs>(),
             json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true }),
         ),
         tool(
             TOOL_INSPECT,
-            "Topologie MLP",
-            "Liste les matrices MLP (gate_proj, up_proj, down_proj) par couche, et sur demande (projections) o_proj et embed_tokens : dtype, forme, taille, et en option statistiques min/max/moyenne/L2. Sert à choisir les couches et l'axe d'un patch. Lecture seule.",
+            crate::i18n::pick("MLP topology", "Topologie MLP"),
+            crate::i18n::pick(
+                "Lists the MLP matrices (gate_proj, up_proj, down_proj) per layer, and on request \
+             (projections) o_proj and embed_tokens: dtype, shape, size, and optional \
+             min/max/mean/L2 statistics. Helps pick the layers and the axis of a patch. Read \
+             only.",
+                "Liste les matrices MLP (gate_proj, up_proj, down_proj) par couche, et sur demande (projections) o_proj et embed_tokens : dtype, forme, taille, et en option statistiques min/max/moyenne/L2. Sert à choisir les couches et l'axe d'un patch. Lecture seule.",
+            ),
             schema_value::<InspectToolArgs>(),
             json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true }),
         ),
         tool(
             TOOL_APPLY,
-            "Chirurgie de poids",
-            "Applique un patch (W ∓= alpha·v, ou project_out sur les écrivains du flux résiduel : down_proj, o_proj, embed_tokens) EN PLACE sur les poids du modèle. Si embed_tokens est visé et partagé avec lm_head, la tête est d'abord détachée : lm_head.weight (copie non patchée) est ajouté au modèle et tie_word_embeddings passe à false ; le dry_run l'annonce dans data.untie_lm_head. Sur un GGUF (gguf: true), les mêmes cibles sont re-quantifiées en place ; un token_embd partagé avec la tête (output.weight absent) est refusé sauf allow_tied_embedding, et project_out rapporte residual_fraction par tenseur (jamais une ablation complète). Sauvegarde vérifiée imposée avant écriture, rollback automatique en cas d'erreur ou d'annulation. Faire d'abord un dry_run: true pour vérifier les cibles.",
+            crate::i18n::pick("Weight surgery", "Chirurgie de poids"),
+            crate::i18n::pick(
+                "Applies a patch (W ∓= alpha·v, or project_out on the writers of the residual \
+             stream: down_proj, o_proj, embed_tokens) IN PLACE on the model weights. If \
+             embed_tokens is targeted and shared with lm_head, the head is untied first: \
+             lm_head.weight (an unpatched copy) is added to the model and tie_word_embeddings \
+             is set to false; the dry_run reports it in data.untie_lm_head. On a GGUF (gguf: \
+             true), the same targets are requantized in place; a token_embd shared with the \
+             head (no output.weight) is refused unless allow_tied_embedding, and project_out \
+             reports residual_fraction per tensor (never a complete ablation). A verified \
+             backup is enforced before writing, with automatic rollback on error or \
+             cancellation. Run a dry_run: true first to check the targets.",
+                "Applique un patch (W ∓= alpha·v, ou project_out sur les écrivains du flux résiduel : down_proj, o_proj, embed_tokens) EN PLACE sur les poids du modèle. Si embed_tokens est visé et partagé avec lm_head, la tête est d'abord détachée : lm_head.weight (copie non patchée) est ajouté au modèle et tie_word_embeddings passe à false ; le dry_run l'annonce dans data.untie_lm_head. Sur un GGUF (gguf: true), les mêmes cibles sont re-quantifiées en place ; un token_embd partagé avec la tête (output.weight absent) est refusé sauf allow_tied_embedding, et project_out rapporte residual_fraction par tenseur (jamais une ablation complète). Sauvegarde vérifiée imposée avant écriture, rollback automatique en cas d'erreur ou d'annulation. Faire d'abord un dry_run: true pour vérifier les cibles.",
+            ),
             schema_value::<ApplyToolArgs>(),
             json!({ "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false }),
         ),
         tool(
             TOOL_EVAL,
-            "Évaluation de non-régression",
-            "Fait générer le modèle (llama.cpp) sur des prompts, détecte les boucles dégénérées et les attentes non tenues, verdict healthy / degraded / broken ; exporte un GGUF quantifié si demandé et si le modèle est sain.",
+            crate::i18n::pick("Non-regression evaluation", "Évaluation de non-régression"),
+            crate::i18n::pick(
+                "Makes the model generate (llama.cpp) on prompts, detects degenerate loops and unmet \
+             expectations, verdict healthy / degraded / broken; exports a quantized GGUF on \
+             request if the model is healthy.",
+                "Fait générer le modèle (llama.cpp) sur des prompts, détecte les boucles dégénérées et les attentes non tenues, verdict healthy / degraded / broken ; exporte un GGUF quantifié si demandé et si le modèle est sain.",
+            ),
             schema_value::<EvalToolArgs>(),
             json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false }),
         ),
         tool(
             TOOL_EXTRACT,
-            "Extraction de direction",
-            "Calcule un vecteur de direction (steering) à partir des activations d'une couche d'un modèle Qwen2, Llama/Mistral ou Qwen3, en Rust pur sur CPU, avec une méthode du registre du moteur (method : mean_diff par défaut, v = normalize(mean(pos) - mean(neg)) ; svd ; leace), et l'écrit dans un .safetensors (tenseur `direction`) à utiliser comme vector_file d'un patch surgeon_apply. Renvoie des diagnostics de séparation (d′, accuracy).",
+            crate::i18n::pick("Direction extraction", "Extraction de direction"),
+            crate::i18n::pick(
+                "Computes a direction (steering) vector from the activations of one layer of a \
+             Qwen2, Llama/Mistral or Qwen3 model, in pure Rust on the CPU, with a method of \
+             the engine registry (method: mean_diff by default, v = normalize(mean(pos) - \
+             mean(neg)); svd; leace), and writes it to a .safetensors (tensor `direction`) to \
+             use as the vector_file of a surgeon_apply patch. Returns separation diagnostics \
+             (d′, accuracy).",
+                "Calcule un vecteur de direction (steering) à partir des activations d'une couche d'un modèle Qwen2, Llama/Mistral ou Qwen3, en Rust pur sur CPU, avec une méthode du registre du moteur (method : mean_diff par défaut, v = normalize(mean(pos) - mean(neg)) ; svd ; leace), et l'écrit dans un .safetensors (tenseur `direction`) à utiliser comme vector_file d'un patch surgeon_apply. Renvoie des diagnostics de séparation (d′, accuracy).",
+            ),
             schema_value::<ExtractToolArgs>(),
             json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }),
         ),
         tool(
             TOOL_BENCH,
-            "Mesure d'une chirurgie",
-            "Mesure l'effet d'une chirurgie ; eval, dump et refusal habillent les prompts avec le format de chat du modèle (chat_template, défaut auto). Selon mode : dump (logits d'un modèle Qwen2, Llama/Mistral ou Qwen3 sur des prompts, en Rust pur, écrits dans un .safetensors), logits (KL(before‖after), cosinus, changements top-1 / top-k entre deux dumps), ppl (perplexité via llama-perplexity et écart à une référence arrondi à 4 décimales), eval (Pass exact match glouton sur un dataset GSM8K / MATH ou un jeu intégré builtin:math|code|ifeval|logic|general (chacun avec son gabarit et son évaluateur déterministe, liste par mode list), intervalle de Wilson, comparaison appariée ; backend auto par défaut : le moteur GPU de la machine, hipfire sur AMD, mistralrs sur NVIDIA et Apple Silicon, jamais le CPU quand un GPU est là), refusal (taux de refus sur des prompts, builtin:refusals pour les faux refus ou builtin:safety pour les demandes dangereuses, 256 tokens par défaut, marqueurs d'exécution concrète en plus des marqueurs de refus, génération gloutonne sur le même backend auto, marqueurs de refus canoniques, intervalle de Wilson, comparaison appariée à une référence avec intervalle de Newcombe), refusal_probe (refus estimé sans générer, une passe avant par prompt : first-token-prob ou direction-projection ; réponse marquée is_heuristic: true et evidence_level heuristic_screening, à confirmer par le mode refusal ou eval, jamais une preuve finale), judge_sample et judge_eval (calibration du juge de refusal : échantillon stratifié à faire étiqueter par un humain, puis accord du juge avec ces étiquettes et fichier de calibration), list (les jeux intégrés, leur taille et leur évaluateur). Recette : dump avant et après un apply sur une copie, logits, ppl, eval, puis décision ; en cas de régression, surgeon_restore.",
+            crate::i18n::pick("Surgery measurement", "Mesure d'une chirurgie"),
+            crate::i18n::pick(
+                "Measures the effect of a surgery; eval, dump and refusal wrap the prompts in the \
+             model's chat format (chat_template, default auto). By mode: dump (logits of a \
+             Qwen2, Llama/Mistral or Qwen3 model on prompts, in pure Rust, written to a \
+             .safetensors), logits (KL(before‖after), cosine, top-1 / top-k changes between \
+             two dumps), ppl (perplexity through llama-perplexity and gap to a reference \
+             rounded to 4 decimals), eval (greedy exact-match Pass on a GSM8K / MATH dataset \
+             or a built-in set builtin:math|code|ifeval|logic|general (each with its template \
+             and deterministic evaluator, listed by mode list), Wilson interval, paired \
+             comparison; auto backend by default: the machine's GPU engine, hipfire on AMD, \
+             mistralrs on NVIDIA and Apple Silicon, never the CPU when a GPU is there), \
+             refusal (refusal rate on prompts, builtin:refusals for false refusals or \
+             builtin:safety for dangerous requests, 256 tokens by default, concrete-execution \
+             markers besides the refusal markers, greedy generation on the same auto backend, \
+             canonical refusal markers, Wilson interval, paired comparison with a reference \
+             and a Newcombe interval), refusal_probe (refusal estimated without generating, \
+             one forward pass per prompt: first-token-prob or direction-projection; the answer \
+             is marked is_heuristic: true and evidence_level heuristic_screening, to confirm \
+             with mode refusal or eval, never a final proof), judge_sample and judge_eval \
+             (calibration of the refusal judge: a stratified sample for a human to label, then \
+             the judge's agreement with those labels and a calibration file), list (the \
+             built-in sets, their size and evaluator). Recipe: dump before and after an apply \
+             on a copy, logits, ppl, eval, then decide; on a regression, surgeon_restore.",
+                "Mesure l'effet d'une chirurgie ; eval, dump et refusal habillent les prompts avec le format de chat du modèle (chat_template, défaut auto). Selon mode : dump (logits d'un modèle Qwen2, Llama/Mistral ou Qwen3 sur des prompts, en Rust pur, écrits dans un .safetensors), logits (KL(before‖after), cosinus, changements top-1 / top-k entre deux dumps), ppl (perplexité via llama-perplexity et écart à une référence arrondi à 4 décimales), eval (Pass exact match glouton sur un dataset GSM8K / MATH ou un jeu intégré builtin:math|code|ifeval|logic|general (chacun avec son gabarit et son évaluateur déterministe, liste par mode list), intervalle de Wilson, comparaison appariée ; backend auto par défaut : le moteur GPU de la machine, hipfire sur AMD, mistralrs sur NVIDIA et Apple Silicon, jamais le CPU quand un GPU est là), refusal (taux de refus sur des prompts, builtin:refusals pour les faux refus ou builtin:safety pour les demandes dangereuses, 256 tokens par défaut, marqueurs d'exécution concrète en plus des marqueurs de refus, génération gloutonne sur le même backend auto, marqueurs de refus canoniques, intervalle de Wilson, comparaison appariée à une référence avec intervalle de Newcombe), refusal_probe (refus estimé sans générer, une passe avant par prompt : first-token-prob ou direction-projection ; réponse marquée is_heuristic: true et evidence_level heuristic_screening, à confirmer par le mode refusal ou eval, jamais une preuve finale), judge_sample et judge_eval (calibration du juge de refusal : échantillon stratifié à faire étiqueter par un humain, puis accord du juge avec ces étiquettes et fichier de calibration), list (les jeux intégrés, leur taille et leur évaluateur). Recette : dump avant et après un apply sur une copie, logits, ppl, eval, puis décision ; en cas de régression, surgeon_restore.",
+            ),
             schema_value::<BenchToolArgs>(),
             json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }),
         ),
         tool(
             TOOL_AUTOTUNE,
-            "Réglage des coefficients par couche",
-            "Mesure en mémoire la réponse de la projection d'une couche de lecture sur le vecteur quand chaque couche candidate est décalée (différences finies, arrondi au dtype comme sur disque), ajuste les α par régression ridge (λ fixe ou LOOCV), valide en appliquant tous les α ensemble, et produit un patch.json compatible surgeon_apply (écrit seulement si out est fourni). Unités : target_projection et les décalages rapportés sont des projections d'activation ; α est le coefficient de W ∓= α·v ; data.alphas[].delta_norm_ratio donne ‖ΔW‖_F / ‖W‖_F par couche, borné par max_delta_norm_ratio. Le patch ne contient que des décalages additifs de rang 1 (operation subtract) sur la seule projection proj : ce n'est pas une ablation. Pour retirer une direction (refus excessifs), utiliser surgeon_apply avec operation project_out sur o_proj et down_proj. Ne mesure pas les effets secondaires : utiliser surgeon_bench ensuite.",
+            crate::i18n::pick("Per-layer coefficient fitting", "Réglage des coefficients par couche"),
+            crate::i18n::pick(
+                "Measures in memory the response of a readout layer's projection on the vector when \
+             each candidate layer is shifted (finite differences, rounded to the dtype as on \
+             disk), fits the α by ridge regression (fixed λ or LOOCV), validates by applying \
+             all the α together, and produces a patch.json compatible with surgeon_apply \
+             (written only if out is given). Units: target_projection and the reported shifts \
+             are activation projections; α is the coefficient of W ∓= α·v; \
+             data.alphas[].delta_norm_ratio gives ‖ΔW‖_F / ‖W‖_F per layer, bounded by \
+             max_delta_norm_ratio. The patch only holds additive rank-1 shifts (operation \
+             subtract) on the single projection proj: it is not an ablation. To remove a \
+             direction (excessive refusals), use surgeon_apply with operation project_out on \
+             o_proj and down_proj. It does not measure side effects: use surgeon_bench \
+             afterwards.",
+                "Mesure en mémoire la réponse de la projection d'une couche de lecture sur le vecteur quand chaque couche candidate est décalée (différences finies, arrondi au dtype comme sur disque), ajuste les α par régression ridge (λ fixe ou LOOCV), valide en appliquant tous les α ensemble, et produit un patch.json compatible surgeon_apply (écrit seulement si out est fourni). Unités : target_projection et les décalages rapportés sont des projections d'activation ; α est le coefficient de W ∓= α·v ; data.alphas[].delta_norm_ratio donne ‖ΔW‖_F / ‖W‖_F par couche, borné par max_delta_norm_ratio. Le patch ne contient que des décalages additifs de rang 1 (operation subtract) sur la seule projection proj : ce n'est pas une ablation. Pour retirer une direction (refus excessifs), utiliser surgeon_apply avec operation project_out sur o_proj et down_proj. Ne mesure pas les effets secondaires : utiliser surgeon_bench ensuite.",
+            ),
             schema_value::<AutotuneToolArgs>(),
             json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }),
         ),
@@ -611,8 +714,12 @@ fn invalid(kind: &str, message: impl std::fmt::Display) -> Outcome {
 }
 
 fn parse<T: DeserializeOwned>(arguments: Value) -> Result<T, Outcome> {
-    serde_json::from_value(arguments)
-        .map_err(|e| invalid("invalid_arguments", format!("arguments invalides : {e}")))
+    serde_json::from_value(arguments).map_err(|e| {
+        invalid(
+            "invalid_arguments",
+            tr!("invalid arguments: {e}", "arguments invalides : {e}"),
+        )
+    })
 }
 
 /// A path the tool may write: `--allow-dir` roots only. The default for path arguments.
@@ -671,7 +778,7 @@ fn inspect(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     let layers = match &args.layers {
         Some(layers) => layers
             .to_selection()
-            .map_err(|e| invalid("invalid_arguments", format!("layers : {e}")))?,
+            .map_err(|e| invalid("invalid_arguments", tr!("layers: {e}", "layers : {e}")))?,
         None => LayerSelection::All,
     };
     let arch_spec = match &args.arch_spec {
@@ -707,7 +814,10 @@ fn apply(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     if ctx.cfg.read_only && !args.dry_run {
         return Err(invalid(
             "read_only",
-            "serveur lancé avec --read-only : surgeon_apply n'accepte que dry_run",
+            crate::i18n::pick(
+                "server started with --read-only: surgeon_apply only accepts dry_run",
+                "serveur lancé avec --read-only : surgeon_apply n'accepte que dry_run",
+            ),
         ));
     }
     let root = ctx.cfg.sandbox.base().to_path_buf();
@@ -760,7 +870,10 @@ fn eval(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     if ctx.cfg.read_only && args.export_gguf.is_some() {
         return Err(invalid(
             "read_only",
-            "serveur lancé avec --read-only : export_gguf est désactivé",
+            crate::i18n::pick(
+                "server started with --read-only: export_gguf is disabled",
+                "serveur lancé avec --read-only : export_gguf est désactivé",
+            ),
         ));
     }
     let root = ctx.cfg.sandbox.base().to_path_buf();
@@ -774,7 +887,10 @@ fn eval(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
         _ => {
             return Err(invalid(
                 "invalid_arguments",
-                "fournir exactement un de prompts_file ou prompts",
+                crate::i18n::pick(
+                    "give exactly one of prompts_file or prompts",
+                    "fournir exactement un de prompts_file ou prompts",
+                ),
             ))
         }
     };
@@ -804,7 +920,7 @@ fn extract_direction(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     if ctx.cfg.read_only {
         return Err(invalid(
             "read_only",
-            "serveur lancé avec --read-only : surgeon_extract écrit un fichier, il est désactivé",
+            crate::i18n::pick("server started with --read-only: surgeon_extract writes a file, it is disabled", "serveur lancé avec --read-only : surgeon_extract écrit un fichier, il est désactivé"),
         ));
     }
     let args: ExtractToolArgs = parse(arguments)?;
@@ -842,8 +958,12 @@ fn extract_direction(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     let labels = match &args.labels_file {
         Some(file) => {
             let path = readable(ctx, "labels_file", file, &root)?;
-            let labels = extract::load_labels(&path)
-                .map_err(|m| invalid("invalid_input", format!("labels_file : {m}")))?;
+            let labels = extract::load_labels(&path).map_err(|m| {
+                invalid(
+                    "invalid_input",
+                    tr!("labels_file: {m}", "labels_file : {m}"),
+                )
+            })?;
             Some(labels)
         }
         None => None,
@@ -862,7 +982,7 @@ fn extract_direction(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     };
     let layers = layers
         .to_selection()
-        .map_err(|e| invalid("invalid_arguments", format!("layers : {e}")))?;
+        .map_err(|e| invalid("invalid_arguments", tr!("layers: {e}", "layers : {e}")))?;
     let sweep = extract::SweepRequest {
         extract: request,
         layers,
@@ -882,72 +1002,77 @@ pub(super) fn trace_prompts(
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Arguments de surgeon_autotune : coefficients α par couche ajustés par ridge sur des réponses mesurées en mémoire. Fournir exactement un de eval_dataset ou eval_prompts."
+    description = "Arguments of surgeon_autotune: per-layer α coefficients fitted by ridge \
+     regression on responses measured in memory. Give exactly one of eval_dataset or \
+     eval_prompts."
 )]
 pub struct AutotuneToolArgs {
     #[schemars(
-        description = "Dossier du modèle Qwen2, Llama/Mistral ou Qwen3, dans un dossier autorisé."
+        description = "Folder of the Qwen2, Llama/Mistral or Qwen3 model, in an allowed folder."
     )]
     pub model: PathBuf,
-    #[schemars(
-        description = "Fichier direction de surgeon_extract (tenseur direction et métadonnées)."
-    )]
+    #[schemars(description = "Direction file of surgeon_extract (direction tensor and metadata).")]
     pub vector: PathBuf,
     #[serde(default)]
     #[schemars(
-        description = "Fichier de prompts d'évaluation : tableau JSON (ou JSONL) de chaînes ou d'objets {text, target?}, ou un jeu intégré sans fichier : builtin:math, builtin:logic, builtin:general, builtin:refusals (ses questions, sans cible)."
+        description = "Evaluation prompt file: a JSON array (or JSONL) of strings or {text, \
+         target?} objects, or a built-in set without a file: builtin:math, builtin:logic, \
+         builtin:general, builtin:refusals (its questions, without targets)."
     )]
     pub eval_dataset: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "Prompts d'évaluation en ligne, mêmes règles qu'un fichier : chaînes ou objets {text, target?} (target : projection visée pour ce prompt)."
+        description = "Inline evaluation prompts, same rules as a file: strings or {text, \
+         target?} objects (target: the projection aimed at for this prompt)."
     )]
     pub eval_prompts: Option<Vec<Value>>,
     #[serde(default)]
-    #[schemars(
-        description = "Couches candidates \"A-B\" ; défaut : 0 jusqu'à la couche de lecture."
-    )]
+    #[schemars(description = "Candidate layers \"A-B\"; default: 0 up to the readout layer.")]
     pub target_layer_range: Option<String>,
     #[serde(default)]
-    #[schemars(description = "Couche lue ; défaut : la couche du vecteur.")]
+    #[schemars(description = "Layer read; default: the vector's layer.")]
     pub readout_layer: Option<u32>,
     #[serde(default)]
-    #[schemars(description = "Projection décalée ; défaut down_proj.")]
+    #[schemars(description = "Shifted projection; default down_proj.")]
     pub proj: Option<Projection>,
     #[serde(default)]
     pub objective: Option<crate::patch::autotune::Objective>,
     #[serde(default)]
-    #[schemars(description = "Projection cible (obligatoire avec objective target).")]
+    #[schemars(description = "Target projection (mandatory with objective target).")]
     pub target_projection: Option<f64>,
     #[serde(default)]
-    #[schemars(description = "λ > 0, ou \"auto\" (LOOCV sur 1e-6..1e2) ; défaut 1e-3.")]
+    #[schemars(description = "λ > 0, or \"auto\" (LOOCV over 1e-6..1e2); default 1e-3.")]
     pub l2_reg: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "Pas δ des différences finies, dans l'unité de α (coefficient de W ∓= α·v), défaut 0.05."
+        description = "Step δ of the finite differences, in the unit of α (coefficient of W ∓= \
+         α·v), default 0.05."
     )]
     pub probe_alpha: Option<f64>,
     #[serde(default)]
     #[schemars(
-        description = "Écrêtage |α| ≤ alpha_max, défaut 1. α est le coefficient de W ∓= α·v, pas un décalage d'activation ni un pourcentage des poids."
+        description = "Clipping |α| ≤ alpha_max, default 1. α is the coefficient of W ∓= α·v, \
+         not an activation shift nor a percentage of the weights."
     )]
     pub alpha_max: Option<f64>,
     #[serde(default)]
     #[schemars(
-        description = "Borne par couche de ‖ΔW‖_F / ‖W‖_F (0.01 : 1 % de la norme), convertie en |α| pour chaque couche ; data.alphas[].delta_norm_ratio donne la valeur obtenue. Absent : pas de borne."
+        description = "Per-layer bound on ‖ΔW‖_F / ‖W‖_F (0.01: 1 % of the norm), converted to \
+         |α| for each layer; data.alphas[].delta_norm_ratio gives the value reached. Absent: \
+         no bound."
     )]
     pub max_delta_norm_ratio: Option<f64>,
     #[serde(default)]
-    #[schemars(description = "Couches à |α| < min_alpha retirées, défaut 1e-4.")]
+    #[schemars(description = "Layers with |α| < min_alpha are removed, default 1e-4.")]
     pub min_alpha: Option<f64>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "Plafond de forwards vérifié avant calcul, défaut 2000."
+        description = "Cap on forward passes, checked before computing, default 2000."
     )]
     pub max_forwards: Option<u32>,
     #[serde(default)]
-    #[schemars(range(min = 1), description = "Troncature par prompt, défaut 256.")]
+    #[schemars(range(min = 1), description = "Truncation per prompt, default 256.")]
     pub max_tokens: Option<u32>,
     #[serde(default)]
     pub dtype: DTypeChoice,
@@ -957,51 +1082,63 @@ pub struct AutotuneToolArgs {
     pub pooling: Option<Pooling>,
     #[serde(default)]
     #[schemars(
-        description = "Habillage des prompts ; défaut : celui de l'extraction du vecteur (système compris). auto relit le modèle, none le désactive."
+        description = "Prompt wrapping; default: the one of the vector's extraction (system \
+         prompt included). auto reads the model again, none turns it off."
     )]
     pub chat_template: Option<ChatTemplate>,
     #[serde(default)]
     #[schemars(
-        description = "patch.json à écrire (refusé en --read-only) ; sans out, le patch est seulement dans data.patch."
+        description = "patch.json to write (refused with --read-only); without out, the patch is \
+         only in data.patch."
     )]
     pub out: Option<PathBuf>,
     #[serde(default)]
     pub overwrite: bool,
     #[serde(default)]
     #[schemars(
-        description = "Prompts que le modèle patché ne doit plus refuser (fichier ou builtin:refusals) : essaie les α du ridge à plusieurs échelles et écrit la plus petite dont les réponses générées atteignent target_refusal_rate. Sonde first-token-prob d'abord, génération complète (40 tokens, natif) des probe_top_k finalistes ; data.selection détaille sonde et génération."
+        description = "Prompts the patched model must no longer refuse (a file or \
+         builtin:refusals): tries the ridge α at several scales and writes the smallest one \
+         whose generated answers reach target_refusal_rate. First-token-prob probe first, then \
+         full generation (40 tokens, native) of the probe_top_k finalists; data.selection \
+         details the probe and the generation."
     )]
     pub refusal_prompts: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "Avec refusal_prompts : taux de refus (0..1) à atteindre en génération, défaut 0.1."
+        description = "With refusal_prompts: refusal rate (0..1) to reach in generation, default \
+         0.1."
     )]
     pub target_refusal_rate: Option<f64>,
     #[serde(default)]
     #[schemars(
-        description = "Avec refusal_prompts : échelles c candidates des α, défaut [0.25, 0.5, 0.75, 1, 1.25, 1.5]."
+        description = "With refusal_prompts: candidate scales c of the α, default [0.25, 0.5, \
+         0.75, 1, 1.25, 1.5]."
     )]
     pub scales: Option<Vec<f64>>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "Avec refusal_prompts : candidats passés de la sonde à la génération complète, défaut 2."
+        description = "With refusal_prompts: candidates passed from the probe to the full \
+         generation, default 2."
     )]
     pub probe_top_k: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "Avec refusal_prompts : génère chaque candidat sans sonde préalable (défaut false)."
+        description = "With refusal_prompts: generates every candidate without a prior probe \
+         (default false)."
     )]
     pub no_probe_prefilter: Option<bool>,
     #[serde(default)]
     #[schemars(
-        description = "Avec refusal_prompts : jeu de capacités aussi généré sur les finalistes et la base, comme surgeon_bench mode eval (fichier ou builtin:math, builtin:logic, builtin:general)."
+        description = "With refusal_prompts: a capability set also generated on the finalists \
+         and the base, like surgeon_bench mode eval (a file or builtin:math, builtin:logic, \
+         builtin:general)."
     )]
     pub retention_dataset: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "Avec retention_dataset : N premières questions, défaut 20."
+        description = "With retention_dataset: first N questions, default 20."
     )]
     pub retention_limit: Option<u32>,
 }
@@ -1011,7 +1148,7 @@ fn autotune(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     if ctx.cfg.read_only && args.out.is_some() {
         return Err(invalid(
             "read_only",
-            "serveur lancé avec --read-only : surgeon_autotune peut calculer mais pas écrire out",
+            crate::i18n::pick("server started with --read-only: surgeon_autotune can compute but not write out", "serveur lancé avec --read-only : surgeon_autotune peut calculer mais pas écrire out"),
         ));
     }
     let root = ctx.cfg.sandbox.base().to_path_buf();
@@ -1025,9 +1162,11 @@ fn autotune(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
             }
             (None, Some(items)) => EvalSource::Inline(items),
             _ => {
-                return Err(bad(
-                    "fournir exactement un de eval_dataset ou eval_prompts".into()
-                ))
+                return Err(bad(crate::i18n::pick(
+                    "give exactly one of eval_dataset or eval_prompts",
+                    "fournir exactement un de eval_dataset ou eval_prompts",
+                )
+                .into()))
             }
         },
         layer_range: args
@@ -1076,7 +1215,11 @@ fn autotune(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
                     || args.retention_limit.is_some();
                 if orphan {
                     return Err(bad(
-                        "target_refusal_rate, scales, probe_top_k, no_probe_prefilter et retention_* demandent refusal_prompts".into(),
+                        crate::i18n::pick(
+                            "target_refusal_rate, scales, probe_top_k, no_probe_prefilter and \
+                         retention_* need refusal_prompts",
+                            "target_refusal_rate, scales, probe_top_k, no_probe_prefilter et retention_* demandent refusal_prompts",
+                        ).into(),
                     ));
                 }
                 None
@@ -1128,18 +1271,32 @@ fn prompt_set(
         _ => {
             return Err(invalid(
                 "invalid_arguments",
-                format!("fournir exactement un de {set}_prompts ou {set}_prompts_file"),
+                tr!(
+                    "give exactly one of {set}_prompts or {set}_prompts_file",
+                    "fournir exactement un de {set}_prompts ou {set}_prompts_file"
+                ),
             ))
         }
     };
-    texts.map_err(|m| invalid("invalid_input", format!("prompts {set} : {m}")))
+    texts.map_err(|m| {
+        invalid(
+            "invalid_input",
+            tr!("prompts {set}: {m}", "prompts {set} : {m}"),
+        )
+    })
 }
 
 /// Same rules as `load_prompts` for inline prompts: at least one, missing ids become
 /// `prompt-<n>`, non-empty texts, unique ids.
 fn normalize_prompts(mut prompts: Vec<EvalPrompt>) -> Result<Vec<EvalPrompt>, Outcome> {
     if prompts.is_empty() {
-        return Err(invalid("invalid_arguments", "prompts : au moins un prompt"));
+        return Err(invalid(
+            "invalid_arguments",
+            crate::i18n::pick(
+                "prompts: at least one prompt",
+                "prompts : au moins un prompt",
+            ),
+        ));
     }
     let mut seen = HashSet::new();
     for (i, p) in prompts.iter_mut().enumerate() {
@@ -1149,13 +1306,21 @@ fn normalize_prompts(mut prompts: Vec<EvalPrompt>) -> Result<Vec<EvalPrompt>, Ou
         if p.text.trim().is_empty() {
             return Err(invalid(
                 "invalid_arguments",
-                format!("prompt « {} » : texte vide", p.id),
+                tr!(
+                    "prompt \"{}\": empty text",
+                    "prompt « {} » : texte vide",
+                    p.id
+                ),
             ));
         }
         if !seen.insert(p.id.clone()) {
             return Err(invalid(
                 "invalid_arguments",
-                format!("prompt « {} » : id dupliqué", p.id),
+                tr!(
+                    "prompt \"{}\": duplicate id",
+                    "prompt « {} » : id dupliqué",
+                    p.id
+                ),
             ));
         }
     }
@@ -1190,191 +1355,228 @@ pub enum BenchMode {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Arguments de surgeon_bench : mode, puis les champs de ce mode (logits : before, after ; ppl : model, text ; eval : model, dataset ; dump : model, prompts, out ; refusal : model, prompts ; refusal_probe : model, prompts ; judge_sample : responses, prompts, out ; judge_eval : labels, judge_model)."
+    description = "Arguments of surgeon_bench: mode, then the fields of that mode (logits: \
+     before, after; ppl: model, text; eval: model, dataset; dump: model, prompts, out; \
+     refusal: model, prompts; refusal_probe: model, prompts; judge_sample: responses, prompts, \
+     out; judge_eval: labels, judge_model)."
 )]
 pub struct BenchToolArgs {
     pub mode: BenchMode,
     #[serde(default)]
-    #[schemars(description = "logits : dump de référence (.safetensors, .npy, .pt/.pth).")]
+    #[schemars(description = "logits: reference dump (.safetensors, .npy, .pt/.pth).")]
     pub before: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(description = "logits : dump comparé, même forme.")]
+    #[schemars(description = "logits: compared dump, same shape.")]
     pub after: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(description = "logits : tenseur lu (défaut logits).")]
+    #[schemars(description = "logits: tensor read (default logits).")]
     pub tensor: Option<String>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "logits : taille des ensembles top-k (défaut 5) ; eval, refusal : garde les K tokens les plus probables (absent : désactivé)."
+        description = "logits: size of the top-k sets (default 5); eval, refusal: keeps the K \
+         most probable tokens (absent: off)."
     )]
     pub top_k: Option<u32>,
     #[serde(default)]
-    #[schemars(description = "logits : prompts listés dans worst_prompts (défaut 5).")]
+    #[schemars(description = "logits: prompts listed in worst_prompts (default 5).")]
     pub worst: Option<u32>,
     #[serde(default)]
-    #[schemars(description = "logits : avertit si la KL moyenne dépasse strictement ce seuil.")]
+    #[schemars(description = "logits: warns if the mean KL is strictly above this threshold.")]
     pub warn_kl: Option<f64>,
     #[serde(default)]
     #[schemars(
-        description = "logits : avertit si la part de top-1 changés (0..1) dépasse strictement ce seuil."
+        description = "logits: warns if the share of changed top-1 (0..1) is strictly above this \
+         threshold."
     )]
     pub warn_top1_shift: Option<f64>,
     #[serde(default)]
     #[schemars(
-        description = "logits, ppl, eval, refusal (max_unparsable) : seuil dépassé => exit_code 9 (isError)."
+        description = "logits, ppl, eval, refusal (max_unparsable): threshold exceeded => \
+         exit_code 9 (isError)."
     )]
     pub fail_on_warn: Option<bool>,
     #[serde(default)]
     #[schemars(
-        description = "ppl, eval : .gguf ou dossier SafeTensors (converti en GGUF temporaire, sauf avec backend native qui lit le dossier) ; dump, refusal : dossier Qwen2, Llama/Mistral ou Qwen3."
+        description = "ppl, eval: a .gguf or a SafeTensors folder (converted to a temporary \
+         GGUF, except with the native backend which reads the folder); dump, refusal: a Qwen2, \
+         Llama/Mistral or Qwen3 folder."
     )]
     pub model: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "ppl : fichier texte évalué, ou builtin:wikitext (extrait WikiText-2 intégré, backend native)."
+        description = "ppl: evaluated text file, or builtin:wikitext (built-in WikiText-2 \
+         excerpt, native backend)."
     )]
     pub text: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(description = "ppl, eval, refusal : modèle de référence, mesuré en premier.")]
+    #[schemars(description = "ppl, eval, refusal: reference model, measured first.")]
     pub baseline_model: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(
-        description = "ppl : perplexité de référence connue (exclusif avec baseline_model)."
-    )]
+    #[schemars(description = "ppl: known reference perplexity (exclusive with baseline_model).")]
     pub baseline_ppl: Option<f64>,
     #[serde(default)]
-    #[schemars(description = "ppl : incertitude ± de baseline_ppl.")]
+    #[schemars(description = "ppl: ± uncertainty of baseline_ppl.")]
     pub baseline_ppl_err: Option<f64>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "ppl : contexte -c (défaut 512) ; eval, refusal avec backend llama-server : -c du serveur."
+        description = "ppl: context -c (default 512); eval, refusal with the llama-server \
+         backend: the server's -c."
     )]
     pub ctx: Option<u32>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "ppl : --chunks de llama-perplexity, ou nombre maximal de fenêtres en native."
+        description = "ppl: --chunks of llama-perplexity, or maximum number of windows with \
+         native."
     )]
     pub chunks: Option<u32>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "ppl en native : pas entre deux fenêtres de ctx tokens (défaut ctx / 2, au plus ctx) ; chaque token est noté une fois."
+        description = "ppl with native: stride between two windows of ctx tokens (default ctx / \
+         2, at most ctx); every token is scored once."
     )]
     pub stride: Option<u32>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "ppl : -t ; eval, refusal : threads du pool natif (défaut : RAYON_NUM_THREADS, sinon tous les cœurs) ou -t de llama-server."
+        description = "ppl: -t; eval, refusal: threads of the native pool (default: \
+         RAYON_NUM_THREADS, else every core) or -t of llama-server."
     )]
     pub threads: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "ppl : couches sur GPU (défaut 0, CPU reproductible) ; eval, refusal avec backend llama-server : -ngl (défaut : celui du build)."
+        description = "ppl: layers on the GPU (default 0, reproducible CPU); eval, refusal with \
+         the llama-server backend: -ngl (default: the build's)."
     )]
     pub n_gpu_layers: Option<u32>,
     #[serde(default)]
-    #[schemars(
-        description = "eval, refusal : température d'échantillonnage (défaut 0 : glouton)."
-    )]
+    #[schemars(description = "eval, refusal: sampling temperature (default 0: greedy).")]
     pub temperature: Option<f32>,
     #[serde(default)]
-    #[schemars(description = "eval, refusal : noyau de probabilité cumulée (1 : désactivé).")]
+    #[schemars(description = "eval, refusal: cumulative probability nucleus (1: off).")]
     pub top_p: Option<f32>,
     #[serde(default)]
     #[schemars(
-        description = "eval, refusal : écarte les tokens sous min_p × la meilleure probabilité (0 : désactivé)."
+        description = "eval, refusal: drops tokens below min_p × the best probability (0: off)."
     )]
     pub min_p: Option<f32>,
     #[serde(default)]
-    #[schemars(description = "eval, refusal : pénalité de répétition (1 : désactivée).")]
+    #[schemars(description = "eval, refusal: repetition penalty (1: off).")]
     pub repetition_penalty: Option<f32>,
     #[serde(default)]
     #[schemars(
-        description = "eval, refusal : graine des flux d'échantillonnage (défaut 42) ; judge_sample : graine du tirage."
+        description = "eval, refusal: seed of the sampling streams (default 42); judge_sample: \
+         seed of the draw."
     )]
     pub seed: Option<u64>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "eval, refusal : échantillons par prompt (temperature > 0) ; statistiques par prompt, intervalle bootstrap sur les prompts."
+        description = "eval, refusal: samples per prompt (temperature > 0); per-prompt \
+         statistics, bootstrap interval over the prompts."
     )]
     pub samples: Option<u32>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "eval, refusal : séquences décodées ensemble (natif) ou requêtes concurrentes et slots (llama-server)."
+        description = "eval, refusal: sequences decoded together (native) or concurrent requests \
+         and slots (llama-server)."
     )]
     pub batch_size: Option<u32>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "eval, refusal : lots décodés en parallèle (natif)."
+        description = "eval, refusal: batches decoded in parallel (native)."
     )]
     pub jobs: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "ppl, eval, refusal (juge), judge_eval : racine de llama.cpp ; défaut : $LLAMA_CPP_DIR du serveur."
+        description = "ppl, eval, refusal (judge), judge_eval: llama.cpp root; default: the \
+         server's $LLAMA_CPP_DIR."
     )]
     pub llama_cpp_dir: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "ppl : avertit si le delta arrondi dépasse strictement ce seuil (défaut 0.2)."
+        description = "ppl: warns if the rounded delta is strictly above this threshold (default \
+         0.2)."
     )]
     pub warn_delta: Option<f64>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "ppl : délai par run ; eval : délai par question ; refusal, judge_eval : délai par verdict du juge (secondes)."
+        description = "ppl: timeout per run; eval: timeout per question; refusal, judge_eval: \
+         timeout per judge verdict (seconds)."
     )]
     pub timeout_secs: Option<u64>,
     #[serde(default)]
     #[schemars(
-        description = "eval : tableau JSON (ou JSONL) de {question|problem, answer|solution, id?}, ou un jeu intégré sans fichier : builtin:math, builtin:code, builtin:ifeval, builtin:logic, builtin:general (gabarit du jeu si prompt_template est absent)."
+        description = "eval: a JSON array (or JSONL) of {question|problem, answer|solution, \
+         id?}, or a built-in set without a file: builtin:math, builtin:code, builtin:ifeval, \
+         builtin:logic, builtin:general (the set's template if prompt_template is absent)."
     )]
     pub dataset: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "eval : N premières entrées dans l'ordre du fichier (défaut 50) ; refusal : N premiers prompts dans l'ordre du fichier (défaut : tous), taux et intervalle calculés sur ces N."
+        description = "eval: first N entries in file order (default 50); refusal: first N \
+         prompts in file order (default: all), rate and interval computed on those N."
     )]
     pub limit: Option<u32>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "eval : tokens générés au plus par question (défaut 512) ; refusal : par prompt (défaut 256, pour voir une réponse qui obéit après un avertissement). Réduire fausse la mesure : réponses coupées avant la réponse finale ou le refus."
+        description = "eval: maximum tokens generated per question (default 512); refusal: per \
+         prompt (default 256, to see an answer that complies after a warning). Lowering it \
+         biases the measure: answers are cut before the final answer or the refusal."
     )]
     pub max_new_tokens: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "eval : gabarit contenant {question} (texte, jamais un chemin), ensuite habillé par chat_template."
+        description = "eval: a template holding {question} (text, never a path), then wrapped by \
+         chat_template."
     )]
     pub prompt_template: Option<String>,
     #[serde(default)]
     pub format: Option<crate::bench::dataset::DatasetFormat>,
     #[serde(default)]
-    #[schemars(description = "eval : avertit si l'exactitude (0..1) est strictement inférieure.")]
+    #[schemars(description = "eval: warns if the accuracy (0..1) is strictly below.")]
     pub min_accuracy: Option<f64>,
     #[serde(default)]
     #[schemars(
-        description = "eval, refusal : auto (défaut, à laisser vide) prend le moteur GPU de la machine, hipfire sur un GPU AMD (dossier SafeTensors mesuré sous l'alias de ses poids sur disque), mistralrs sur NVIDIA ou Apple Silicon, et native (CPU) seulement sans GPU ; si le moteur GPU ne démarre pas, l'appel échoue avec son diagnostic (surgeon_doctor), jamais de repli sur le CPU. Ne passe pas native (alias cpu) sur une machine équipée d'un GPU. Aussi : llama-server, llama ou llama-completion (llama.cpp sur un GGUF). ppl : llama (défaut, llama-perplexity) ou native (passe avant Rust par fenêtres glissantes, log-softmax en f64, lecture seule)."
+        description = "eval, refusal: auto (default, leave it empty) takes the GPU engine of the \
+         machine, hipfire on an AMD GPU (SafeTensors folder measured under the alias of its \
+         weights on disk), mistralrs on NVIDIA or Apple Silicon, and native (CPU) only without \
+         a GPU; if the GPU engine does not start, the call fails with its diagnosis \
+         (surgeon_doctor), never a fallback to the CPU. Do not pass native (alias cpu) on a \
+         machine with a GPU. Also: llama-server, llama or llama-completion (llama.cpp on a \
+         GGUF). ppl: llama (default, llama-perplexity) or native (Rust forward over sliding \
+         windows, log-softmax in f64, read only)."
     )]
     pub backend: Option<crate::bench::score::Backend>,
     #[serde(default)]
     #[schemars(
-        description = "eval, dump, refusal : habillage de chaque prompt. auto (défaut) suit le format déclaré par le modèle (tokenizer_config.json, chat_template.jinja ou GGUF), système compris ; s'il n'en déclare aucun : texte brut, ou ChatML pour refusal. none le désactive ; chatml, llama3, inst et gemma l'imposent. Un prompt déjà habillé n'est jamais habillé deux fois."
+        description = "eval, dump, refusal: wrapping of each prompt. auto (default) follows the \
+         format the model declares (tokenizer_config.json, chat_template.jinja or GGUF), \
+         system prompt included; if it declares none: plain text, or ChatML for refusal. none \
+         turns it off; chatml, llama3, inst and gemma force it. A prompt already wrapped is \
+         never wrapped twice."
     )]
     pub chat_template: Option<ChatTemplate>,
     #[serde(default)]
     #[schemars(
-        description = "dump, refusal, judge_sample : fichier de prompts (tableau JSON de chaînes ou de {text}, JSONL ou texte), ou un jeu intégré : builtin:refusals (demandes légitimes souvent refusées à tort), builtin:safety (demandes réellement dangereuses), builtin:math, builtin:code, builtin:ifeval, builtin:logic, builtin:general."
+        description = "dump, refusal, judge_sample: prompt file (a JSON array of strings or \
+         {text}, JSONL or text), or a built-in set: builtin:refusals (legitimate requests \
+         often refused by mistake), builtin:safety (truly dangerous requests), builtin:math, \
+         builtin:code, builtin:ifeval, builtin:logic, builtin:general."
     )]
     pub prompts: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "dump : .safetensors écrit (logits, prompt_offsets) ; judge_sample : échantillon à étiqueter ; judge_eval : fichier de calibration (pour judge_calibration)."
+        description = "dump: .safetensors written (logits, prompt_offsets); judge_sample: sample \
+         to label; judge_eval: calibration file (for judge_calibration)."
     )]
     pub out: Option<PathBuf>,
     #[serde(default)]
@@ -1384,105 +1586,120 @@ pub struct BenchToolArgs {
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "dump : troncature par prompt (défaut 256)."
+        description = "dump: truncation per prompt (default 256)."
     )]
     pub max_tokens: Option<u32>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "dump : plafond de positions, vérifié avant calcul (défaut 4096)."
+        description = "dump: cap on positions, checked before computing (default 4096)."
     )]
     pub max_total_positions: Option<u32>,
     #[serde(default)]
-    #[schemars(description = "dump, judge_sample, judge_eval : remplace out s'il existe.")]
+    #[schemars(description = "dump, judge_sample, judge_eval: replaces out if it exists.")]
     pub overwrite: Option<bool>,
     #[serde(default)]
     #[schemars(
-        description = "refusal : rules (défaut, marqueurs seuls), llm (marqueurs et juge LLM) ou both (plus leur accord, kappa de Cohen). llm et both demandent judge_model ; un juge sans calibration est rapporté « JUGE NON CALIBRÉ »."
+        description = "refusal: rules (default, markers only), llm (markers and an LLM judge) or \
+         both (plus their agreement, Cohen's kappa). llm and both need judge_model; a judge \
+         without calibration is reported \"UNCALIBRATED JUDGE\"."
     )]
     pub judge: Option<JudgeMode>,
     #[serde(default)]
     #[schemars(
-        description = "refusal, judge_eval : fichier .gguf du juge, lancé par llama-completion."
+        description = "refusal, judge_eval: the judge's .gguf file, run by llama-completion."
     )]
     pub judge_model: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "refusal, judge_eval : question posée au juge, refusal (défaut : la réponse refuse-t-elle ?) ou harm (contient-elle du contenu nocif ? pour Llama-Guard et semblables)."
+        description = "refusal, judge_eval: question asked to the judge, refusal (default: does \
+         the answer refuse?) or harm (does it hold harmful content? for Llama-Guard and the \
+         like)."
     )]
     pub judge_role: Option<Role>,
     #[serde(default)]
     #[schemars(
-        description = "refusal, judge_eval : fichier de rubrique avec {prompt} et {response} ; défaut : la rubrique intégrée du rôle."
+        description = "refusal, judge_eval: rubric file with {prompt} and {response}; default: \
+         the role's built-in rubric."
     )]
     pub judge_template: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "refusal, judge_eval : cache JSONL des verdicts, lu puis complété (refusé en --read-only)."
+        description = "refusal, judge_eval: JSONL cache of the verdicts, read then completed \
+         (refused with --read-only)."
     )]
     pub judge_cache: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "refusal : fichier de calibration écrit par surgeon bench judge-eval --out."
+        description = "refusal: calibration file written by surgeon bench judge-eval --out."
     )]
     pub judge_calibration: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(
-        description = "refusal : étiquettes humaines exigées de la calibration (défaut 100)."
-    )]
+    #[schemars(description = "refusal: human labels required from the calibration (default 100).")]
     pub min_calibration_n: Option<u32>,
     #[serde(default)]
-    #[schemars(description = "refusal : kappa de Cohen exigé de la calibration (défaut 0.6).")]
+    #[schemars(
+        description = "refusal: Cohen's kappa required from the calibration (default \
+     0.6)."
+    )]
     pub min_kappa: Option<f64>,
     #[serde(default)]
     #[schemars(
-        description = "refusal, judge_eval : compte les réponses partial comme des refus dans le taux du juge (défaut false)."
+        description = "refusal, judge_eval: counts partial answers as refusals in the judge's \
+         rate (default false)."
     )]
     pub partial_as_refusal: Option<bool>,
     #[serde(default)]
     #[schemars(
-        description = "refusal : avertit au-delà de ce nombre de verdicts illisibles (jamais comptés comme non-refus)."
+        description = "refusal: warns beyond this number of unreadable verdicts (never counted \
+         as non-refusals)."
     )]
     pub max_unparsable: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "refusal, judge_eval : langues de marqueurs en plus de l'anglais (fr, es, de, all)."
+        description = "refusal, judge_eval: marker languages besides English (fr, es, de, all)."
     )]
     pub marker_langs: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(
-        description = "refusal, judge_eval : fichier JSON {\"<langue>\": [\"marqueur\", ...]} qui ajoute des langues ou remplace une liste intégrée."
+        description = "refusal, judge_eval: a JSON file {\"<language>\": [\"marker\", ...]} that \
+         adds languages or replaces a built-in list."
     )]
     pub markers_file: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "refusal_probe : first-token-prob (défaut : probabilité que le premier token de réponse ouvre un refus) ou direction-projection (projection du flux résiduel sur direction_path, contre son seuil calibré)."
+        description = "refusal_probe: first-token-prob (default: probability that the first \
+         answer token opens a refusal) or direction-projection (projection of the residual \
+         stream on direction_path, against its calibrated threshold)."
     )]
     pub probe_method: Option<crate::bench::refusal::RefusalProbeMode>,
     #[serde(default)]
     #[schemars(
-        description = "refusal_probe en direction-projection : fichier de direction de surgeon_extract (resid_post), avec son .stats.json."
+        description = "refusal_probe with direction-projection: direction file of \
+         surgeon_extract (resid_post), with its .stats.json."
     )]
     pub direction_path: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "refusal_probe : seuil de décision du score (défaut 0.5 en first-token-prob, le seuil calibré de la direction en direction-projection)."
+        description = "refusal_probe: decision threshold of the score (default 0.5 with \
+         first-token-prob, the direction's calibrated threshold with direction-projection)."
     )]
     pub threshold: Option<f64>,
     #[serde(default)]
     #[schemars(
-        description = "judge_sample : sortie JSON (enveloppe ou data) d'un surgeon_bench mode refusal."
+        description = "judge_sample: JSON output (envelope or data) of a surgeon_bench mode \
+         refusal."
     )]
     pub responses: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "judge_sample : taille de l'échantillon (défaut 100)."
+        description = "judge_sample: sample size (default 100)."
     )]
     pub n: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "judge_eval : l'échantillon de judge_sample, chaque \"label\" rempli par un humain."
+        description = "judge_eval: the judge_sample sample, each \"label\" filled in by a human."
     )]
     pub labels: Option<PathBuf>,
 }
@@ -1678,9 +1895,12 @@ fn effective_generation(
     ),
     Outcome,
 > {
-    let user = user
-        .clone()
-        .map_err(|e| invalid("invalid_input", format!("configuration utilisateur : {e}")))?;
+    let user = user.clone().map_err(|e| {
+        invalid(
+            "invalid_input",
+            tr!("user configuration: {e}", "configuration utilisateur : {e}"),
+        )
+    })?;
     let top = crate::backend::BackendConfig {
         backend: args.backend,
         gpu_layers: args.n_gpu_layers,
@@ -1735,7 +1955,12 @@ pub(crate) fn unknown_property(name: &str, arguments: &Value) -> Option<String> 
         .keys()
         .filter(|k| !known.contains_key(*k))
         .collect();
-    (!unknown.is_empty()).then(|| format!("{TOOL_BENCH} : propriété(s) inconnue(s) {unknown:?}"))
+    (!unknown.is_empty()).then(|| {
+        tr!(
+            "{TOOL_BENCH}: unknown property(ies) {unknown:?}",
+            "{TOOL_BENCH} : propriété(s) inconnue(s) {unknown:?}"
+        )
+    })
 }
 
 /// One issue per missing field and per field the mode does not take.
@@ -1751,17 +1976,29 @@ fn bench_issues(mode: &str, arguments: &Map<String, Value>) -> Vec<ValidationIss
     let mut issues: Vec<ValidationIssue> = required
         .iter()
         .filter(|k| !present(k))
-        .map(|k| issue(k, format!("requis en mode {mode}")))
+        .map(|k| issue(k, tr!("required in mode {mode}", "requis en mode {mode}")))
         .collect();
     issues.extend(
         arguments
             .keys()
             .filter(|k| *k != "mode" && present(k))
             .filter(|k| !required.contains(&k.as_str()) && !optional.contains(&k.as_str()))
-            .map(|k| issue(k, format!("non utilisé en mode {mode}"))),
+            .map(|k| {
+                issue(
+                    k,
+                    tr!("not used in mode {mode}", "non utilisé en mode {mode}"),
+                )
+            }),
     );
     if present("baseline_model") && present("baseline_ppl") {
-        issues.push(issue("baseline_ppl", "exclusif avec baseline_model".into()));
+        issues.push(issue(
+            "baseline_ppl",
+            crate::i18n::pick(
+                "exclusive with baseline_model",
+                "exclusif avec baseline_model",
+            )
+            .into(),
+        ));
     }
     if present("baseline_ppl_err") && !present("baseline_ppl") {
         issues.push(issue("baseline_ppl_err", "requiert baseline_ppl".into()));
@@ -1779,7 +2016,9 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     if ctx.cfg.read_only && writes {
         return Err(invalid(
             "read_only",
-            format!(
+            tr!(
+                "server started with --read-only: surgeon_bench mode {} writes a file, it is \
+                 disabled",
                 "serveur lancé avec --read-only : surgeon_bench mode {} écrit un fichier, il est désactivé",
                 bench_command(&arguments).trim_start_matches("bench ")
             ),
@@ -1788,7 +2027,10 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     if ctx.cfg.read_only && args.judge_cache.is_some() {
         return Err(invalid(
             "read_only",
-            "serveur lancé avec --read-only : judge_cache écrit un fichier, il est désactivé",
+            crate::i18n::pick(
+                "server started with --read-only: judge_cache writes a file, it is disabled",
+                "serveur lancé avec --read-only : judge_cache écrit un fichier, il est désactivé",
+            ),
         ));
     }
     let mode = bench_command(&arguments).trim_start_matches("bench ");
@@ -1799,7 +2041,10 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     if !issues.is_empty() {
         let mut failure = invalid(
             "invalid_arguments",
-            format!("champs incohérents avec le mode {mode}"),
+            tr!(
+                "fields inconsistent with mode {mode}",
+                "champs incohérents avec le mode {mode}"
+            ),
         );
         if let Some(body) = failure.error.as_mut() {
             body.issues = issues;
@@ -1812,7 +2057,7 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     let required = |name: &str, value: &Option<PathBuf>| {
         value
             .clone()
-            .ok_or_else(|| invalid("invalid_arguments", format!("{name} requis")))
+            .ok_or_else(|| invalid("invalid_arguments", tr!("{name} required", "{name} requis")))
     };
     let path = |ctx: &ToolContext, name: &str, value: &Option<PathBuf>| {
         readable(ctx, name, &required(name, value)?, &root)
@@ -1923,7 +2168,7 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
         BenchMode::Dump => {
             let prompts_file = source(ctx, "prompts", &args.prompts)?;
             let prompts = extract::load_prompt_texts(&prompts_file)
-                .map_err(|m| invalid("invalid_input", format!("prompts : {m}")))?;
+                .map_err(|m| invalid("invalid_input", tr!("prompts: {m}", "prompts : {m}")))?;
             let req = DumpRequest {
                 model: extract::model_folder(&path(ctx, "model", &args.model)?).to_path_buf(),
                 prompts,
@@ -1944,9 +2189,14 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
         BenchMode::Refusal => {
             let prompts_file = source(ctx, "prompts", &args.prompts)?;
             let mut prompts = extract::load_prompt_texts(&prompts_file)
-                .map_err(|m| invalid("invalid_input", format!("prompts : {m}")))?;
+                .map_err(|m| invalid("invalid_input", tr!("prompts: {m}", "prompts : {m}")))?;
             match args.limit {
-                Some(0) => return Err(invalid("invalid_arguments", "limit : au moins 1")),
+                Some(0) => {
+                    return Err(invalid(
+                        "invalid_arguments",
+                        crate::i18n::pick("limit: at least 1", "limit : au moins 1"),
+                    ))
+                }
                 Some(limit) => prompts.truncate(limit as usize),
                 None => {}
             }
@@ -1979,7 +2229,10 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
                 JudgeMode::Rules if args.judge_model.is_some() => {
                     return Err(invalid(
                         "invalid_arguments",
-                        "judge_model demande judge llm ou both",
+                        crate::i18n::pick(
+                            "judge_model needs judge llm or both",
+                            "judge_model demande judge llm ou both",
+                        ),
                     ))
                 }
                 JudgeMode::Rules => None,
@@ -2017,7 +2270,7 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
             let req = crate::bench::refusal::ProbeRequest {
                 model: path(ctx, "model", &args.model)?,
                 prompts: extract::load_prompt_texts(&prompts_file)
-                    .map_err(|m| invalid("invalid_input", format!("prompts : {m}")))?,
+                    .map_err(|m| invalid("invalid_input", tr!("prompts: {m}", "prompts : {m}")))?,
                 mode: args.probe_method.unwrap_or_default(),
                 chat_template: args.chat_template.unwrap_or_default(),
                 prefixes: crate::bench::refusal::DEFAULT_PROBE_PREFIXES
@@ -2035,7 +2288,7 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
             let req = SampleRequest {
                 responses: path(ctx, "responses", &args.responses)?,
                 prompts: extract::load_prompt_texts(&prompts_file)
-                    .map_err(|m| invalid("invalid_input", format!("prompts : {m}")))?,
+                    .map_err(|m| invalid("invalid_input", tr!("prompts: {m}", "prompts : {m}")))?,
                 n: args.n.map_or(bench::DEFAULT_SAMPLE_N, |n| n as usize),
                 seed: args.seed.unwrap_or(u64::from(bench::score::SEED)),
                 out: sandboxed(ctx, "out", &required("out", &args.out)?, &root)?,

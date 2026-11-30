@@ -35,21 +35,24 @@ pub enum WorkspaceAction {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Arguments de surgeon_workspace : action init, le modèle d'origine, un nom facultatif, force pour remplacer un manifeste existant."
+    description = "Arguments of surgeon_workspace: action init, the original model, an optional \
+     name, force to replace an existing manifest."
 )]
 pub struct WorkspaceToolArgs {
     pub action: WorkspaceAction,
     #[schemars(
-        description = "Modèle d'origine, lu seulement : dossier SafeTensors (config.json, *.safetensors) ou fichier .safetensors / .gguf, dans un dossier autorisé (--allow-read)."
+        description = "Original model, only read: a SafeTensors folder (config.json, \
+         *.safetensors) or a .safetensors / .gguf file, in an allowed folder (--allow-read)."
     )]
     pub model: PathBuf,
     #[serde(default)]
     #[schemars(
-        description = "Nom du projet affiché par le studio (64 caractères au plus) ; défaut : le nom du dossier de travail."
+        description = "Project name shown by the studio (64 characters at most); default: the \
+         name of the work folder."
     )]
     pub name: Option<String>,
     #[serde(default)]
-    #[schemars(description = "Remplace un project.surgeon.json existant (sinon erreur).")]
+    #[schemars(description = "Replaces an existing project.surgeon.json (otherwise an error).")]
     pub force: bool,
 }
 
@@ -61,10 +64,19 @@ pub(super) fn definitions() -> Vec<Value> {
         .into_root_schema_for::<WorkspaceToolArgs>();
     vec![json!({
         "name": TOOL_WORKSPACE,
-        "description": "Projet surgeon-gui pour un agent hors du studio. action init : écrit project.surgeon.json dans le dossier de travail (le premier dossier autorisé) avec le modèle d'origine comme le studio l'enregistre (chemin canonique, SHA-256, taille), crée runs/, artifacts/, copies/ et chat/. Ensuite chaque appel d'outil est journalisé dans chat/mcp_runs.jsonl avec son run_id, record_finding remplit le journal des preuves, et surgeon-gui rouvre le projet avec son origine reconnue et verrouillée. À appeler une fois, au début. Le modèle n'est que lu ; un manifeste existant n'est remplacé qu'avec force.",
+        "description": crate::i18n::pick(
+            "surgeon-gui project for an agent outside the studio. action init: writes \
+         project.surgeon.json in the work folder (the first allowed folder) with the original \
+         model as the studio records it (canonical path, SHA-256, size), creates runs/, \
+         artifacts/, copies/ and chat/. Then every tool call is logged in chat/mcp_runs.jsonl \
+         with its run_id, record_finding fills the evidence log, and surgeon-gui reopens the \
+         project with its origin recognized and locked. Call it once, at the start. The model \
+         is only read; an existing manifest is replaced only with force.",
+            "Projet surgeon-gui pour un agent hors du studio. action init : écrit project.surgeon.json dans le dossier de travail (le premier dossier autorisé) avec le modèle d'origine comme le studio l'enregistre (chemin canonique, SHA-256, taille), crée runs/, artifacts/, copies/ et chat/. Ensuite chaque appel d'outil est journalisé dans chat/mcp_runs.jsonl avec son run_id, record_finding remplit le journal des preuves, et surgeon-gui rouvre le projet avec son origine reconnue et verrouillée. À appeler une fois, au début. Le modèle n'est que lu ; un manifeste existant n'est remplacé qu'avec force.",
+        ),
         "inputSchema": serde_json::to_value(schema).unwrap_or(Value::Null),
         "annotations": {
-            "title": "Projet du studio",
+            "title": crate::i18n::pick("Studio project", "Projet du studio"),
             "readOnlyHint": false,
             "destructiveHint": false,
             "idempotentHint": false,
@@ -85,11 +97,18 @@ fn workspace(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     if ctx.cfg.read_only {
         return Err(invalid(
             "read_only",
-            "serveur lancé avec --read-only : surgeon_workspace écrit le manifeste du projet",
+            crate::i18n::pick(
+                "server started with --read-only: surgeon_workspace writes the project manifest",
+                "serveur lancé avec --read-only : surgeon_workspace écrit le manifeste du projet",
+            ),
         ));
     }
-    let args: WorkspaceToolArgs = serde_json::from_value(arguments)
-        .map_err(|e| invalid("invalid_arguments", format!("arguments invalides : {e}")))?;
+    let args: WorkspaceToolArgs = serde_json::from_value(arguments).map_err(|e| {
+        invalid(
+            "invalid_arguments",
+            tr!("invalid arguments: {e}", "arguments invalides : {e}"),
+        )
+    })?;
     let sandbox = &ctx.cfg.sandbox;
     let model = sandbox
         .resolve_read("model", &args.model, sandbox.base())
@@ -103,7 +122,7 @@ fn workspace(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
 fn source(model: &Path) -> Result<Value, Outcome> {
     let failed = |e: crate::pipeline::PipelineError| invalid("invalid_input", e);
     let path = std::fs::canonicalize(model)
-        .map_err(|e| invalid("invalid_input", format!("{} : {e}", model.display())))?;
+        .map_err(|e| invalid("invalid_input", tr!("{}: {e}", "{} : {e}", model.display())))?;
     let weights = |p: &Path| {
         p.extension()
             .and_then(|e| e.to_str())
@@ -115,7 +134,8 @@ fn source(model: &Path) -> Result<Value, Outcome> {
             if !files.iter().any(|(_, f)| weights(f)) {
                 return Err(invalid(
                     "invalid_input",
-                    format!(
+                    tr!(
+                        "{}: no weight file (.safetensors, .gguf)",
                         "{} : aucun fichier de poids (.safetensors, .gguf)",
                         path.display()
                     ),
@@ -129,13 +149,14 @@ fn source(model: &Path) -> Result<Value, Outcome> {
         false if weights(&path) => (
             job::sha256_file(&path).map_err(failed)?,
             std::fs::metadata(&path)
-                .map_err(|e| invalid("invalid_input", format!("{} : {e}", path.display())))?
+                .map_err(|e| invalid("invalid_input", tr!("{}: {e}", "{} : {e}", path.display())))?
                 .len(),
         ),
         false => {
             return Err(invalid(
                 "invalid_input",
-                format!(
+                tr!(
+                    "{}: neither a model folder nor a .safetensors or .gguf file",
                     "{} : ni dossier de modèle, ni fichier .safetensors ou .gguf",
                     path.display()
                 ),
@@ -151,7 +172,8 @@ fn init(base: &Path, model: &Path, name: Option<String>, force: bool) -> CoreRes
     if replaced && !force {
         return Err(invalid(
             "output_exists",
-            format!(
+            tr!(
+                "{} already exists: this folder is a project (force to replace it)",
                 "{} existe déjà : ce dossier est un projet (force pour le remplacer)",
                 manifest_path.display()
             ),
@@ -167,7 +189,10 @@ fn init(base: &Path, model: &Path, name: Option<String>, force: bool) -> CoreRes
     if name.is_empty() || name.chars().count() > 64 {
         return Err(invalid(
             "invalid_arguments",
-            format!("name « {name} » : 1 à 64 caractères"),
+            tr!(
+                "name \"{name}\": 1 to 64 characters",
+                "name « {name} » : 1 à 64 caractères"
+            ),
         ));
     }
     let model = std::fs::canonicalize(model).unwrap_or_else(|_| model.to_path_buf());
@@ -175,7 +200,10 @@ fn init(base: &Path, model: &Path, name: Option<String>, force: bool) -> CoreRes
     if model == base_dir || model.starts_with(base_dir.join("copies")) {
         return Err(invalid(
             "invalid_arguments",
-            "model : le modèle d'origine, pas le projet ni une copie de travail",
+            crate::i18n::pick(
+                "model: the original model, not the project nor a working copy",
+                "model : le modèle d'origine, pas le projet ni une copie de travail",
+            ),
         ));
     }
     let source = source(&model)?;
@@ -189,14 +217,19 @@ fn init(base: &Path, model: &Path, name: Option<String>, force: bool) -> CoreRes
     for sub in LAYOUT {
         let dir = base.join(sub);
         std::fs::create_dir_all(&dir)
-            .map_err(|e| invalid("invalid_input", format!("{} : {e}", dir.display())))?;
+            .map_err(|e| invalid("invalid_input", tr!("{}: {e}", "{} : {e}", dir.display())))?;
     }
     let bytes = serde_json::to_vec_pretty(&manifest).unwrap_or_default();
     job::write_atomic(&manifest_path, &bytes).map_err(|e| invalid("invalid_input", e))?;
-    let human = format!(
+    let human = tr!(
+        "{} {}: origin {} (sha256 {})\n",
         "{} {} : origine {} (sha256 {})\n",
         manifest_path.display(),
-        if replaced { "remplacé" } else { "écrit" },
+        if replaced {
+            crate::i18n::pick("replaced", "remplacé")
+        } else {
+            crate::i18n::pick("written", "écrit")
+        },
         source["path"].as_str().unwrap_or_default(),
         source["sha256"].as_str().unwrap_or_default(),
     );

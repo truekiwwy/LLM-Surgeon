@@ -17,7 +17,8 @@ pub(super) const NAMES: [&str; 1] = [TOOL_BACKENDS];
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Arguments de surgeon_backends : aucun. Renvoie les GPU, les moteurs d'inférence Rust (hipfire, mistralrs, native), la configuration utilisateur et le backend recommandé."
+    description = "Arguments of surgeon_backends: none. Returns the GPUs, the Rust inference \
+     engines (hipfire, mistralrs, native), the user configuration and the recommended backend."
 )]
 pub struct BackendsToolArgs {}
 
@@ -29,10 +30,21 @@ pub(super) fn definitions() -> Vec<Value> {
         .into_root_schema_for::<BackendsToolArgs>();
     vec![json!({
         "name": TOOL_BACKENDS,
-        "description": "Liste les GPU de la machine et ses moteurs d'inférence Rust : hipfire (démon des GPU AMD), mistralrs (mistral.rs, intégré à surgeon quand il est compilé avec cuda ou metal, sinon son binaire : GPU NVIDIA ou Apple Silicon, dossier SafeTensors tel quel) et native (CPU, seulement sur une machine sans GPU), la configuration utilisateur persistante et le backend recommandé (vendor, target, recommended, reason). Sur une machine avec GPU, target et recommended sont toujours son moteur GPU, même pas encore prêt : reason dit ce qui manque (voir surgeon_doctor) et le backend auto de surgeon_bench le prend. Lecture seule ; à appeler avant surgeon_bench ou surgeon_pipeline pour savoir quel moteur tourne.",
+        "description": crate::i18n::pick(
+            "Lists the machine's GPUs and its Rust inference engines: hipfire (daemon \
+         for AMD GPUs), mistralrs (mistral.rs, built into surgeon when compiled with cuda or \
+         metal, otherwise its binary: NVIDIA GPU or Apple Silicon, SafeTensors folder as is) \
+         and native (CPU, only on a machine without a GPU), the persistent user configuration \
+         and the recommended backend (vendor, target, recommended, reason). On a machine with \
+         a GPU, target and recommended are always its GPU engine, even when not ready yet: \
+         reason says what is missing (see surgeon_doctor) and the auto backend of \
+         surgeon_bench takes it. Read only; call it before surgeon_bench or surgeon_pipeline \
+         to know which engine runs.",
+            "Liste les GPU de la machine et ses moteurs d'inférence Rust : hipfire (démon des GPU AMD), mistralrs (mistral.rs, intégré à surgeon quand il est compilé avec cuda ou metal, sinon son binaire : GPU NVIDIA ou Apple Silicon, dossier SafeTensors tel quel) et native (CPU, seulement sur une machine sans GPU), la configuration utilisateur persistante et le backend recommandé (vendor, target, recommended, reason). Sur une machine avec GPU, target et recommended sont toujours son moteur GPU, même pas encore prêt : reason dit ce qui manque (voir surgeon_doctor) et le backend auto de surgeon_bench le prend. Lecture seule ; à appeler avant surgeon_bench ou surgeon_pipeline pour savoir quel moteur tourne.",
+        ),
         "inputSchema": serde_json::to_value(schema).unwrap_or(Value::Null),
         "annotations": {
-            "title": "Moteurs d'inférence",
+            "title": crate::i18n::pick("Inference engines", "Moteurs d'inférence"),
             "readOnlyHint": true,
             "destructiveHint": false,
             "idempotentHint": true,
@@ -47,13 +59,16 @@ pub(super) fn call(arguments: Value, _ctx: &mut ToolContext) -> (&'static str, C
 
 fn backends(arguments: Value) -> CoreResult {
     serde_json::from_value::<BackendsToolArgs>(arguments).map_err(|e| {
-        Outcome::fail(exit::INVALID_INPUT, format!("arguments invalides : {e}"))
-            .with_kind("invalid_arguments")
+        Outcome::fail(
+            exit::INVALID_INPUT,
+            tr!("invalid arguments: {e}", "arguments invalides : {e}"),
+        )
+        .with_kind("invalid_arguments")
     })?;
     let user = load_user_config().map_err(|e| {
         Outcome::fail(
             exit::INVALID_INPUT,
-            format!("configuration utilisateur : {e}"),
+            tr!("user configuration: {e}", "configuration utilisateur : {e}"),
         )
         .with_kind("invalid_input")
     })?;

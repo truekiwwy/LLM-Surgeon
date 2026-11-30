@@ -68,19 +68,44 @@ pub fn classify(message: &Value) -> Incoming {
     let object = match message {
         // Batches are optional in JSON-RPC and were removed from MCP in 2025-06-18.
         Value::Array(_) => {
-            return invalid(Value::Null, "les requêtes batch ne sont pas supportées")
+            return invalid(
+                Value::Null,
+                crate::i18n::pick(
+                    "batch requests are not supported",
+                    "les requêtes batch ne sont pas supportées",
+                ),
+            )
         }
         Value::Object(object) => object,
-        _ => return invalid(Value::Null, "un message JSON-RPC doit être un objet"),
+        _ => {
+            return invalid(
+                Value::Null,
+                crate::i18n::pick(
+                    "a JSON-RPC message must be an object",
+                    "un message JSON-RPC doit être un objet",
+                ),
+            )
+        }
     };
     let id = match object.get("id") {
         None => None,
         Some(id @ (Value::String(_) | Value::Number(_) | Value::Null)) => Some(id.clone()),
-        Some(_) => return invalid(Value::Null, "id doit être une chaîne, un nombre ou null"),
+        Some(_) => {
+            return invalid(
+                Value::Null,
+                crate::i18n::pick(
+                    "id must be a string, a number or null",
+                    "id doit être une chaîne, un nombre ou null",
+                ),
+            )
+        }
     };
     let reply_id = id.clone().unwrap_or(Value::Null);
     if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-        return invalid(reply_id, "jsonrpc doit valoir \"2.0\"");
+        return invalid(
+            reply_id,
+            crate::i18n::pick("jsonrpc must be \"2.0\"", "jsonrpc doit valoir \"2.0\""),
+        );
     }
     match (object.get("method"), id) {
         (Some(Value::String(method)), Some(id)) => Incoming::Request {
@@ -91,11 +116,17 @@ pub fn classify(message: &Value) -> Incoming {
         (Some(Value::String(method)), None) => Incoming::Notification {
             method: method.clone(),
         },
-        (Some(_), _) => invalid(reply_id, "method doit être une chaîne"),
+        (Some(_), _) => invalid(
+            reply_id,
+            crate::i18n::pick("method must be a string", "method doit être une chaîne"),
+        ),
         (None, _) if object.contains_key("result") || object.contains_key("error") => {
             Incoming::Response
         }
-        (None, _) => invalid(reply_id, "method manquant"),
+        (None, _) => invalid(
+            reply_id,
+            crate::i18n::pick("missing method", "method manquant"),
+        ),
     }
 }
 

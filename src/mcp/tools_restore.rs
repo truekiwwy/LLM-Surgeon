@@ -19,26 +19,32 @@ pub(super) const NAMES: [&str; 1] = [TOOL_RESTORE];
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Arguments de surgeon_restore : model, puis au plus un de backup, backup_dir ou from_origin (aucun : l'état d'avant le dernier surgeon_apply, depuis les sauvegardes à côté du modèle)."
+    description = "Arguments of surgeon_restore: model, then at most one of backup, backup_dir \
+     or from_origin (none: the state before the last surgeon_apply, from the backups next to \
+     the model)."
 )]
 pub struct RestoreToolArgs {
     #[schemars(
-        description = "Fichier ou dossier modèle à remettre en état, dans un dossier autorisé en écriture (--allow-dir)."
+        description = "Model file or folder to put back, in a folder allowed for writing \
+         (--allow-dir)."
     )]
     pub model: PathBuf,
     #[serde(default)]
     #[schemars(
-        description = "Sauvegardes écrites par surgeon_apply (data.backups, <nom>.bak-<horodatage>), une par fichier à restaurer."
+        description = "Backups written by surgeon_apply (data.backups, <name>.bak-<timestamp>), \
+         one per file to restore."
     )]
     pub backup: Option<Vec<PathBuf>>,
     #[serde(default)]
     #[schemars(
-        description = "Dossier où chercher les sauvegardes (le backup_dir de surgeon_apply) ; défaut : à côté du modèle."
+        description = "Folder to search for the backups (the backup_dir of surgeon_apply); \
+         default: next to the model."
     )]
     pub backup_dir: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "Modèle d'origine (dossier, ou fichier de poids recopié sous son nom dans model, lisible en --allow-read) : chacun de ses fichiers est recopié sur model."
+        description = "Original model (a folder, or a weight file copied under its name into \
+         model, readable with --allow-read): each of its files is copied over model."
     )]
     pub from_origin: Option<PathBuf>,
 }
@@ -51,10 +57,19 @@ pub(super) fn definitions() -> Vec<Value> {
         .into_root_schema_for::<RestoreToolArgs>();
     vec![json!({
         "name": TOOL_RESTORE,
-        "description": "Remet un modèle octet pour octet dans un état connu : depuis les sauvegardes de surgeon_apply (backup, ou sans argument l'état d'avant le dernier surgeon_apply, data.checkpoint = \"last_apply\" ; répéter l'appel ne remonte pas plus loin) ou depuis le modèle d'origine (from_origin). SHA-256 de chaque fichier avant et après dans data.files ; échec si l'empreinte finale diffère de la source. À appeler quand surgeon_bench mesure une régression après un surgeon_apply. Les sauvegardes et l'origine ne sont jamais modifiées.",
+        "description": crate::i18n::pick(
+            "Puts a model back byte for byte in a known state: from the backups of \
+         surgeon_apply (backup, or without an argument the state before the last \
+         surgeon_apply, data.checkpoint = \"last_apply\"; calling again does not go further \
+         back) or from the original model (from_origin). SHA-256 of each file before and after \
+         in data.files; fails if the final fingerprint differs from the source. Call it when \
+         surgeon_bench measures a regression after a surgeon_apply. The backups and the origin \
+         are never modified.",
+            "Remet un modèle octet pour octet dans un état connu : depuis les sauvegardes de surgeon_apply (backup, ou sans argument l'état d'avant le dernier surgeon_apply, data.checkpoint = \"last_apply\" ; répéter l'appel ne remonte pas plus loin) ou depuis le modèle d'origine (from_origin). SHA-256 de chaque fichier avant et après dans data.files ; échec si l'empreinte finale diffère de la source. À appeler quand surgeon_bench mesure une régression après un surgeon_apply. Les sauvegardes et l'origine ne sont jamais modifiées.",
+        ),
         "inputSchema": serde_json::to_value(schema).unwrap_or(Value::Null),
         "annotations": {
-            "title": "Restauration d'un modèle",
+            "title": crate::i18n::pick("Model restore", "Restauration d'un modèle"),
             "readOnlyHint": false,
             "destructiveHint": true,
             "idempotentHint": true,
@@ -75,11 +90,15 @@ fn restore(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     if ctx.cfg.read_only {
         return Err(invalid(
             "read_only",
-            "serveur lancé avec --read-only : surgeon_restore réécrit le modèle, il est désactivé",
+            crate::i18n::pick("server started with --read-only: surgeon_restore rewrites the model, it is disabled", "serveur lancé avec --read-only : surgeon_restore réécrit le modèle, il est désactivé"),
         ));
     }
-    let args: RestoreToolArgs = serde_json::from_value(arguments)
-        .map_err(|e| invalid("invalid_arguments", format!("arguments invalides : {e}")))?;
+    let args: RestoreToolArgs = serde_json::from_value(arguments).map_err(|e| {
+        invalid(
+            "invalid_arguments",
+            tr!("invalid arguments: {e}", "arguments invalides : {e}"),
+        )
+    })?;
     let sandbox = &ctx.cfg.sandbox;
     let base = sandbox.base();
     let model = sandbox
@@ -88,7 +107,8 @@ fn restore(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     if sandbox.is_read_only(&model) {
         return Err(invalid(
             "path_not_allowed",
-            format!(
+            tr!(
+                "model: {} is in a read-only folder",
                 "model : {} est dans un dossier en lecture seule",
                 model.display()
             ),

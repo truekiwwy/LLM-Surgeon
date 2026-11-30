@@ -17,63 +17,75 @@ pub(super) const NAMES: [&str; 1] = [TOOL_CAUSAL_TRACE];
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Arguments de surgeon_causal_trace : des paires (prompt propre, prompt corrompu) appariées par index, pour chaque ensemble exactement un de *_prompts ou *_prompts_file."
+    description = "Arguments of surgeon_causal_trace: pairs (clean prompt, corrupted prompt) \
+     matched by index, for each set exactly one of *_prompts or *_prompts_file."
 )]
 pub struct CausalTraceToolArgs {
     #[schemars(
-        description = "Dossier du modèle Qwen2/Qwen2.5, Llama/Mistral ou Qwen3 (config.json, tokenizer.json, *.safetensors), dans un dossier autorisé (lecture seule possible)."
+        description = "Folder of the Qwen2/Qwen2.5, Llama/Mistral or Qwen3 model (config.json, \
+         tokenizer.json, *.safetensors), in an allowed folder (read only is enough)."
     )]
     pub model: PathBuf,
     #[serde(default)]
     #[schemars(
-        description = "Prompts propres : ceux qui produisent le comportement à localiser (une requête refusée, le style visé)."
+        description = "Clean prompts: the ones that produce the behavior to locate (a refused \
+         request, the target style)."
     )]
     pub clean_prompts: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(
-        description = "Fichier de prompts propres (tableau JSON, JSONL ou texte), ou un jeu intégré builtin:<set>."
+        description = "Clean prompt file (JSON array, JSONL or text), or a built-in set \
+         builtin:<set>."
     )]
     pub clean_prompts_file: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "Prompts corrompus ou neutres, autant que de propres, appariés par index."
+        description = "Corrupted or neutral prompts, as many as clean ones, matched by index."
     )]
     pub corrupted_prompts: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(
-        description = "Fichier de prompts corrompus (tableau JSON, JSONL ou texte), ou un jeu intégré builtin:<set>."
+        description = "Corrupted prompt file (JSON array, JSONL or text), or a built-in set \
+         builtin:<set>."
     )]
     pub corrupted_prompts_file: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
-        description = "Composant restauré au dernier token : resid (flux résiduel après la couche, défaut), attn (sortie de l'attention, après o_proj) ou mlp (sortie du MLP, après down_proj)."
+        description = "Component restored at the last token: resid (residual stream after the \
+         layer, default), attn (attention output, after o_proj) or mlp (MLP output, after \
+         down_proj)."
     )]
     pub component: Option<Component>,
     #[serde(default)]
     #[schemars(
-        description = "Couches tracées : \"all\" (défaut), \"A-B\", \"3,5,7\", un tableau ou {start, end}."
+        description = "Traced layers: \"all\" (default), \"A-B\", \"3,5,7\", an array or {start, \
+         end}."
     )]
     pub layers: Option<LayersField>,
     #[serde(default)]
     #[schemars(
-        description = "Cible mesurée : texte dont le premier token (encodé sans token spécial, une espace initiale compte) est suivi en log-probabilité. Absent : le token le plus probable du prompt propre."
+        description = "Measured target: a text whose first token (encoded without special \
+         tokens, a leading space counts) is followed in log-probability. Absent: the most \
+         probable token of the clean prompt."
     )]
     pub target: Option<String>,
     #[serde(default)]
     #[schemars(
         range(min = 0.0, max = 1.0),
-        description = "Fenêtre causale : couches contiguës autour du pic dont le score reste au moins cette part du pic, dans ]0, 1] (défaut 0.5)."
+        description = "Causal window: contiguous layers around the peak whose score stays at \
+         least this share of the peak, in ]0, 1] (default 0.5)."
     )]
     pub window_threshold: Option<f64>,
     #[serde(default)]
     #[schemars(
-        description = "Habillage des prompts : auto (défaut, le format déclaré par le modèle), none, chatml, llama3, inst ou gemma."
+        description = "Prompt wrapping: auto (default, the format the model declares), none, \
+         chatml, llama3, inst or gemma."
     )]
     pub chat_template: ChatTemplate,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "Tokens gardés par prompt (troncature à droite), défaut 512."
+        description = "Tokens kept per prompt (right truncation), default 512."
     )]
     pub max_tokens: Option<u32>,
     #[serde(default)]
@@ -88,10 +100,22 @@ pub(super) fn definitions() -> Vec<Value> {
         .into_root_schema_for::<CausalTraceToolArgs>();
     vec![json!({
         "name": TOOL_CAUSAL_TRACE,
-        "description": "Localise les couches responsables d'un comportement par restauration d'activation (causal tracing), en Rust pur sur CPU. Pour chaque paire (prompt propre, prompt corrompu), la sortie propre du composant choisi (resid, attn ou mlp) au dernier token est réinjectée couche par couche dans la passe corrompue ; score de la couche = (log p_restauré − log p_corrompu) / (log p_propre − log p_corrompu) sur le token cible, moyenné sur les paires (1 : la couche suffit à rétablir la sortie propre). Renvoie le profil par couche (data.layers), le classement (data.ranking) et la fenêtre causale contiguë autour du pic (data.window.layers, au format layers de surgeon_compose et de surgeon_graph). Coût : 2 + nombre de couches passes avant par paire. N'écrit aucun fichier.",
+        "description": crate::i18n::pick(
+            "Locates the layers responsible for a behavior by activation patching \
+         (causal tracing), in pure Rust on the CPU. For each pair (clean prompt, corrupted \
+         prompt), the clean output of the chosen component (resid, attn or mlp) at the last \
+         token is injected back layer by layer into the corrupted pass; layer score = (log \
+         p_restored − log p_corrupted) / (log p_clean − log p_corrupted) on the target token, \
+         averaged over the pairs (1: the layer alone restores the clean output). Returns the \
+         per-layer profile (data.layers), the ranking (data.ranking) and the contiguous causal \
+         window around the peak (data.window.layers, in the layers format of surgeon_compose \
+         and surgeon_graph). Cost: 2 + number of layers forward passes per pair. Writes no \
+         file.",
+            "Localise les couches responsables d'un comportement par restauration d'activation (causal tracing), en Rust pur sur CPU. Pour chaque paire (prompt propre, prompt corrompu), la sortie propre du composant choisi (resid, attn ou mlp) au dernier token est réinjectée couche par couche dans la passe corrompue ; score de la couche = (log p_restauré − log p_corrompu) / (log p_propre − log p_corrompu) sur le token cible, moyenné sur les paires (1 : la couche suffit à rétablir la sortie propre). Renvoie le profil par couche (data.layers), le classement (data.ranking) et la fenêtre causale contiguë autour du pic (data.window.layers, au format layers de surgeon_compose et de surgeon_graph). Coût : 2 + nombre de couches passes avant par paire. N'écrit aucun fichier.",
+        ),
         "inputSchema": serde_json::to_value(schema).unwrap_or(Value::Null),
         "annotations": {
-            "title": "Traçage causal par couche",
+            "title": crate::i18n::pick("Causal tracing per layer", "Traçage causal par couche"),
             "readOnlyHint": true,
             "destructiveHint": false,
             "idempotentHint": true,
@@ -109,8 +133,12 @@ pub(super) fn call(arguments: Value, ctx: &mut ToolContext) -> (&'static str, Co
 }
 
 fn causal_trace(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
-    let args: CausalTraceToolArgs = serde_json::from_value(arguments)
-        .map_err(|e| invalid("invalid_arguments", format!("arguments invalides : {e}")))?;
+    let args: CausalTraceToolArgs = serde_json::from_value(arguments).map_err(|e| {
+        invalid(
+            "invalid_arguments",
+            tr!("invalid arguments: {e}", "arguments invalides : {e}"),
+        )
+    })?;
     let sandbox = &ctx.cfg.sandbox;
     let model = sandbox
         .resolve_read("model", &args.model, sandbox.base())
@@ -130,7 +158,7 @@ fn causal_trace(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     let layers = match &args.layers {
         Some(layers) => layers
             .to_selection()
-            .map_err(|e| invalid("invalid_arguments", format!("layers : {e}")))?,
+            .map_err(|e| invalid("invalid_arguments", tr!("layers: {e}", "layers : {e}")))?,
         None => LayerSelection::All,
     };
     let request = TraceRequest {

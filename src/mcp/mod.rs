@@ -92,7 +92,7 @@ pub fn call_tool(
     pipeline: &PipelineJobs,
 ) -> Result<serde_json::Value, String> {
     if !tools::is_known(name) {
-        return Err(format!("outil inconnu : {name}"));
+        return Err(tr!("unknown tool: {name}", "outil inconnu : {name}"));
     }
     let mut ctx = tools::ToolContext {
         deps,
@@ -116,17 +116,22 @@ pub fn run_stdio(args: &McpArgs, deps: &AppDeps, out: &mut dyn Write, err: &mut 
     let cfg = match McpConfig::from_args(args) {
         Ok(cfg) => cfg,
         Err(e) => {
-            let _ = writeln!(err, "erreur : surgeon mcp : {e}");
+            let _ = trwln!(err, "error: surgeon mcp: {e}", "erreur : surgeon mcp : {e}");
             return exit::INVALID_INPUT;
         }
     };
-    let _ = writeln!(
+    let _ = trwln!(
         err,
+        "surgeon mcp {}: ready on stdio, {} allowed folder(s), {} read only{}",
         "surgeon mcp {} : prêt sur stdio, {} dossier(s) autorisé(s), {} en lecture seule{}",
         env!("CARGO_PKG_VERSION"),
         cfg.sandbox.roots().len(),
         cfg.sandbox.read_roots().len(),
-        if cfg.read_only { ", lecture seule" } else { "" }
+        if cfg.read_only {
+            crate::i18n::pick(", read only", ", lecture seule")
+        } else {
+            ""
+        }
     );
     crate::extract::weight_cache::enable();
     server::serve_stdio(out, err, deps, &cfg)

@@ -19,11 +19,12 @@ pub(super) const NAMES: [&str; 1] = [TOOL_DOCTOR];
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(description = "Arguments de surgeon_doctor : un modèle facultatif.")]
+#[schemars(description = "Arguments of surgeon_doctor: an optional model.")]
 pub struct DoctorToolArgs {
     #[serde(default)]
     #[schemars(
-        description = "Dossier de modèle : son besoin exact en RAM, le dtype qu'il obtient (f32, ou repli bf16 lent) et le lot de génération native."
+        description = "Model folder: its exact RAM need, the dtype it gets (f32, or the slow \
+         bf16 fallback) and the native generation batch."
     )]
     pub model: Option<PathBuf>,
 }
@@ -36,10 +37,20 @@ pub(super) fn definitions() -> Vec<Value> {
         .into_root_schema_for::<DoctorToolArgs>();
     vec![json!({
         "name": TOOL_DOCTOR,
-        "description": "Vérifie en quelques secondes que la machine est prête pour une campagne de mesures, sans charger de modèle : RAM libre et taille de modèle exécutable en f32 ou en bf16 sans repli lent (avec model : son besoin exact et son lot natif), cœurs physiques et threads de génération native, cache des références ref_bench (dossier, entrées, taille, entrées illisibles ou obsolètes), et le démon hipfire quand il est configuré ou répond (URL, /health, /metrics, mémoire GPU lue dans son log : 0 Mo au total = démon figé à relancer avec start-hipfire.ps1). data.ready dit si aucun contrôle n'échoue. Lecture seule.",
+        "description": crate::i18n::pick(
+            "Checks in a few seconds that the machine is ready for a measurement \
+         campaign, without loading a model: free RAM and the model size that runs in f32 or \
+         bf16 without the slow fallback (with model: its exact need and its native batch), \
+         physical cores and native generation threads, the ref_bench reference cache (folder, \
+         entries, size, unreadable or obsolete entries), and the hipfire daemon when it is \
+         configured or answers (URL, /health, /metrics, GPU memory read from its log: 0 MB in \
+         total = a frozen daemon to restart with start-hipfire.ps1). data.ready says whether \
+         no check fails. Read only.",
+            "Vérifie en quelques secondes que la machine est prête pour une campagne de mesures, sans charger de modèle : RAM libre et taille de modèle exécutable en f32 ou en bf16 sans repli lent (avec model : son besoin exact et son lot natif), cœurs physiques et threads de génération native, cache des références ref_bench (dossier, entrées, taille, entrées illisibles ou obsolètes), et le démon hipfire quand il est configuré ou répond (URL, /health, /metrics, mémoire GPU lue dans son log : 0 Mo au total = démon figé à relancer avec start-hipfire.ps1). data.ready dit si aucun contrôle n'échoue. Lecture seule.",
+        ),
         "inputSchema": serde_json::to_value(schema).unwrap_or(Value::Null),
         "annotations": {
-            "title": "Diagnostic de la machine",
+            "title": crate::i18n::pick("Machine diagnosis", "Diagnostic de la machine"),
             "readOnlyHint": true,
             "destructiveHint": false,
             "idempotentHint": true,
@@ -57,8 +68,12 @@ pub(super) fn call(arguments: Value, ctx: &mut ToolContext) -> (&'static str, Co
 }
 
 fn doctor(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
-    let args: DoctorToolArgs = serde_json::from_value(arguments)
-        .map_err(|e| invalid("invalid_arguments", format!("arguments invalides : {e}")))?;
+    let args: DoctorToolArgs = serde_json::from_value(arguments).map_err(|e| {
+        invalid(
+            "invalid_arguments",
+            tr!("invalid arguments: {e}", "arguments invalides : {e}"),
+        )
+    })?;
     let sandbox = &ctx.cfg.sandbox;
     let model = args
         .model

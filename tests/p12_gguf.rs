@@ -902,7 +902,7 @@ fn an_overflowing_patch_rolls_back_through_the_backup() {
     assert_eq!(code, 3, "{env}");
     let message = env["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains("NaN/Inf") && message.contains("rollback : true"),
+        message.contains("NaN/Inf") && message.contains("rollback: true"),
         "{message}"
     );
     assert!(std::fs::read(&f.model).unwrap() == f.original);

@@ -10,19 +10,19 @@ pub type Result<T> = std::result::Result<T, GraphError>;
 #[derive(Debug, Error)]
 pub enum GraphError {
     /// Bad arguments or an inconsistent request, nothing written (exit 2).
-    #[error("arguments invalides : {0}")]
+    #[error("{}", tr!("invalid arguments: {0}", "arguments invalides : {0}", .0))]
     Usage(String),
     /// A model, cache or output path that cannot be read or written (exit 2).
-    #[error("{path} : {message}")]
+    #[error("{}", tr!("{path}: {message}", "{path} : {message}"))]
     Io { path: String, message: String },
     /// The model is structurally usable but not by this command (exit 2).
-    #[error("modèle invalide : {0}")]
+    #[error("{}", tr!("invalid model: {0}", "modèle invalide : {0}", .0))]
     Model(String),
     /// Numerical failure or an impossible computation (exit 7).
-    #[error("calcul impossible : {0}")]
+    #[error("{}", tr!("computation impossible: {0}", "calcul impossible : {0}", .0))]
     Compute(String),
     /// Ctrl-C, the MCP cancellation flag or a `max_seconds` deadline (exit 1).
-    #[error("opération annulée")]
+    #[error("{}", tr!("operation cancelled", "opération annulée"))]
     Cancelled,
 }
 

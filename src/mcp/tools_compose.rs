@@ -20,63 +20,73 @@ pub(super) const NAMES: [&str; 1] = [TOOL_COMPOSE];
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Arguments de surgeon_compose : les vecteurs à retirer (ablate), les directions à préserver (keep), le fichier de sortie (out), et facultativement le patch qui retire la direction composée (patch_out)."
+    description = "Arguments of surgeon_compose: the vectors to remove (ablate), the directions \
+     to preserve (keep), the output file (out), and optionally the patch that removes the \
+     composed direction (patch_out)."
 )]
 pub struct ComposeToolArgs {
     #[schemars(
         length(min = 1),
-        description = "Vecteurs à retirer : fichiers de surgeon_extract (ou tableaux JSON), chacun « chemin » ou « chemin:alpha » (poids dans la somme, défaut 1)."
+        description = "Vectors to remove: files of surgeon_extract (or JSON arrays), each \
+         \"path\" or \"path:alpha\" (weight in the sum, default 1)."
     )]
     pub ablate: Vec<String>,
     #[serde(default)]
     #[schemars(
-        description = "Directions à préserver (vecteurs de capacité) : la direction composée leur est rendue orthogonale en mode orthogonal_preserve."
+        description = "Directions to preserve (capability vectors): the composed direction is \
+         made orthogonal to them in mode orthogonal_preserve."
     )]
     pub keep: Option<Vec<PathBuf>>,
     #[serde(default)]
     #[schemars(
-        description = "orthogonal_preserve (défaut) : vecteurs retirés projetés hors du sous-espace des directions préservées (Gram-Schmidt modifié, f64), refus explicite d'un vecteur quasi colinéaire ; standard : somme pondérée directe ; ties : TIES-Merging (top density des magnitudes, signe élu, moyenne des contributions alignées) ; dare : DARE (abandon aléatoire à drop_rate, remise à l'échelle 1/(1-p), graine seed). En ties et dare, la direction fusionnée est projetée hors des directions préservées si keep est donné."
+        description = "orthogonal_preserve (default): removed vectors projected out of the \
+         subspace of the preserved directions (modified Gram-Schmidt, f64), explicit refusal \
+         of a nearly collinear vector; standard: direct weighted sum; ties: TIES-Merging (top \
+         density of the magnitudes, elected sign, mean of the aligned contributions); dare: \
+         DARE (random drop at drop_rate, rescaling 1/(1-p), seed seed). With ties and dare, \
+         the merged direction is projected out of the preserved directions if keep is given."
     )]
     pub mode: Option<ComposeMode>,
     #[serde(default)]
     #[schemars(
         range(min = 0.0, max = 1.0),
-        description = "ties : part des coordonnées gardées par vecteur, les plus grandes en magnitude, dans ]0, 1] (défaut 0.2)."
+        description = "ties: share of the coordinates kept per vector, the largest in magnitude, \
+         in ]0, 1] (default 0.2)."
     )]
     pub density: Option<f64>,
     #[serde(default)]
     #[schemars(
         range(min = 0.0, max = 0.95),
-        description = "dare : probabilité d'abandon d'une coordonnée, dans [0, 0.95] (défaut 0.5)."
+        description = "dare: drop probability of a coordinate, in [0, 0.95] (default 0.5)."
     )]
     pub drop_rate: Option<f64>,
     #[serde(default)]
-    #[schemars(
-        description = "dare : graine des masques (défaut 0) ; même graine, même direction."
-    )]
+    #[schemars(description = "dare: seed of the masks (default 0); same seed, same direction.")]
     pub seed: Option<u64>,
     #[schemars(
-        description = "Direction composée (.safetensors) : tenseurs direction, a et b (= direction unitaire), dans un dossier autorisé en écriture."
+        description = "Composed direction (.safetensors): tensors direction, a and b (= unit \
+         direction), in a folder allowed for writing."
     )]
     pub out: PathBuf,
     #[serde(default)]
     #[schemars(
-        description = "patch.json à écrire : project_out de la direction composée, avec la recette (sources, sha256, alpha, cosinus avant/après, ratio de norme) dans composition."
+        description = "patch.json to write: project_out of the composed direction, with the \
+         recipe (sources, sha256, alpha, cosine before/after, norm ratio) in composition."
     )]
     pub patch_out: Option<PathBuf>,
     #[serde(default)]
     pub layers: Option<crate::patch::LayersField>,
     #[serde(default)]
-    #[schemars(description = "Matrices du patch ; défaut o_proj et down_proj.")]
+    #[schemars(description = "Matrices of the patch; default o_proj and down_proj.")]
     pub projections: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(
         range(min = 0.0, max = 1.0),
-        description = "Force du project_out, dans [0, 1] (défaut 1 : effacement complet)."
+        description = "Strength of the project_out, in [0, 1] (default 1: full erasure)."
     )]
     pub alpha: Option<f32>,
     #[serde(default)]
-    #[schemars(description = "Remplace out et patch_out s'ils existent.")]
+    #[schemars(description = "Replaces out and patch_out if they exist.")]
     pub overwrite: Option<bool>,
 }
 
@@ -88,7 +98,19 @@ pub(super) fn definitions() -> Vec<Value> {
         .into_root_schema_for::<ComposeToolArgs>();
     vec![json!({
         "name": TOOL_COMPOSE,
-        "description": "Compose une direction à partir de plusieurs vecteurs extraits : retirer le refus en préservant des directions de capacité (maths, logique). En mode orthogonal_preserve, les directions préservées sont orthonormées (Gram-Schmidt modifié en f64) et chaque vecteur retiré est projeté hors de leur sous-espace ; un vecteur nul, non fini, de dimension différente ou quasi colinéaire est refusé avec son nom. Les modes ties (TIES-Merging, density) et dare (DARE, drop_rate et seed reproductibles) fusionnent les vecteurs retirés en f64 en réduisant leurs interférences, puis projettent le résultat hors des directions préservées. Écrit la direction composée et, avec patch_out, un patch project_out qui porte la recette. L'orthogonalité est linéaire : mesurer ensuite avec surgeon_bench (refusal et eval). Ne modifie aucun modèle.",
+        "description": crate::i18n::pick(
+            "Composes a direction from several extracted vectors: remove the refusal \
+         while preserving capability directions (math, logic). In mode orthogonal_preserve, \
+         the preserved directions are orthonormalized (modified Gram-Schmidt in f64) and each \
+         removed vector is projected out of their subspace; a zero, non-finite, \
+         different-dimension or nearly collinear vector is refused with its name. The modes \
+         ties (TIES-Merging, density) and dare (DARE, reproducible drop_rate and seed) merge \
+         the removed vectors in f64 while reducing their interference, then project the result \
+         out of the preserved directions. Writes the composed direction and, with patch_out, a \
+         project_out patch that carries the recipe. Orthogonality is linear: measure \
+         afterwards with surgeon_bench (refusal and eval). Modifies no model.",
+            "Compose une direction à partir de plusieurs vecteurs extraits : retirer le refus en préservant des directions de capacité (maths, logique). En mode orthogonal_preserve, les directions préservées sont orthonormées (Gram-Schmidt modifié en f64) et chaque vecteur retiré est projeté hors de leur sous-espace ; un vecteur nul, non fini, de dimension différente ou quasi colinéaire est refusé avec son nom. Les modes ties (TIES-Merging, density) et dare (DARE, drop_rate et seed reproductibles) fusionnent les vecteurs retirés en f64 en réduisant leurs interférences, puis projettent le résultat hors des directions préservées. Écrit la direction composée et, avec patch_out, un patch project_out qui porte la recette. L'orthogonalité est linéaire : mesurer ensuite avec surgeon_bench (refusal et eval). Ne modifie aucun modèle.",
+        ),
         "inputSchema": serde_json::to_value(schema).unwrap_or(Value::Null),
         "annotations": {
             "title": "Composition de directions",
@@ -112,11 +134,15 @@ fn compose(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     if ctx.cfg.read_only {
         return Err(invalid(
             "read_only",
-            "serveur lancé avec --read-only : surgeon_compose écrit des fichiers, il est désactivé",
+            crate::i18n::pick("server started with --read-only: surgeon_compose writes files, it is disabled", "serveur lancé avec --read-only : surgeon_compose écrit des fichiers, il est désactivé"),
         ));
     }
-    let args: ComposeToolArgs = serde_json::from_value(arguments)
-        .map_err(|e| invalid("invalid_arguments", format!("arguments invalides : {e}")))?;
+    let args: ComposeToolArgs = serde_json::from_value(arguments).map_err(|e| {
+        invalid(
+            "invalid_arguments",
+            tr!("invalid arguments: {e}", "arguments invalides : {e}"),
+        )
+    })?;
     let sandbox = &ctx.cfg.sandbox;
     let base = sandbox.base();
     let read = |argument: &str, path: &Path| {
@@ -131,7 +157,11 @@ fn compose(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
         match sandbox.is_read_only(&resolved) {
             true => Err(invalid(
                 "path_not_allowed",
-                format!("{argument} : {} est en lecture seule", resolved.display()),
+                tr!(
+                    "{argument}: {} is read only",
+                    "{argument} : {} est en lecture seule",
+                    resolved.display()
+                ),
             )),
             false => Ok(resolved),
         }
@@ -141,8 +171,12 @@ fn compose(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
         .iter()
         .enumerate()
         .map(|(i, spec)| {
-            let (path, alpha) = crate::patch::compose::parse_weighted(spec)
-                .map_err(|e| invalid("invalid_arguments", format!("ablate[{i}] : {e}")))?;
+            let (path, alpha) = crate::patch::compose::parse_weighted(spec).map_err(|e| {
+                invalid(
+                    "invalid_arguments",
+                    tr!("ablate[{i}]: {e}", "ablate[{i}] : {e}"),
+                )
+            })?;
             let path = read(&format!("ablate[{i}]"), &path)?;
             Ok(format!("{}:{alpha}", path.display()))
         })
@@ -170,7 +204,7 @@ fn compose(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
         layers: match args.layers {
             Some(layers) => layers
                 .to_spec()
-                .map_err(|e| invalid("invalid_arguments", format!("layers : {e}")))?,
+                .map_err(|e| invalid("invalid_arguments", tr!("layers: {e}", "layers : {e}")))?,
             None => "all".into(),
         },
         projections: args

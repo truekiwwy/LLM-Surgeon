@@ -386,7 +386,7 @@ fn a_failure_after_the_untie_restores_every_file_byte_for_byte() {
     assert_eq!(failed["ok"], false);
     let message = failed["error"]["message"].as_str().unwrap();
     assert!(message.contains("broken"), "{message}");
-    assert!(message.contains("rollback : true"), "{message}");
+    assert!(message.contains("rollback: true"), "{message}");
     assert_eq!(
         snapshot(&model),
         before,

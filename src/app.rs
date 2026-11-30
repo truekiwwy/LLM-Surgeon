@@ -135,7 +135,9 @@ pub mod exit {
 const GIB: f64 = (1u64 << 30) as f64;
 /// Per prompt; generous because CPU-only generation of 256 tokens can be slow.
 const GENERATION_TIMEOUT: Duration = Duration::from_secs(600);
-const INTERRUPTED: &str = "interrompu (Ctrl-C)";
+fn interrupted() -> &'static str {
+    crate::i18n::pick("interrupted (Ctrl-C)", "interrompu (Ctrl-C)")
+}
 
 pub type GeneratorFactory =
     Box<dyn Fn(&Path, &EvalArgs) -> std::result::Result<Box<dyn TextGenerator>, EvalError>>;
@@ -156,8 +158,9 @@ pub fn real_deps() -> AppDeps {
     let interrupted = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&interrupted);
     if let Err(e) = ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst)) {
-        let _ = writeln!(
+        let _ = trwln!(
             std::io::stderr(),
+            "warning: Ctrl-C is not handled ({e}), an interruption would stop at once",
             "avertissement : Ctrl-C non intercepté ({e}), une interruption couperait net"
         );
     }
@@ -203,7 +206,11 @@ pub fn install_panic_hook() {
                 *last = Some(text);
             }
         } else {
-            let _ = writeln!(std::io::stderr(), "erreur interne : {text}");
+            let _ = trwln!(
+                std::io::stderr(),
+                "internal error: {text}",
+                "erreur interne : {text}"
+            );
         }
     }));
 }
@@ -215,7 +222,9 @@ pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
         .and_then(|mut last| last.take())
         .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
         .or_else(|| payload.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "panic sans message".into())
+        .unwrap_or_else(|| {
+            crate::i18n::pick("panic without a message", "panic sans message").into()
+        })
 }
 
 // ---------------------------------------------------------------- entry points
@@ -334,7 +343,7 @@ pub fn run_with(mut cli: Cli, deps: &AppDeps, out: &mut dyn Write, err: &mut dyn
                 io.events = Some(writer);
             }
             Err(e) => {
-                let message = format!("--events {} : {e}", target.display());
+                let message = tr!("--events {}: {e}", "--events {} : {e}", target.display());
                 let failure =
                     Outcome::fail(exit::INVALID_INPUT, message).with_kind("invalid_input");
                 return emit(&mut io, cli.json, Some(command_name(&cli.command)), failure);
@@ -347,7 +356,11 @@ pub fn run_with(mut cli: Cli, deps: &AppDeps, out: &mut dyn Write, err: &mut dyn
         .unwrap_or_else(|payload| {
             Outcome::fail(
                 exit::INTERNAL,
-                format!("erreur interne : {}", panic_message(payload.as_ref())),
+                tr!(
+                    "internal error: {}",
+                    "erreur interne : {}",
+                    panic_message(payload.as_ref())
+                ),
             )
             .with_kind("internal")
         });
@@ -356,9 +369,10 @@ pub fn run_with(mut cli: Cli, deps: &AppDeps, out: &mut dyn Write, err: &mut dyn
         let interrupted = deps.interrupted.load(Ordering::SeqCst);
         writer.emit(crate::events::terminal(&outcome, interrupted));
         if let Some(e) = writer.take_error() {
-            outcome
-                .warnings
-                .push(format!("--events : flux incomplet ({e})"));
+            outcome.warnings.push(tr!(
+                "--events: incomplete stream ({e})",
+                "--events : flux incomplet ({e})"
+            ));
         }
     }
     emit(&mut io, cli.json, Some(command_name(&cli.command)), outcome)
@@ -420,7 +434,11 @@ fn command_name(command: &Commands) -> &'static str {
 fn extract_cli(cmd: &ExtractCommand, deps: &AppDeps, io: &mut Io) -> CoreResult {
     let labels = match &cmd.method.labels_file {
         Some(path) => Some(extract::load_labels(path).map_err(|message| {
-            let message = format!("--labels-file {} : {message}", path.display());
+            let message = tr!(
+                "--labels-file {}: {message}",
+                "--labels-file {} : {message}",
+                path.display()
+            );
             Outcome::fail(exit::INVALID_INPUT, message).with_kind("invalid_input")
         })?),
         None => None,
@@ -476,7 +494,10 @@ fn dispatch(command: &Commands, deps: &AppDeps, io: &mut Io) -> Outcome {
         // Routed by run_with before dispatch: they have no envelope.
         Commands::Schema(_) | Commands::Mcp(_) | Commands::Tui(_) => Err(Outcome::fail(
             exit::INTERNAL,
-            "commande sans enveloppe JSON",
+            crate::i18n::pick(
+                "command without a JSON envelope",
+                "commande sans enveloppe JSON",
+            ),
         )),
     };
     result.unwrap_or_else(|failure| failure)
@@ -688,13 +709,13 @@ fn emit(io: &mut Io, json: bool, command: Option<&str>, outcome: Outcome) -> i32
 fn error_text(io: &Io, message: &str) -> String {
     let ui = &io.err_ui;
     if !io.err_is_tty || ui.is_off() {
-        return format!("erreur : {message}");
+        return tr!("error: {message}", "erreur : {message}");
     }
     let mut lines = message.lines();
     let first = lines.next().unwrap_or_default();
     std::iter::once(format!(
         "{} {}",
-        ui::badge(ui, "ERREUR"),
+        ui::badge(ui, crate::i18n::pick("ERROR", "ERREUR")),
         ui::metric(ui, first)
     ))
     .chain(lines.map(|l| ui::dim(ui, l)))
@@ -726,7 +747,10 @@ pub fn core_check(args: &CheckArgs, deps: &AppDeps, ui: &Ui) -> CoreResult {
         if !(margin.is_finite() && margin >= 0.0) {
             return Err(Outcome::fail(
                 exit::INVALID_INPUT,
-                "--policy-ram-margin-gib doit être un nombre positif",
+                crate::i18n::pick(
+                    "--policy-ram-margin-gib must be a positive number",
+                    "--policy-ram-margin-gib doit être un nombre positif",
+                ),
             )
             .with_kind("invalid_input"));
         }
@@ -737,7 +761,10 @@ pub fn core_check(args: &CheckArgs, deps: &AppDeps, ui: &Ui) -> CoreResult {
     match &budget.verdict {
         Verdict::Insufficient { reason } => Err(Outcome::fail(
             exit::GENERAL,
-            format!("ressources insuffisantes : {reason}"),
+            tr!(
+                "insufficient resources: {reason}",
+                "ressources insuffisantes : {reason}"
+            ),
         )
         .with_kind("insufficient_resources")
         .with_data(to_value(&budget), human)),
@@ -746,14 +773,18 @@ pub fn core_check(args: &CheckArgs, deps: &AppDeps, ui: &Ui) -> CoreResult {
 }
 
 fn budget_text(ui: &Ui, model: &Path, b: &HardwareBudget) -> String {
-    let gpu = b.best_gpu.as_ref().map_or("aucun".to_owned(), |g| {
-        format!(
-            "{} · {} libres / {}",
-            g.name,
-            size(g.free_vram_bytes),
-            size(g.total_vram_bytes)
-        )
-    });
+    let gpu = b
+        .best_gpu
+        .as_ref()
+        .map_or(crate::i18n::pick("none", "aucun").to_owned(), |g| {
+            tr!(
+                "{} · {} free / {}",
+                "{} · {} libres / {}",
+                g.name,
+                size(g.free_vram_bytes),
+                size(g.total_vram_bytes)
+            )
+        });
     let need = format!(
         "RAM {} · VRAM {}",
         size(b.required_ram_bytes),
@@ -773,15 +804,23 @@ fn budget_text(ui: &Ui, model: &Path, b: &HardwareBudget) -> String {
             ui::metric(ui, "weight-surgeon")
         ),
         ui::separator(ui),
-        ui::field(ui, "modèle", &ui::path(ui, model)),
-        ui::key_val(ui, "taille", &size(b.model_bytes)),
+        ui::field(
+            ui,
+            crate::i18n::pick("model", "modèle"),
+            &ui::path(ui, model),
+        ),
+        ui::key_val(
+            ui,
+            crate::i18n::pick("size", "taille"),
+            &size(b.model_bytes),
+        ),
         ui::key_val(
             ui,
             "RAM",
-            &format!("{} libres", size(b.available_ram_bytes)),
+            &tr!("{} free", "{} libres", size(b.available_ram_bytes)),
         ),
         ui::key_val(ui, "GPU", &gpu),
-        ui::key_val(ui, "besoin", &need),
+        ui::key_val(ui, crate::i18n::pick("need", "besoin"), &need),
         format!("{} {verdict}", ui::badge(ui, "VERDICT")),
     ];
     lines.extend(b.warnings.iter().map(|w| warning_line(ui, w)));
@@ -839,7 +878,7 @@ pub fn core_inspect(args: &InspectArgs, deps: &AppDeps, ui: &Ui) -> CoreResult {
         all_names.extend(model.index().tensors.iter().map(|t| t.name.clone()));
         for info in find_targets(model.index(), &resolution.spec, &layers, &projs) {
             if deps.interrupted.load(Ordering::SeqCst) {
-                return Err(Outcome::fail(exit::GENERAL, INTERRUPTED).with_kind("cancelled"));
+                return Err(Outcome::fail(exit::GENERAL, interrupted()).with_kind("cancelled"));
             }
             let stats = match args.show_stats {
                 // Unsupported dtypes have no statistics (shown as "—").
@@ -880,7 +919,8 @@ pub fn core_inspect(args: &InspectArgs, deps: &AppDeps, ui: &Ui) -> CoreResult {
     let _ = ui::print_banner(ui, &mut banner);
     let mut human = String::from_utf8_lossy(&banner).into_owned();
     let report = arch_report(&resolution, &args.model, &all_names);
-    human.push_str(&format!(
+    human.push_str(&tr!(
+        "{} {} tensors selected\n",
         "{} {} tenseurs sélectionnés\n",
         ui::badge(ui, "INSPECT"),
         ui::metric(ui, rows.len()),
@@ -897,13 +937,22 @@ pub fn core_inspect(args: &InspectArgs, deps: &AppDeps, ui: &Ui) -> CoreResult {
     if rows.is_empty() {
         human.push_str(&ui::dim(
             ui,
-            "aucun tenseur MLP ne correspond à la sélection",
+            crate::i18n::pick(
+                "no MLP tensor matches the selection",
+                "aucun tenseur MLP ne correspond à la sélection",
+            ),
         ));
         human.push('\n');
     } else {
-        let mut headers = vec!["COUCHE", "PROJ", "DTYPE", "SHAPE", "TAILLE"];
+        let mut headers = vec![
+            crate::i18n::pick("LAYER", "COUCHE"),
+            "PROJ",
+            "DTYPE",
+            "SHAPE",
+            crate::i18n::pick("SIZE", "TAILLE"),
+        ];
         if args.show_stats {
-            headers.extend(["MIN", "MAX", "MOYENNE", "L2"]);
+            headers.extend(["MIN", "MAX", crate::i18n::pick("MEAN", "MOYENNE"), "L2"]);
         }
         if sharded {
             headers.push("SHARD");
@@ -1155,17 +1204,25 @@ impl PatchBackend for EngineBackend {
     ) -> patch::Result<OpStats> {
         // Checked before each tensor: apply_patch turns this error into a rollback.
         if self.interrupted.load(Ordering::SeqCst) {
-            return Err(PatchError::Backend(INTERRUPTED.into()));
+            return Err(PatchError::Backend(interrupted().into()));
         }
         let shard = self
             .shard_of(tensor_name)
             .ok_or_else(|| backend_error(EngineError::TensorNotFound(tensor_name.into())))?;
         let op = shift_op(op).ok_or_else(|| {
-            PatchError::Backend("project_out passe par project_out_tensor".into())
+            PatchError::Backend(
+                crate::i18n::pick(
+                    "project_out goes through project_out_tensor",
+                    "project_out passe par project_out_tensor",
+                )
+                .into(),
+            )
         })?;
         if self.layout_of(tensor_name) == Some(arch::Layout::ExpertsOutIn) {
-            return Err(PatchError::Backend(format!(
-                "{tensor_name} : experts fusionnés [experts, out, in] : seul project_out les                  modifie (add/subtract n'a pas d'axe défini sur un tenseur 3D)"
+            return Err(PatchError::Backend(tr!(
+                "{tensor_name}: fused experts [experts, out, in]: only project_out edits them \
+                 (add/subtract has no defined axis on a 3D tensor)",
+                "{tensor_name} : experts fusionnés [experts, out, in] : seul project_out les modifie (add/subtract n'a pas d'axe défini sur un tenseur 3D)"
             )));
         }
         self.shards[shard]
@@ -1202,7 +1259,7 @@ impl PatchBackend for EngineBackend {
         alpha: f32,
     ) -> patch::Result<OpStats> {
         if self.interrupted.load(Ordering::SeqCst) {
-            return Err(PatchError::Backend(INTERRUPTED.into()));
+            return Err(PatchError::Backend(interrupted().into()));
         }
         let shard = self
             .shard_of(tensor_name)
@@ -1743,7 +1800,8 @@ impl ProgressSink for CliSink<'_, '_> {
         }
         self.clear_progress();
         match event {
-            ProgressEvent::ApplyStart { patch, operations } => self.io.line(&format!(
+            ProgressEvent::ApplyStart { patch, operations } => self.io.line(&tr!(
+                "{} {} · {} operations",
                 "{} {} · {} opérations",
                 ui::badge(&ui, "APPLY"),
                 ui::path(&ui, &patch),
@@ -1763,10 +1821,11 @@ impl ProgressSink for CliSink<'_, '_> {
             } => {
                 let err_ui = self.io.err_ui;
                 let stage = match stage {
-                    "probe" => "sonde",
-                    _ => "génération",
+                    "probe" => crate::i18n::pick("probe", "sonde"),
+                    _ => crate::i18n::pick("generation", "génération"),
                 };
-                let line = format!(
+                let line = tr!(
+                    "{} scale {} · {stage} · refusals {}",
                     "{} échelle {} · {stage} · refus {}",
                     ui::badge(&err_ui, "SCALE"),
                     ui::metric(&err_ui, scale),
@@ -1781,10 +1840,11 @@ impl ProgressSink for CliSink<'_, '_> {
                 rank,
             } => {
                 let what = match rank {
-                    Some(k) => format!("{k} directions de"),
-                    None => "vecteur de".to_owned(),
+                    Some(k) => tr!("{k} directions of", "{k} directions de"),
+                    None => crate::i18n::pick("vector of", "vecteur de").to_owned(),
                 };
-                self.io.line(&format!(
+                self.io.line(&tr!(
+                    "{} {} · {} tensors · {what} {}",
                     "{} {} · {} tenseurs · {what} {}",
                     ui::badge(&ui, "DRY-RUN"),
                     ui::metric(&ui, &op_id),
@@ -1804,13 +1864,17 @@ impl ProgressSink for CliSink<'_, '_> {
                 "{} {}  {}",
                 ui::badge(&ui, "BACKUP"),
                 ui::path(&ui, &path),
-                ui::metric(&ui, "✓ sha256 vérifié")
+                ui::metric(
+                    &ui,
+                    crate::i18n::pick("✓ sha256 verified", "✓ sha256 vérifié")
+                )
             )),
             ProgressEvent::OpDone {
                 op_id,
                 max_delta,
                 tensors,
-            } => self.io.line(&format!(
+            } => self.io.line(&tr!(
+                "{} {} done · Δmax {} · {} tensors",
                 "{} {} terminée · Δmax {} · {} tenseurs",
                 ui::badge(&ui, "SHIFT"),
                 ui::metric(&ui, op_id),
@@ -1821,7 +1885,8 @@ impl ProgressSink for CliSink<'_, '_> {
                 op_id,
                 max_delta,
                 tensors,
-            } => self.io.line(&format!(
+            } => self.io.line(&tr!(
+                "{} {} done · erasure a(bᵀW) · Δmax {} · {} tensors",
                 "{} {} terminée · effacement a(bᵀW) · Δmax {} · {} tenseurs",
                 ui::badge(&ui, "PROJECT"),
                 ui::metric(&ui, op_id),
@@ -1831,7 +1896,7 @@ impl ProgressSink for CliSink<'_, '_> {
             ProgressEvent::Commit { seconds } => self.io.line(&format!(
                 "{} {} · {}",
                 ui::badge(&ui, "COMMIT"),
-                ui::metric(&ui, "modèle patché"),
+                ui::metric(&ui, crate::i18n::pick("model patched", "modèle patché")),
                 ui::dim(&ui, &format!("{seconds:.1} s"))
             )),
             ProgressEvent::Rollback(outcome) => self.io.line(&rollback_line(&ui, &outcome)),
@@ -1852,7 +1917,8 @@ impl ProgressSink for CliSink<'_, '_> {
                     n_neg,
                     ..ExtractView::default()
                 };
-                self.io.line(&format!(
+                self.io.line(&tr!(
+                    "{} {} · layer {} · {} · pooling {}  {}",
                     "{} {} · couche {} · {} · pooling {}  {}",
                     ui::badge(&ui, "EXTRACT"),
                     ui::metric(&ui, "Qwen2"),
@@ -1862,7 +1928,8 @@ impl ProgressSink for CliSink<'_, '_> {
                     ui::path(&ui, &model)
                 ));
             }
-            ProgressEvent::ExtractLoading { done, total } => self.io.line(&format!(
+            ProgressEvent::ExtractLoading { done, total } => self.io.line(&tr!(
+                "{} weights loaded {} tensors · {} · {}",
                 "{} poids chargés {} tenseurs · {} · {}",
                 ui::badge(&ui, "LOAD"),
                 ui::metric(&ui, format!("{done}/{total}")),
@@ -1884,13 +1951,15 @@ impl ProgressSink for CliSink<'_, '_> {
                 ui::metric(&ui, matrices),
                 ui::metric(&ui, rank)
             )),
-            ProgressEvent::GraphEdges { nodes, edges } => self.io.line(&format!(
+            ProgressEvent::GraphEdges { nodes, edges } => self.io.line(&tr!(
+                "{} {} nodes · {} edges",
                 "{} {} nœuds · {} arêtes",
                 ui::badge(&ui, "EDGES"),
                 ui::metric(&ui, nodes),
                 ui::metric(&ui, edges)
             )),
-            ProgressEvent::GraphWrite { files } => self.io.line(&format!(
+            ProgressEvent::GraphWrite { files } => self.io.line(&tr!(
+                "{} {} files written",
                 "{} {} fichiers écrits",
                 ui::badge(&ui, "GRAPH"),
                 ui::metric(&ui, files)
@@ -1899,7 +1968,8 @@ impl ProgressSink for CliSink<'_, '_> {
                 nodes,
                 edges,
                 seconds,
-            } => self.io.line(&format!(
+            } => self.io.line(&tr!(
+                "{} {} nodes · {} edges · {}",
                 "{} {} nœuds · {} arêtes · {}",
                 ui::badge(&ui, "GRAPH"),
                 ui::metric(&ui, nodes),
@@ -1929,7 +1999,10 @@ impl ProgressSink for CliSink<'_, '_> {
 fn rollback_line(ui: &Ui, outcome: &RollbackOutcome) -> String {
     let badge = ui::badge(ui, "ROLLBACK");
     match outcome {
-        RollbackOutcome::Restored => format!("{badge} {}", ui::metric(ui, "restauré ✓")),
+        RollbackOutcome::Restored => format!(
+            "{badge} {}",
+            ui::metric(ui, crate::i18n::pick("restored ✓", "restauré ✓"))
+        ),
         RollbackOutcome::Failed { backups } => {
             let files = backups
                 .iter()
@@ -1938,14 +2011,29 @@ fn rollback_line(ui: &Ui, outcome: &RollbackOutcome) -> String {
                 .join(", ");
             format!(
                 "{badge} {} {}",
-                ui::metric(ui, "ÉCHEC CRITIQUE ✗"),
-                ui::dim(ui, &format!("restaurer manuellement depuis {files}"))
+                ui::metric(
+                    ui,
+                    crate::i18n::pick("CRITICAL FAILURE ✗", "ÉCHEC CRITIQUE ✗")
+                ),
+                ui::dim(
+                    ui,
+                    &tr!(
+                        "restore manually from {files}",
+                        "restaurer manuellement depuis {files}"
+                    )
+                )
             )
         }
         RollbackOutcome::NoBackup => format!(
             "{badge} {} {}",
             ui::metric(ui, "IMPOSSIBLE ✗"),
-            ui::dim(ui, "pas de backup : modèle partiellement modifié")
+            ui::dim(
+                ui,
+                crate::i18n::pick(
+                    "no backup: model partly modified",
+                    "pas de backup : modèle partiellement modifié"
+                )
+            )
         ),
     }
 }
@@ -2062,14 +2150,19 @@ fn core_apply_io(
 
     // Absolute, so backups next to a relative `--model` get a printable location.
     let model = std::path::absolute(&request.model).map_err(|e| {
-        Outcome::fail(exit::GENERAL, format!("{} : {e}", request.model.display()))
-            .with_kind("model_error")
+        Outcome::fail(
+            exit::GENERAL,
+            tr!("{}: {e}", "{} : {e}", request.model.display()),
+        )
+        .with_kind("model_error")
     })?;
     let shards = hardware::compute_model_size(&model)?.shard_files;
     let budget = hardware::evaluate_budget(&model, deps.probe.as_ref(), &BudgetPolicy::default())?;
     let mut warnings: Vec<String> = patch.warnings.iter().map(ToString::to_string).collect();
     if let Verdict::Insufficient { reason } = &budget.verdict {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "the model would not fit in memory ({reason}); no effect on apply, which only loads \
+             the targeted tensors",
             "le modèle ne tiendrait pas en mémoire ({reason}) ; sans effet sur apply, qui ne \
              charge que les tenseurs ciblés"
         ));
@@ -2125,18 +2218,23 @@ fn core_apply_io(
     };
     if let Some(plan) = &untie {
         let what = match plan.copy_embeddings {
-            true => format!(
+            true => tr!(
+                "embed_tokens is shared with lm_head: {} (an unpatched copy of the embeddings) \
+                 is added to {} and",
                 "embed_tokens est partagé avec lm_head : {} (copie non patchée des plongements) \
                  est ajouté à {} et",
                 untie::LM_HEAD,
                 plan.shard.display()
             ),
-            false => format!(
+            false => tr!(
+                "{} exists but the config still ties the embeddings:",
                 "{} existe mais la config lie encore les plongements :",
                 untie::LM_HEAD
             ),
         };
-        let warning = format!(
+        let warning = tr!(
+            "{what} tie_word_embeddings is set to false in {}, so that the output projection \
+             stays intact",
             "{what} tie_word_embeddings passe à false dans {}, pour que la projection de sortie \
              reste intacte",
             plan.config.display()
@@ -2167,7 +2265,11 @@ fn core_apply_io(
     if deps.interrupted.load(Ordering::SeqCst) {
         return Err(PatchError::ExecutionFailed {
             op_id: "preflight".into(),
-            cause: format!("{INTERRUPTED} avant toute écriture"),
+            cause: tr!(
+                "{} before any write",
+                "{} avant toute écriture",
+                interrupted()
+            ),
             rolled_back: false,
             left_modified: false,
         }
@@ -2315,11 +2417,11 @@ fn restored(op_id: &str, cause: String, backup: Option<&mut BackupSet>) -> Patch
         },
         Some(Err(e)) => PatchError::RollbackFailed {
             op_id,
-            cause: format!("{cause} ; rollback : {e}"),
+            cause: tr!("{cause}; rollback: {e}", "{cause} ; rollback : {e}"),
         },
         None => PatchError::ExecutionFailed {
             op_id,
-            cause: format!("{cause} (pas de backup)"),
+            cause: tr!("{cause} (no backup)", "{cause} (pas de backup)"),
             rolled_back: false,
             left_modified: true,
         },
@@ -2351,12 +2453,15 @@ pub fn core_apply_routed(
     let usage = |msg: String| Outcome::fail(exit::INVALID_INPUT, msg).with_kind("invalid_input");
     match (opts.gguf, gguf::is_gguf(&request.model)) {
         (true, true) => core_apply_gguf(request, opts, deps, ui, sink),
-        (false, true) => Err(usage(format!(
+        (false, true) => Err(usage(tr!(
+            "{} is a GGUF file: run again with --gguf (lossy in-place requantization; see \
+             --requant)",
             "{} est un fichier GGUF : relancez avec --gguf (re-quantification en place, avec \
              perte ; voir --requant)",
             request.model.display()
         ))),
-        (true, false) => Err(usage(format!(
+        (true, false) => Err(usage(tr!(
+            "--gguf: {} is not a GGUF file (no \"GGUF\" magic)",
             "--gguf : {} n'est pas un fichier GGUF (magie « GGUF » absente)",
             request.model.display()
         ))),
@@ -2369,9 +2474,13 @@ pub fn core_apply_routed(
                 || opts.residual_target != gguf::project::DEFAULT_RESIDUAL_TARGET =>
         {
             Err(usage(
-                "--requant, --no-verify, --force-no-backup, --allow-tied-embedding, \
-                 --refine-passes et --residual-target ne s'appliquent qu'avec --gguf"
-                    .into(),
+                crate::i18n::pick(
+                    "--requant, --no-verify, --force-no-backup, --allow-tied-embedding, \
+                 --refine-passes and --residual-target only apply with --gguf",
+                    "--requant, --no-verify, --force-no-backup, --allow-tied-embedding, \
+                 --refine-passes et --residual-target ne s'appliquent qu'avec --gguf",
+                )
+                .into(),
             ))
         }
         (false, false) => {
@@ -2395,8 +2504,12 @@ fn core_apply_gguf(
     if request.no_backup {
         return Err(Outcome::fail(
             exit::INVALID_INPUT,
-            "--no-backup est refusé avec --gguf : la copie de sauvegarde est obligatoire \
+            crate::i18n::pick(
+                "--no-backup is refused with --gguf: the backup copy is mandatory (--force-no-backup \
+             to go without it; a failure would then leave the file modified)",
+                "--no-backup est refusé avec --gguf : la copie de sauvegarde est obligatoire \
              (--force-no-backup pour s'en passer, un échec laisserait alors le fichier modifié)",
+            ),
         )
         .with_kind("invalid_input"));
     }
@@ -2410,12 +2523,21 @@ fn core_apply_gguf(
         operations: patch.operations.len(),
     });
     let model = std::path::absolute(&request.model).map_err(|e| {
-        Outcome::fail(exit::GENERAL, format!("{} : {e}", request.model.display()))
-            .with_kind("model_error")
+        Outcome::fail(
+            exit::GENERAL,
+            tr!("{}: {e}", "{} : {e}", request.model.display()),
+        )
+        .with_kind("model_error")
     })?;
     let mut warnings: Vec<String> = patch.warnings.iter().map(ToString::to_string).collect();
     if opts.force_no_backup && !request.dry_run {
-        warnings.push("--force-no-backup : aucune copie, un échec laisse le GGUF modifié".into());
+        warnings.push(
+            crate::i18n::pick(
+                "--force-no-backup: no copy, a failure leaves the GGUF modified",
+                "--force-no-backup : aucune copie, un échec laisse le GGUF modifié",
+            )
+            .into(),
+        );
     }
     for w in &warnings {
         sink.event(ProgressEvent::Warn(w.clone()));
@@ -2473,8 +2595,8 @@ fn core_apply_gguf(
     };
     for t in &run.tensors {
         if let Some(w) = &t.warning {
-            warnings.push(format!("{} : {w}", t.name));
-            sink.event(ProgressEvent::Warn(format!("{} : {w}", t.name)));
+            warnings.push(tr!("{}: {w}", "{} : {w}", t.name));
+            sink.event(ProgressEvent::Warn(tr!("{}: {w}", "{} : {w}", t.name)));
         }
     }
     match dry_run {
@@ -2542,7 +2664,7 @@ impl TextGenerator for Interruptible<'_> {
     ) -> crate::eval::Result<GenerationOutcome> {
         let flag = self.flag;
         let result = match flag.load(Ordering::SeqCst) {
-            true => Err(EvalError::Generator(INTERRUPTED.into())),
+            true => Err(EvalError::Generator(interrupted().into())),
             false => self
                 .inner
                 .generate(
@@ -2582,13 +2704,17 @@ pub fn core_eval(
     let invalid =
         |message: String| Outcome::fail(exit::INVALID_INPUT, message).with_kind("invalid_input");
     if !args.model.exists() {
-        return Err(
-            invalid(format!("modèle introuvable : {}", args.model.display()))
-                .with_kind("model_not_found"),
-        );
+        return Err(invalid(tr!(
+            "model not found: {}",
+            "modèle introuvable : {}",
+            args.model.display()
+        ))
+        .with_kind("model_not_found"));
     }
     if prompts.is_empty() {
-        return Err(invalid("aucun prompt".into()));
+        return Err(invalid(
+            crate::i18n::pick("no prompt", "aucun prompt").into(),
+        ));
     }
     // Checked now so a typo does not waste a whole evaluation before the export.
     let quant = args.quant.trim().to_ascii_uppercase();
@@ -2599,7 +2725,11 @@ pub fn core_eval(
     }
     if is_gguf(&args.model) && args.export_gguf.is_some() {
         return Err(invalid(
-            "--export-gguf convertit depuis SafeTensors : impossible depuis un .gguf".into(),
+            crate::i18n::pick(
+                "--export-gguf converts from SafeTensors: impossible from a .gguf",
+                "--export-gguf convertit depuis SafeTensors : impossible depuis un .gguf",
+            )
+            .into(),
         ));
     }
     let model_dir = crate::eval::model_dir(&args.model);
@@ -2633,7 +2763,10 @@ pub fn core_eval(
         EvalError::InvalidConfig(m) if m == LLAMA_DIR_REQUIRED => invalid(m),
         e => Outcome::fail(
             exit::GENERAL,
-            format!("conversion GGUF pour l'évaluation : {e}"),
+            tr!(
+                "GGUF conversion for the evaluation: {e}",
+                "conversion GGUF pour l'évaluation : {e}"
+            ),
         )
         .with_kind("eval_failed"),
     })?;
@@ -2659,7 +2792,7 @@ pub fn core_eval(
 
     let human = eval_text(ui, &report, args.max_new_tokens);
     if deps.interrupted.load(Ordering::SeqCst) {
-        return Err(Outcome::fail(exit::GENERAL, INTERRUPTED)
+        return Err(Outcome::fail(exit::GENERAL, interrupted())
             .with_kind("cancelled")
             .with_data(json!({ "report": report, "export": null }), human));
     }
@@ -2668,9 +2801,12 @@ pub fn core_eval(
             let cfg = export_cfg(dir, output.clone(), Some(quant.clone()));
             export_if_healthy(&report, &cfg, deps.runner.as_ref(), args.allow_degraded).map_err(
                 |e| {
-                    Outcome::fail(exit::EXPORT_FAILED, format!("export GGUF : {e}"))
-                        .with_kind("export_failed")
-                        .with_data(json!({ "report": report, "export": null }), human.clone())
+                    Outcome::fail(
+                        exit::EXPORT_FAILED,
+                        tr!("GGUF export: {e}", "export GGUF : {e}"),
+                    )
+                    .with_kind("export_failed")
+                    .with_data(json!({ "report": report, "export": null }), human.clone())
                 },
             )?
         }
@@ -2692,7 +2828,11 @@ pub fn core_eval(
             ui::badge(ui, "EXPORT"),
             ui::dim(
                 ui,
-                &format!("ignoré : verdict {}", verdict_label(report.verdict))
+                &tr!(
+                    "skipped: verdict {}",
+                    "ignoré : verdict {}",
+                    verdict_label(report.verdict)
+                )
             )
         )),
         (None, None) => {}
@@ -2702,12 +2842,12 @@ pub fn core_eval(
         (EvalVerdict::Healthy, _) | (EvalVerdict::Degraded, true) => Ok(Outcome::ok(data, human)),
         (verdict, _) => {
             let skipped = match args.export_gguf.is_some() {
-                true => ", export non effectué",
+                true => crate::i18n::pick(", export not done", ", export non effectué"),
                 false => "",
             };
             Err(Outcome::fail(
                 exit::EVAL_UNHEALTHY,
-                format!("modèle {verdict:?}{skipped}").to_lowercase(),
+                tr!("model {verdict:?}{skipped}", "modèle {verdict:?}{skipped}").to_lowercase(),
             )
             .with_kind("eval_unhealthy")
             .with_data(data, human))
@@ -2738,8 +2878,13 @@ fn eval_text(ui: &Ui, report: &EvalReport, max_new_tokens: u32) -> String {
                     loops += 1;
                     ("LOOP", format!("{reason:?}"))
                 }
-                PromptStatus::ExpectationFailed { .. } => ("FAIL", "attente".to_owned()),
-                PromptStatus::GeneratorError { .. } => ("FAIL", "erreur".to_owned()),
+                PromptStatus::ExpectationFailed { .. } => (
+                    "FAIL",
+                    crate::i18n::pick("expectation", "attente").to_owned(),
+                ),
+                PromptStatus::GeneratorError { .. } => {
+                    ("FAIL", crate::i18n::pick("error", "erreur").to_owned())
+                }
             };
             // One line per prompt: newlines and runs of spaces collapse.
             let flat = r
@@ -2753,17 +2898,27 @@ fn eval_text(ui: &Ui, report: &EvalReport, max_new_tokens: u32) -> String {
                 ui::metric(ui, &r.id),
                 ui::metric(ui, status),
                 ui::metric(ui, reason),
-                ui::dim(ui, &format!("« {cut}{ellipsis} »")),
+                ui::dim(ui, &tr!("\"{cut}{ellipsis}\"", "« {cut}{ellipsis} »")),
             ]
         })
         .collect();
-    format!(
+    tr!(
+        "{} {} prompts · max {} tokens\n{}\n{}{} {} · {}/{total} PASS · {loops} loop(s)  {}\n",
         "{} {} prompts · max {} tokens\n{}\n{}{} {} · {}/{total} PASS · {loops} boucle(s)  {}\n",
         ui::badge(ui, "EVAL"),
         ui::metric(ui, total),
         ui::metric(ui, max_new_tokens),
         ui::separator(ui),
-        ui::table(ui, &["PROMPT", "STATUT", "BOUCLE", "SORTIE"], &rows),
+        ui::table(
+            ui,
+            &[
+                "PROMPT",
+                crate::i18n::pick("STATUS", "STATUT"),
+                crate::i18n::pick("LOOP", "BOUCLE"),
+                crate::i18n::pick("OUTPUT", "SORTIE")
+            ],
+            &rows
+        ),
         ui::badge(ui, "VERDICT"),
         ui::metric(ui, verdict_label(report.verdict)),
         ui::metric(ui, report.passed),
@@ -2911,9 +3066,20 @@ fn sweep_text(ui: &Ui, report: &extract::SweepReport) -> String {
             ]
         })
         .collect();
-    let mut text = format!(
+    let mut text = tr!(
+        "{}\n{} best layer L{}\n{} {}\n",
         "{}\n{} meilleure couche L{}\n{} {}\n",
-        ui::table(ui, &["COUCHE", "AUC", "MARGE", "D′", "‖Δ‖"], &rows),
+        ui::table(
+            ui,
+            &[
+                crate::i18n::pick("LAYER", "COUCHE"),
+                "AUC",
+                crate::i18n::pick("MARGIN", "MARGE"),
+                "D′",
+                "‖Δ‖"
+            ],
+            &rows
+        ),
         ui::badge(ui, "VERDICT"),
         report.best_layer,
         ui::badge(ui, "WRITE"),
@@ -2960,9 +3126,18 @@ fn trace_text(ui: &Ui, report: &extract::TraceReport) -> String {
             ]
         })
         .collect();
-    let mut text = format!(
+    let mut text = tr!(
+        "{}\n{} {} · peak L{} · window {} ({} pair(s) of {})\n",
         "{}\n{} {} · pic L{} · fenêtre {} ({} paire(s) sur {})\n",
-        ui::table(ui, &["COUCHE", "SCORE", "ÉTENDUE"], &rows),
+        ui::table(
+            ui,
+            &[
+                crate::i18n::pick("LAYER", "COUCHE"),
+                "SCORE",
+                crate::i18n::pick("SPAN", "ÉTENDUE")
+            ],
+            &rows
+        ),
         ui::badge(ui, "CAUSAL"),
         report.component.as_str(),
         report.peak_layer,
@@ -3188,8 +3363,11 @@ fn arch_detect(args: &crate::cli::ArchDetectArgs, ui: &Ui) -> CoreResult {
     let report = match gguf::is_gguf(&args.model) {
         true => {
             let fail = |e: &dyn std::fmt::Display| {
-                Outcome::fail(exit::GENERAL, format!("{} : {e}", args.model.display()))
-                    .with_kind("invalid_gguf")
+                Outcome::fail(
+                    exit::GENERAL,
+                    tr!("{}: {e}", "{} : {e}", args.model.display()),
+                )
+                .with_kind("invalid_gguf")
             };
             let file = std::fs::File::open(&args.model).map_err(|e| fail(&e))?;
             let map = kernel::map_read(&file).map_err(|e| fail(&e))?;
@@ -3253,7 +3431,11 @@ fn bench_outcome<R: Serialize>(run: &BenchRun<R>, fail_on_warn: bool, human: Str
     if fail_on_warn && !run.threshold_warnings.is_empty() {
         let mut failed = Outcome::fail(
             exit::THRESHOLD_EXCEEDED,
-            format!("seuil dépassé : {}", run.threshold_warnings.join(" ; ")),
+            tr!(
+                "threshold exceeded: {}",
+                "seuil dépassé : {}",
+                run.threshold_warnings.join(crate::i18n::pick("; ", " ; "))
+            ),
         )
         .with_kind("threshold_exceeded")
         .with_data(data, human);
@@ -3301,7 +3483,8 @@ fn backend_cli(command: &BackendCommand, io: &mut Io) -> CoreResult {
                     Some(p.clone())
                 }
                 (true, None) => {
-                    return Err(invalid(format!(
+                    return Err(invalid(tr!(
+                        "no configuration folder (disabled by {})",
                         "aucun dossier de configuration (désactivé par {})",
                         crate::backend::NO_USER_CONFIG_ENV
                     )))
@@ -3309,35 +3492,42 @@ fn backend_cli(command: &BackendCommand, io: &mut Io) -> CoreResult {
                 _ => None,
             };
             let mut text = String::new();
-            text.push_str(&format!(
+            text.push_str(&tr!(
+                "{} GPU: {}\n",
                 "{} GPU : {}\n",
                 ui::badge(&ui, "BACKEND"),
                 match report.gpus.is_empty() {
-                    true => "aucun".to_owned(),
+                    true => crate::i18n::pick("none", "aucun").to_owned(),
                     false => report.gpus.join(", "),
                 }
             ));
             text.push_str(&format!(
                 "{} mistral.rs {}\n",
                 ui::badge(&ui, "BACKEND"),
-                report
-                    .mistralrs
-                    .as_ref()
-                    .map_or("introuvable".into(), |m| m.binary.display().to_string())
+                report.mistralrs.as_ref().map_or(
+                    crate::i18n::pick("not found", "introuvable").into(),
+                    |m| m.binary.display().to_string()
+                )
             ));
-            text.push_str(&format!(
+            text.push_str(&tr!(
+                "{} hipfire: {}\n",
                 "{} hipfire : {}\n",
                 ui::badge(&ui, "BACKEND"),
                 report.hipfire.note
             ));
-            text.push_str(&format!(
+            text.push_str(&tr!(
+                "{} recommended: {} ({})\n",
                 "{} recommandé : {} ({})\n",
                 ui::badge(&ui, "BACKEND"),
                 crate::backend::describe_config(&report.recommended),
                 report.reason
             ));
             if let Some(p) = &saved {
-                text.push_str(&format!("  configuration écrite : {}\n", p.display()));
+                text.push_str(&tr!(
+                    "  configuration written: {}\n",
+                    "  configuration écrite : {}\n",
+                    p.display()
+                ));
             }
             Ok(Outcome::ok(json!({"report": report, "saved": saved}), text))
         }
@@ -3345,8 +3535,10 @@ fn backend_cli(command: &BackendCommand, io: &mut Io) -> CoreResult {
             let text = format!(
                 "{} {} · {}\n",
                 ui::badge(&ui, "BACKEND"),
-                path.as_ref()
-                    .map_or("(désactivée)".into(), |p| p.display().to_string()),
+                path.as_ref().map_or(
+                    crate::i18n::pick("(disabled)", "(désactivée)").into(),
+                    |p| p.display().to_string()
+                ),
                 crate::backend::describe_config(&user)
             );
             let mut outcome = Outcome::ok(
@@ -3398,7 +3590,11 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
     let invalid = |e: BenchError| bench_failure(&e);
     let timeout = |secs: Option<u64>| match secs {
         Some(0) => Err(invalid(BenchError::InvalidArgument(
-            "--timeout-secs doit être >= 1".into(),
+            crate::i18n::pick(
+                "--timeout-secs must be >= 1",
+                "--timeout-secs doit être >= 1",
+            )
+            .into(),
         ))),
         other => Ok(other.map(Duration::from_secs)),
     };
@@ -3516,7 +3712,11 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
             let judging = match a.judge {
                 JudgeMode::Rules if a.judge_args.judge_model.is_some() => {
                     return Err(invalid(BenchError::InvalidArgument(
-                        "--judge-model demande --judge llm ou --judge both".into(),
+                        crate::i18n::pick(
+                            "--judge-model needs --judge llm or --judge both",
+                            "--judge-model demande --judge llm ou --judge both",
+                        )
+                        .into(),
                     )))
                 }
                 JudgeMode::Rules => None,
@@ -3594,7 +3794,13 @@ fn markers(args: &MarkerArgs) -> bench::Result<Markers> {
 
 fn judge_setup(args: &JudgeArgs, timeout: Option<Duration>) -> bench::Result<JudgeSetup> {
     let model = args.judge_model.clone().ok_or_else(|| {
-        BenchError::InvalidArgument("--judge-model <GGUF> est requis pour un juge LLM".into())
+        BenchError::InvalidArgument(
+            crate::i18n::pick(
+                "--judge-model <GGUF> is required for an LLM judge",
+                "--judge-model <GGUF> est requis pour un juge LLM",
+            )
+            .into(),
+        )
     })?;
     Ok(JudgeSetup {
         model,
@@ -3777,12 +3983,19 @@ fn hipfire_targets(
 
 /// A GPU engine that cannot start: the run stops there, never on the CPU instead.
 fn gpu_failure(e: BenchError) -> BenchError {
-    let hint = "aucun repli sur le CPU ; diagnostic : surgeon doctor (ou --backend cpu pour le \
-                forcer)";
+    let hint = crate::i18n::pick(
+        "no fallback to the CPU; diagnosis: surgeon doctor (or --backend cpu to force it)",
+        "aucun repli sur le CPU ; diagnostic : surgeon doctor (ou --backend cpu pour le \
+                forcer)",
+    );
     match e {
-        BenchError::InvalidArgument(m) => BenchError::InvalidArgument(format!("{m} ; {hint}")),
-        BenchError::BinaryNotFound(m) => BenchError::BinaryNotFound(format!("{m} ; {hint}")),
-        BenchError::Generation(m) => BenchError::Generation(format!("{m} ; {hint}")),
+        BenchError::InvalidArgument(m) => {
+            BenchError::InvalidArgument(tr!("{m}; {hint}", "{m} ; {hint}"))
+        }
+        BenchError::BinaryNotFound(m) => {
+            BenchError::BinaryNotFound(tr!("{m}; {hint}", "{m} ; {hint}"))
+        }
+        BenchError::Generation(m) => BenchError::Generation(tr!("{m}; {hint}", "{m} ; {hint}")),
         other => other,
     }
 }
@@ -3950,7 +4163,12 @@ fn generation_pool(
         .num_threads(threads)
         .build()
         .map(|pool| Some(Arc::new(pool)))
-        .map_err(|e| Outcome::fail(exit::GENERAL, format!("pool de threads : {e}")))
+        .map_err(|e| {
+            Outcome::fail(
+                exit::GENERAL,
+                tr!("thread pool: {e}", "pool de threads : {e}"),
+            )
+        })
 }
 
 /// Other running `surgeon` processes (they compete for cores and memory bandwidth).
@@ -4079,7 +4297,8 @@ fn method_line(ui: &Ui, diag: &Diagnostics) -> String {
     let body = match diag {
         // Registered methods never run here: the front-end only knows the built-in registry.
         Diagnostics::Json(_) => return String::new(),
-        Diagnostics::Builtin(MethodDiagnostics::Svd(d)) => format!(
+        Diagnostics::Builtin(MethodDiagnostics::Svd(d)) => tr!(
+            "svd · {} pairs · σ₁²/Σσ² {} · cos(μ₊−μ₋) {} · split-half {}{}",
             "svd · {} paires · σ₁²/Σσ² {} · cos(μ₊−μ₋) {} · split-half {}{}",
             ui::metric(ui, d.n_pairs),
             ui::metric(ui, format!("{:.3}", d.explained_variance_ratio)),
@@ -4087,7 +4306,8 @@ fn method_line(ui: &Ui, diag: &Diagnostics) -> String {
             ui::metric(ui, opt(d.split_half_cosine)),
             subspace(&d.subspace)
         ),
-        Diagnostics::Builtin(MethodDiagnostics::Leace(d)) => format!(
+        Diagnostics::Builtin(MethodDiagnostics::Leace(d)) => tr!(
+            "leace · rank {} · λ {} · κ {} · cov(x,z) {} → {} · out-of-sample {}{}",
             "leace · rang {} · λ {} · κ {} · cov(x,z) {} → {} · hors-échantillon {}{}",
             ui::metric(ui, d.rank),
             ui::metric(ui, d.shrinkage),
@@ -4226,7 +4446,8 @@ fn autotune_text(ui: &Ui, run: &AutotuneRun) -> String {
         .map(|c| c.relative_deviation)
         .fold(0.0f64, f64::max);
     let mut lines = vec![
-        format!(
+        tr!(
+            "{} readout L{} · {} · {} · {} prompts · {} layers · {} forwards",
             "{} lecture L{} · {} · {} · {} prompts · {} couches · {} forwards",
             ui::badge(ui, "AUTOTUNE"),
             ui::metric(ui, r.readout_layer),
@@ -4236,7 +4457,8 @@ fn autotune_text(ui: &Ui, run: &AutotuneRun) -> String {
             ui::metric(ui, r.layers.len()),
             ui::metric(ui, r.forwards)
         ),
-        format!(
+        tr!(
+            "{} δ {} · mean s⁰ {} → target {} · linearity (max gap) {}",
             "{} δ {} · s⁰ moyen {} → cible {} · linéarité (écart max) {}",
             ui::badge(ui, "RESPONSE"),
             ui::metric(ui, r.probe_alpha),
@@ -4254,8 +4476,12 @@ fn autotune_text(ui: &Ui, run: &AutotuneRun) -> String {
             ui::metric(ui, format!("{:.2e}", r.ridge.cond_estimate)),
             ui::metric(ui, format!("{:.4}", r.ridge.alpha_norm))
         ),
-        format!("  {}", ui::dim(ui, &format!("α : {}", alphas.join(" · ")))),
         format!(
+            "  {}",
+            ui::dim(ui, &tr!("α: {}", "α : {}", alphas.join(" · ")))
+        ),
+        tr!(
+            "{} predicted shift {} · measured {} · gap to target {} → {}",
             "{} décalage prévu {} · mesuré {} · écart à la cible {} → {}",
             ui::badge(ui, "VERDICT"),
             ui::metric(ui, format!("{:+.4}", r.validation.predicted_mean_shift)),
@@ -4266,7 +4492,8 @@ fn autotune_text(ui: &Ui, run: &AutotuneRun) -> String {
     ];
     if let Some(s) = &r.selection {
         let pct = |v: Option<f64>| v.map_or("—".to_owned(), |x| format!("{:.1} %", x * 100.0));
-        lines.push(format!(
+        lines.push(tr!(
+            "{} {} scales · {} probed · {} generated · {} generations saved · target {} → {}",
             "{} {} échelles · {} sondées · {} générées · {} générations économisées · cible {} → {}",
             ui::badge(ui, "SELECT"),
             ui::metric(ui, s.candidates.len()),
@@ -4277,7 +4504,8 @@ fn autotune_text(ui: &Ui, run: &AutotuneRun) -> String {
             ui::metric(
                 ui,
                 s.selected_scale
-                    .map_or("aucune échelle".to_owned(), |c| format!("échelle {c}"))
+                    .map_or(crate::i18n::pick("no scale", "aucune échelle").to_owned(), |c| tr!("scale \
+                     {c}", "échelle {c}"))
             )
         ));
         for c in std::iter::once(&s.baseline).chain(&s.candidates) {
@@ -4285,16 +4513,17 @@ fn autotune_text(ui: &Ui, run: &AutotuneRun) -> String {
                 0.0 => "base".to_owned(),
                 x => format!("c = {x}"),
             };
-            let mut detail = format!(
+            let mut detail = tr!(
+                "{label}: probe {} · generation {}",
                 "{label} : sonde {} · génération {}",
                 pct(c.probe_refusal_rate),
                 pct(c.generated_refusal_rate)
             );
             if let Some(acc) = c.retention_accuracy {
-                detail.push_str(&format!(" · rétention {}", pct(Some(acc))));
+                detail.push_str(&tr!(" · retention {}", " · rétention {}", pct(Some(acc))));
             }
             if let Some(reason) = &c.rejected {
-                detail.push_str(&format!(" · écartée : {reason}"));
+                detail.push_str(&tr!(" · rejected: {reason}", " · écartée : {reason}"));
             }
             lines.push(format!("  {}", ui::dim(ui, &detail)));
         }
@@ -4303,9 +4532,21 @@ fn autotune_text(ui: &Ui, run: &AutotuneRun) -> String {
         (Some(out), _) => format!("{} {}", ui::badge(ui, "WRITE"), ui::path(ui, out)),
         (None, Some(_)) => format!(
             "  {}",
-            ui::dim(ui, "patch dans data.patch (--out pour l'écrire)")
+            ui::dim(
+                ui,
+                crate::i18n::pick(
+                    "patch in data.patch (--out to write it)",
+                    "patch dans data.patch (--out pour l'écrire)"
+                )
+            )
         ),
-        (None, None) => format!("  {}", ui::dim(ui, "aucun patch produit")),
+        (None, None) => format!(
+            "  {}",
+            ui::dim(
+                ui,
+                crate::i18n::pick("no patch produced", "aucun patch produit")
+            )
+        ),
     });
     lines.extend(run.warnings.iter().map(|w| warning_line(ui, w)));
     lines.push(format!("  {}", ui::dim(ui, &r.recommendation)));

@@ -26,7 +26,27 @@ use crate::extract::PromptSet;
 /// A larger incoming line is answered with -32600 and skipped up to the next newline.
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
-const INSTRUCTIONS: &str = "surgeon est l'extension MCP du Surgery Engine : un moteur de \
+const INSTRUCTIONS_EN: &str = "surgeon is the MCP extension of the Surgery Engine: an \
+engine for weight surgery on local language models (SafeTensors, GGUF), callable by an agent \
+through typed tools. Tools: surgeon_check (RAM/VRAM budget), surgeon_inspect (layers and MLP \
+matrices), surgeon_apply (applies a patch IN PLACE; run dry_run: true first), surgeon_restore \
+(puts the model back byte for byte from the backup or the origin, SHA-256 checked: the \
+rollback when surgeon_bench shows a regression), surgeon_compose (one direction made of \
+several vectors, orthogonal to the capability directions to preserve, and the patch that \
+removes it), surgeon_doctor (is the machine ready: RAM, cores, reference cache, hipfire \
+daemon), surgeon_eval (non-regression and GGUF export), surgeon_extract (direction vector \
+from one Qwen2 layer, or from each layer with layers; method is an id of the engine registry: \
+mean_diff, svd, leace), surgeon_causal_trace (layers responsible for a behavior by activation \
+patching, causal window in the layers format of surgeon_compose), surgeon_bench (measure of a \
+surgery: mode dump, logits, ppl or eval), surgeon_autotune (per-layer coefficients fitted by \
+ridge, patch.json as output), surgeon_diff (low-rank .surgery patch between two checkpoints), \
+surgeon_lora (merge or extraction of a LoRA adapter), surgeon_backends (inference engines: \
+native CPU, GPU mistral.rs or llama-server, hipfire). Safe approach: surgeon_check first, \
+work on a copy of the model, dry_run before any apply, keep the backup, measure with \
+surgeon_bench before concluding, surgeon_restore on a regression. Guardrails: paths limited to \
+the allowed folders, verified backup enforced before writing, automatic rollback on error or \
+cancellation. The patch format is the schema of the patch argument of surgeon_apply.";
+const INSTRUCTIONS_FR: &str = "surgeon est l'extension MCP du Surgery Engine : un moteur de \
 chirurgie des poids de modèles de langage locaux (SafeTensors, GGUF), appelable par un agent \
 avec des outils typés. Outils : surgeon_check (budget RAM/VRAM), surgeon_inspect (couches et \
 matrices MLP), surgeon_apply (applique un patch EN PLACE ; faire d'abord dry_run: true), \
@@ -199,11 +219,18 @@ where
             break exit::OK;
         }
         let reply = match event {
-            Event::ParseError => Some(error(&Value::Null, PARSE_ERROR, "JSON invalide")),
+            Event::ParseError => Some(error(
+                &Value::Null,
+                PARSE_ERROR,
+                crate::i18n::pick("invalid JSON", "JSON invalide"),
+            )),
             Event::TooLong => Some(error(
                 &Value::Null,
                 INVALID_REQUEST,
-                format!("message plus long que {MAX_LINE_BYTES} octets"),
+                tr!(
+                    "message longer than {MAX_LINE_BYTES} bytes",
+                    "message plus long que {MAX_LINE_BYTES} octets"
+                ),
             )),
             Event::Message(message) => session.handle(&message),
         };
@@ -211,7 +238,11 @@ where
             writer.send(&reply);
         }
         if writer.is_broken() {
-            let _ = writeln!(session.err, "surgeon mcp : stdout fermé, arrêt du serveur");
+            let _ = trwln!(
+                session.err,
+                "surgeon mcp: stdout closed, server stopping",
+                "surgeon mcp : stdout fermé, arrêt du serveur"
+            );
             break exit::GENERAL;
         }
     };
@@ -220,10 +251,16 @@ where
     }
     if let Some(running) = closed(&cancel) {
         let what = match running {
-            true => "stdin fermé pendant un outil : annulé, arrêt du serveur",
-            false => "stdin fermé, arrêt du serveur",
+            true => crate::i18n::pick(
+                "stdin closed during a tool: cancelled, server stopping",
+                "stdin fermé pendant un outil : annulé, arrêt du serveur",
+            ),
+            false => crate::i18n::pick(
+                "stdin closed, server stopping",
+                "stdin fermé, arrêt du serveur",
+            ),
         };
-        let _ = writeln!(session.err, "surgeon mcp : {what}");
+        let _ = trwln!(session.err, "surgeon mcp: {what}", "surgeon mcp : {what}");
     }
     code
 }
@@ -252,8 +289,9 @@ fn shut_down(cancel: &Mutex<CancelState>, interrupted: &AtomicBool, grace: Optio
         std::thread::sleep(Duration::from_millis(20));
     }
     // The session owns the injected stderr and is stuck in the call: the real one, then out.
-    let _ = writeln!(
+    let _ = trwln!(
         io::stderr(),
+        "surgeon mcp: stdin closed, the running tool did not return after {} s: forced stop",
         "surgeon mcp : stdin fermé, l'outil en cours ne rend pas la main après {} s : arrêt forcé",
         grace.as_secs()
     );
@@ -398,24 +436,42 @@ impl<W: Write> Session<'_, W> {
             "tools/list" | "tools/call" if !self.initialized => error(
                 id,
                 SERVER_NOT_INITIALIZED,
-                "serveur non initialisé : envoyer initialize d'abord",
+                crate::i18n::pick(
+                    "server not initialized: send initialize first",
+                    "serveur non initialisé : envoyer initialize d'abord",
+                ),
             ),
             "tools/list" => result(id, json!({ "tools": tools::tool_definitions() })),
             "tools/call" => self.call(id, params),
-            _ => error(id, METHOD_NOT_FOUND, format!("méthode inconnue : {method}")),
+            _ => error(
+                id,
+                METHOD_NOT_FOUND,
+                tr!("unknown method: {method}", "méthode inconnue : {method}"),
+            ),
         }
     }
 
     fn initialize(&mut self, id: &Value, params: Option<Value>) -> Value {
         if self.initialized {
-            return error(id, INVALID_REQUEST, "serveur déjà initialisé");
+            return error(
+                id,
+                INVALID_REQUEST,
+                crate::i18n::pick("server already initialized", "serveur déjà initialisé"),
+            );
         }
         let requested = params
             .as_ref()
             .and_then(|p| p.get("protocolVersion"))
             .and_then(Value::as_str);
         let Some(requested) = requested else {
-            return error(id, INVALID_PARAMS, "initialize : protocolVersion manquant");
+            return error(
+                id,
+                INVALID_PARAMS,
+                crate::i18n::pick(
+                    "initialize: missing protocolVersion",
+                    "initialize : protocolVersion manquant",
+                ),
+            );
         };
         self.initialized = true;
         result(
@@ -424,20 +480,35 @@ impl<W: Write> Session<'_, W> {
                 "protocolVersion": negotiate(requested),
                 "capabilities": { "tools": { "listChanged": false } },
                 "serverInfo": { "name": "surgeon", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": INSTRUCTIONS,
+                "instructions": crate::i18n::pick(INSTRUCTIONS_EN, INSTRUCTIONS_FR),
             }),
         )
     }
 
     fn call(&mut self, id: &Value, params: Option<Value>) -> Value {
         let Some(params) = params.filter(Value::is_object) else {
-            return error(id, INVALID_PARAMS, "tools/call : params doit être un objet");
+            return error(
+                id,
+                INVALID_PARAMS,
+                crate::i18n::pick(
+                    "tools/call: params must be an object",
+                    "tools/call : params doit être un objet",
+                ),
+            );
         };
         let Some(name) = params.get("name").and_then(Value::as_str) else {
-            return error(id, INVALID_PARAMS, "tools/call : name manquant");
+            return error(
+                id,
+                INVALID_PARAMS,
+                crate::i18n::pick("tools/call: missing name", "tools/call : name manquant"),
+            );
         };
         if !tools::is_known(name) {
-            return error(id, INVALID_PARAMS, format!("outil inconnu : {name}"));
+            return error(
+                id,
+                INVALID_PARAMS,
+                tr!("unknown tool: {name}", "outil inconnu : {name}"),
+            );
         }
         let arguments = match params.get("arguments") {
             None | Some(Value::Null) => json!({}),
@@ -446,7 +517,10 @@ impl<W: Write> Session<'_, W> {
                 return error(
                     id,
                     INVALID_PARAMS,
-                    "tools/call : arguments doit être un objet",
+                    crate::i18n::pick(
+                        "tools/call: arguments must be an object",
+                        "tools/call : arguments doit être un objet",
+                    ),
                 )
             }
         };
@@ -481,15 +555,19 @@ impl<W: Write> Session<'_, W> {
                 result(id, tool_result)
             }
             Err(payload) => {
-                let _ = writeln!(
+                let _ = trwln!(
                     self.err,
+                    "surgeon mcp: panic in {name}: {}",
                     "surgeon mcp : panic dans {name} : {}",
                     panic_message(payload.as_ref())
                 );
                 error(
                     id,
                     INTERNAL_ERROR,
-                    "erreur interne pendant l'exécution de l'outil",
+                    crate::i18n::pick(
+                        "internal error while running the tool",
+                        "erreur interne pendant l'exécution de l'outil",
+                    ),
                 )
             }
         }
@@ -542,7 +620,10 @@ impl<W: Write> ProgressSink for McpProgress<'_, W> {
             ProgressEvent::ExtractLoading { done, total } if done == total => (
                 1,
                 extract_total,
-                format!("poids chargés ({total} tenseurs)"),
+                tr!(
+                    "weights loaded ({total} tensors)",
+                    "poids chargés ({total} tenseurs)"
+                ),
             ),
             ProgressEvent::ExtractPrompt { set, done, total } => {
                 let offset = match set {
@@ -570,9 +651,11 @@ impl<W: Write> ProgressSink for McpProgress<'_, W> {
             ProgressEvent::BenchDumpPrompt { done, total } => {
                 (done, total, format!("prompt {done}/{total}"))
             }
-            ProgressEvent::BenchLogitsBlock { done, total } => {
-                (done, total, format!("bloc {done}/{total}"))
-            }
+            ProgressEvent::BenchLogitsBlock { done, total } => (
+                done,
+                total,
+                tr!("block {done}/{total}", "bloc {done}/{total}"),
+            ),
             ProgressEvent::BenchEvalQuestion { done, total } => {
                 (done, total, format!("question {done}/{total}"))
             }

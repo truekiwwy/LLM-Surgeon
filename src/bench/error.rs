@@ -7,67 +7,66 @@ use crate::extract::ExtractError;
 /// stable `error.kind` here.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum BenchError {
-    #[error("argument invalide : {0}")]
+    #[error("{}", tr!("invalid argument: {0}", "argument invalide : {0}", .0))]
     InvalidArgument(String),
 
-    #[error("{} : {message}", .path.display())]
+    #[error("{}", tr!("{}: {message}", "{} : {message}", .path.display()))]
     Input { path: PathBuf, message: String },
 
-    #[error("{} existe déjà (--overwrite pour le remplacer)", .0.display())]
+    #[error("{}", tr!("{} already exists (--overwrite to replace it)", "{} existe déjà (--overwrite pour le remplacer)", .0.display()))]
     OutputExists(PathBuf),
 
-    #[error("ressources insuffisantes : {0}")]
+    #[error("{}", tr!("insufficient resources: {0}", "ressources insuffisantes : {0}", .0))]
     InsufficientResources(String),
 
     #[error("{0}")]
     BinaryNotFound(String),
 
-    #[error("vocabulaires différents : avant {before}, après {after}")]
+    #[error("{}", tr!("different vocabularies: before {before}, after {after}", "vocabulaires différents : avant {before}, après {after}"))]
     VocabMismatch { before: usize, after: usize },
 
-    #[error("formes incompatibles : avant {before:?}, après {after:?}")]
+    #[error("{}", tr!("incompatible shapes: before {before:?}, after {after:?}", "formes incompatibles : avant {before:?}, après {after:?}"))]
     ShapeMismatch {
         before: Vec<usize>,
         after: Vec<usize>,
     },
 
-    #[error(
-        "logits non finis (NaN, +Inf ou ligne entièrement à -Inf) dans le dump {side}, positions {positions:?}"
-    )]
+    #[error("{}", tr!("non-finite logits (NaN, +Inf or a row entirely at -Inf) in the {side} dump, positions \
+         {positions:?}", "logits non finis (NaN, +Inf ou ligne entièrement à -Inf) dans le dump {side}, positions {positions:?}"))]
     NonFiniteLogits {
         side: &'static str,
         positions: Vec<usize>,
     },
 
-    #[error("{step} a échoué (code {code}) :\n{stderr_tail}")]
+    #[error("{}", tr!("{step} failed (code {code}):\n{stderr_tail}", "{step} a échoué (code {code}) :\n{stderr_tail}"))]
     ProcessFailed {
         step: String,
         code: i32,
         stderr_tail: String,
     },
 
-    #[error("perplexité illisible dans la sortie de llama-perplexity ({reason}) :\n{stderr_tail}")]
+    #[error("{}", tr!("unreadable perplexity in the llama-perplexity output ({reason}):\n{stderr_tail}", "perplexité illisible dans la sortie de llama-perplexity ({reason}) :\n{stderr_tail}"))]
     PplParse { reason: String, stderr_tail: String },
 
-    #[error("délai dépassé après {after_ms} ms, processus arrêté")]
+    #[error("{}", tr!("timed out after {after_ms} ms, process stopped", "délai dépassé après {after_ms} ms, processus arrêté"))]
     Timeout { after_ms: u128 },
 
-    #[error("conversion GGUF : {0}")]
+    #[error("{}", tr!("GGUF conversion: {0}", "conversion GGUF : {0}", .0))]
     Conversion(String),
 
-    #[error("génération impossible : {0}")]
+    #[error("{}", tr!("generation failed: {0}", "génération impossible : {0}", .0))]
     Generation(String),
 
-    #[error("modèle : {0}")]
+    #[error("{}", tr!("model: {0}", "modèle : {0}", .0))]
     Model(String),
 
-    #[error("calcul : {0}")]
+    #[error("{}", tr!("computation: {0}", "calcul : {0}", .0))]
     Compute(String),
 
-    #[error("écriture de {} : {message}", .path.display())]
+    #[error("{}", tr!("writing {}: {message}", "écriture de {} : {message}", .path.display()))]
     Io { path: PathBuf, message: String },
 
-    #[error("bench annulé, aucun fichier écrit")]
+    #[error("{}", tr!("bench cancelled, no file written", "bench annulé, aucun fichier écrit"))]
     Cancelled,
 }
 

@@ -938,7 +938,7 @@ fn moe_ablation_patches_fused_and_per_expert_down_projections() {
         env["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("experts fusionnés"),
+            .contains("fused experts"),
         "{env}"
     );
     assert_eq!(std::fs::read(&model).unwrap(), before);

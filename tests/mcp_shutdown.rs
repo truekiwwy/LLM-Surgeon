@@ -101,7 +101,7 @@ fn closing_stdin_mid_benchmark_ends_the_server_within_two_seconds() {
         .read_to_string(&mut stderr)
         .unwrap();
     assert!(
-        stderr.contains("stdin fermé pendant un outil"),
+        stderr.contains("stdin closed during a tool"),
         "the shutdown is logged: {stderr}"
     );
 }

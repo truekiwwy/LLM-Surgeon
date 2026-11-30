@@ -333,7 +333,7 @@ fn check_verdict_drives_the_exit_code() {
     assert!(v["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("insuffisantes"));
+        .contains("insufficient"));
 
     let (code, _) = run_json(
         &deps(),
@@ -345,7 +345,7 @@ fn check_verdict_drives_the_exit_code() {
         &["check", "--model", s(&dir.path().join("absent"))],
     );
     assert_eq!(code, exit::GENERAL);
-    assert!(err.starts_with("erreur : "));
+    assert!(err.starts_with("error: "));
 }
 
 // ------------------------------------------------------------------ inspect
@@ -380,7 +380,7 @@ fn inspect_filters_and_streams_stats() {
 
     let (code, out, _) = run(&deps(), &["inspect", "--model", s(&m), "--layers", "5-9"]);
     assert_eq!(code, 0);
-    assert!(out.contains("aucun tenseur"));
+    assert!(out.contains("no MLP tensor"));
 }
 
 // ------------------------------------------------------------------ apply
@@ -854,7 +854,7 @@ fn binary_smoke() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("introuvable"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not found"));
 }
 
 // ------------------------------------------------------------------ terminal identity
@@ -967,13 +967,13 @@ fn inspect_golden_in_truecolor() {
     let expected = [
         "█▀█ █ █ ▀█▀  W E I G H T".to_owned(),
         "█ █ ▀▄▀  █   S U R G E O N".to_owned(),
-        "[INSPECT]  2 tenseurs sélectionnés".to_owned(),
+        "[INSPECT]  2 tensors selected".to_owned(),
         separator_line(),
-        "COUCHE   PROJ        DTYPE   SHAPE   TAILLE   MIN       MAX       MOYENNE   L2     "
+        "LAYER   PROJ        DTYPE   SHAPE   SIZE   MIN       MAX       MEAN      L2     "
             .to_owned(),
-        "[L0]     gate_proj   f32     2 × 3   24 B     1.0000    6.0000    3.5000    9.5394 "
+        "[L0]    gate_proj   f32     2 × 3   24 B   1.0000    6.0000    3.5000    9.5394 "
             .to_owned(),
-        "[L0]     down_proj   f32     3 × 2   24 B     10.0000   60.0000   35.0000   95.3939"
+        "[L0]    down_proj   f32     3 × 2   24 B   10.0000   60.0000   35.0000   95.3939"
             .to_owned(),
     ]
     .join("\n")
@@ -1001,14 +1001,14 @@ fn check_golden_in_truecolor() {
     assert_eq!(lines[0], "[CHECK]    weight-surgeon");
     assert_eq!(lines[1], separator_line());
     assert!(
-        lines[2].starts_with("  modèle        ") && lines[2].ends_with("model.safetensors"),
+        lines[2].starts_with("  model         ") && lines[2].ends_with("model.safetensors"),
         "{}",
         lines[2]
     );
-    assert_eq!(lines[3], format!("  taille        {len} B"));
-    assert_eq!(lines[4], "  RAM           64.00 GiB libres");
-    assert_eq!(lines[5], "  GPU           aucun");
-    assert!(lines[6].starts_with("  besoin        RAM ") && lines[6].contains(" · VRAM "));
+    assert_eq!(lines[3], format!("  size          {len} B"));
+    assert_eq!(lines[4], "  RAM           64.00 GiB free");
+    assert_eq!(lines[5], "  GPU           none");
+    assert!(lines[6].starts_with("  need          RAM ") && lines[6].contains(" · VRAM "));
     assert_eq!(lines[7], "[VERDICT]  FITS IN RAM ONLY");
     assert!(
         lines[8..].iter().all(|l| l.starts_with("  ! ")),
@@ -1021,7 +1021,7 @@ fn check_golden_in_truecolor() {
     assert_eq!(code, exit::GENERAL, "exit code unchanged by the identity");
     assert!(strip_ansi(&out).contains("[VERDICT]  INSUFFICIENT "));
     assert!(
-        strip_ansi(&err).starts_with("[ERREUR]   ressources insuffisantes"),
+        strip_ansi(&err).starts_with("[ERROR]    insufficient resources"),
         "{err:?}"
     );
 }
@@ -1051,10 +1051,10 @@ fn apply_badges_follow_the_real_steps() {
         "one line per finished operation"
     );
     assert!(
-        text.contains("[SHIFT]    g terminée · Δmax 0.5000 · 1 tenseurs"),
+        text.contains("[SHIFT]    g done · Δmax 0.5000 · 1 tensors"),
         "{text}"
     );
-    assert!(text.contains("✓ sha256 vérifié"));
+    assert!(text.contains("✓ sha256 verified"));
     assert!(
         !err.contains('\r') && !out.contains('\r'),
         "no carriage return off a TTY"
@@ -1064,7 +1064,7 @@ fn apply_badges_follow_the_real_steps() {
     let (code, out, _) = run(&deps, &["apply", "--model", s(&m), "--patch", s(&patch)]);
     assert_eq!(code, exit::EXECUTION_FAILED);
     let text = strip_ansi(&out);
-    assert!(text.contains("[ROLLBACK] restauré ✓"), "{text}");
+    assert!(text.contains("[ROLLBACK] restored ✓"), "{text}");
     assert!(!text.contains("[COMMIT]"));
 
     let (_dir, m, patch) = apply_case(false);
@@ -1075,7 +1075,7 @@ fn apply_badges_follow_the_real_steps() {
     assert_eq!(code, 0);
     let text = strip_ansi(&out);
     assert!(
-        text.contains("[DRY-RUN]  g · 1 tenseurs · vecteur de 3"),
+        text.contains("[DRY-RUN]  g · 1 tensors · vector of 3"),
         "{text}"
     );
     assert!(!text.contains("[BACKUP]") && !text.contains("[SHIFT]") && !text.contains("[COMMIT]"));
@@ -1112,16 +1112,16 @@ fn eval_golden_in_truecolor() {
     assert_eq!(lines[1], separator_line());
     assert_eq!(
         lines[2],
-        format!("PROMPT     STATUT   BOUCLE   SORTIE{}", " ".repeat(31))
+        format!("PROMPT     STATUS   LOOP   OUTPUT{}", " ".repeat(29))
     );
     assert_eq!(
         lines[3],
-        "prompt-1   PASS     —        « La capitale de la France est Par… »"
+        "prompt-1   PASS     —      \"La capitale de la France est Par…\""
     );
     assert_eq!(
         lines[5],
         format!(
-            "[VERDICT]  HEALTHY · 2/2 PASS · 0 boucle(s)  {}",
+            "[VERDICT]  HEALTHY · 2/2 PASS · 0 loop(s)  {}",
             "█".repeat(20)
         )
     );
@@ -1142,7 +1142,7 @@ fn eval_golden_in_truecolor() {
     let (code, out, _) = run_args_raw(&broken, &f.args(&["--export-gguf", s(&out_gguf)]));
     assert_eq!(code, exit::EVAL_UNHEALTHY);
     assert!(out.contains("LOOP     MarkerRepetition"), "{out}");
-    assert!(out.contains("[EXPORT]   ignoré : verdict BROKEN"), "{out}");
+    assert!(out.contains("[EXPORT]   skipped: verdict BROKEN"), "{out}");
 }
 
 #[test]
@@ -1536,7 +1536,7 @@ fn mcp_full_session_is_pure_json_rpc() {
     assert!(init_result["instructions"]
         .as_str()
         .unwrap()
-        .contains("sauvegarde"));
+        .contains("backup"));
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
         23
@@ -3002,10 +3002,10 @@ fn extract_human_ui_golden_and_json_without_ui_bytes() {
     );
     let expected = [
         format!(
-            "[EXTRACT]  Qwen2 · couche 2 · resid_post · pooling last  {}",
+            "[EXTRACT]  Qwen2 · layer 2 · resid_post · pooling last  {}",
             weight_surgeon::ui::truncate_middle(s(&f.model), width)
         ),
-        "[LOAD]     poids chargés 37/37 tenseurs · f32 · 34.9 KiB".to_owned(),
+        "[LOAD]     weights loaded 37/37 tensors · f32 · 34.9 KiB".to_owned(),
         "[FORWARD]  pos 6/6 · neg 6/6".to_owned(),
         format!(
             "[VERDICT]  d′ {d_prime} · accuracy {:.0}% · ‖Δ‖ {:.3}",
@@ -5875,7 +5875,7 @@ fn autotune_human_output_and_strict_json_on_the_binary() {
         ["[AUTOTUNE]", "[RESPONSE]", "[RIDGE]", "[VERDICT]"],
         "{text}"
     );
-    assert!(text.contains("patch dans data.patch"));
+    assert!(text.contains("patch in data.patch"));
 
     let output = binary()
         .arg("--json")
