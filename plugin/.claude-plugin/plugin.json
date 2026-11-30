@@ -1,7 +1,7 @@
 {
   "name": "llm-surgeon",
   "displayName": "LLM Surgeon",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Surgery Engine for local LLM weights (SafeTensors, GGUF) exposed to Claude as the `surgeon mcp` server, with a skill that enforces a safe surgery workflow: check first, work on a copy, dry run before apply, keep the backup, measure before concluding.",
   "author": {
     "name": "truekiwwy"

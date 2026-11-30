@@ -1,6 +1,6 @@
 [package]
 name = "surgeon-gui"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Desktop app of weight-surgeon: guided studio, AI agent, 3D model graph, checkpoint Pareto front and backend setup"
 license = "Apache-2.0"
