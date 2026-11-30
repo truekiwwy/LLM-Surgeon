@@ -32,15 +32,15 @@ use crate::patch::{LayerSelection, Projection};
 #[command(
     name = "surgeon",
     version,
-    about = "Surgery Engine : chirurgie des poids de LLM locaux, en terminal ou depuis un agent IA",
-    long_about = "surgeon est le front-end CLI du Surgery Engine : inspecter, modifier \
-(patch.json, .surgery, LoRA), évaluer et mesurer les poids de modèles de langage locaux \
-(SafeTensors, GGUF), en Rust pur sur CPU.\n\n\
-Le même moteur est appelable depuis un agent IA : `surgeon mcp` (extension MCP, outils \
-typés, dossiers autorisés, sauvegarde imposée) et `--json` (enveloppe stable). Les méthodes \
-d'extraction disponibles : `surgeon plugins list`.",
-    after_help = "Architecture et points d'extension : docs/ARCHITECTURE.md, docs/PLUGINS.md ; \
-serveur MCP : docs/MCP.md.",
+    about = "Surgery Engine: weight surgery for local LLMs, from a terminal or an AI agent",
+    long_about = "surgeon is the command line of the Surgery Engine: inspect, edit (patch.json, \
+.surgery, LoRA), evaluate and measure the weights of local language models (SafeTensors, \
+GGUF), in pure Rust.\n\n\
+An AI agent can drive the same engine: `surgeon mcp` (MCP server, typed tools, allowed \
+folders, mandatory backup) and `--json` (stable envelope). Available extraction methods: \
+`surgeon plugins list`.",
+    after_help = "Architecture and extension points: docs/ARCHITECTURE.md, docs/PLUGINS.md; \
+MCP server: docs/MCP.md.",
     styles = crate::ui::clap_styles()
 )]
 pub struct Cli {
@@ -54,8 +54,12 @@ pub struct Cli {
     pub verbose: u8,
     /// Write the progress as versioned NDJSON events to FILE, or to stderr with `-`
     /// (`surgeon schema --kind events`, docs/STUDIO.md). Outputs are unchanged.
-    #[arg(long, global = true, value_name = "FICHIER|-")]
+    #[arg(long, global = true, value_name = "FILE|-")]
     pub events: Option<std::path::PathBuf>,
+    /// Language of the messages. JSON keys, codes and files do not change with it. Read by
+    /// `main.rs` before parsing (`i18n::from_args`); declared here for the help and checks.
+    #[arg(long, global = true, value_enum, env = crate::i18n::LANG_ENV, default_value_t = crate::i18n::Lang::En)]
+    pub lang: crate::i18n::Lang,
 }
 
 #[derive(Debug, Clone, Subcommand)]

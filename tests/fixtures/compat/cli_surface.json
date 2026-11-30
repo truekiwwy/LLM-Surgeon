@@ -56,7 +56,30 @@
       "required": false,
       "short": null,
       "value_names": [
-        "FICHIER|-"
+        "FILE|-"
+      ]
+    },
+    {
+      "action": "Set",
+      "aliases": null,
+      "default_values": [
+        "en"
+      ],
+      "env": "SURGEON_LANG",
+      "global": true,
+      "hidden": false,
+      "id": "lang",
+      "long": "lang",
+      "num_args": "1",
+      "positional": false,
+      "possible_values": [
+        "en",
+        "fr"
+      ],
+      "required": false,
+      "short": null,
+      "value_names": [
+        "LANG"
       ]
     },
     {
@@ -190,7 +213,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -367,7 +413,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -829,7 +898,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -984,7 +1076,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -1305,7 +1420,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -1462,7 +1600,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -1677,7 +1838,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -2147,7 +2331,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -2445,7 +2652,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -2556,7 +2786,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -2715,7 +2968,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -2818,7 +3094,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -3050,7 +3349,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -3437,7 +3759,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -4169,7 +4514,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -4440,7 +4808,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -5345,7 +5736,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -5595,7 +6009,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -5792,7 +6229,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -6100,7 +6560,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -6826,7 +7309,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -7205,7 +7711,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -7288,7 +7817,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -7520,7 +8072,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -7777,7 +8352,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -7895,7 +8493,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -7977,7 +8598,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -8087,7 +8731,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -8169,7 +8836,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -8288,7 +8978,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -8406,7 +9119,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -8737,7 +9473,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -9129,7 +9888,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -9230,7 +10012,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -9331,7 +10136,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -9432,7 +10260,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -9533,7 +10384,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -10213,7 +11087,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -10296,7 +11193,30 @@
           "required": false,
           "short": null,
           "value_names": [
-            "FICHIER|-"
+            "FILE|-"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [
+            "en"
+          ],
+          "env": "SURGEON_LANG",
+          "global": true,
+          "hidden": false,
+          "id": "lang",
+          "long": "lang",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "en",
+            "fr"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "LANG"
           ]
         },
         {
@@ -10398,7 +11318,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {
@@ -10481,7 +11424,30 @@
               "required": false,
               "short": null,
               "value_names": [
-                "FICHIER|-"
+                "FILE|-"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [
+                "en"
+              ],
+              "env": "SURGEON_LANG",
+              "global": true,
+              "hidden": false,
+              "id": "lang",
+              "long": "lang",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "en",
+                "fr"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "LANG"
               ]
             },
             {

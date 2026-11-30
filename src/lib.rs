@@ -1,3 +1,7 @@
+// First: `tr!` and `trw!` must be defined before the modules that use them.
+#[macro_use]
+pub mod i18n;
+
 // p12 modules first (merge with p13 stays a pure addition).
 pub mod kernel;
 

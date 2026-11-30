@@ -2,10 +2,15 @@
 
 use std::io::{IsTerminal, Write};
 
-use weight_surgeon::app;
 use weight_surgeon::ui::Ui;
+use weight_surgeon::{app, i18n};
 
 fn main() {
+    // Before parsing, so that every message, parse errors included, is in that language.
+    i18n::set(i18n::from_args(
+        std::env::args_os(),
+        std::env::var_os(i18n::LANG_ENV),
+    ));
     // always_ansi passes every byte through untouched and turns on VT processing on
     // Windows consoles; whether colors are emitted at all is decided by Ui::detect.
     // Unlocked handles: a panic on a rayon thread must still reach stderr.

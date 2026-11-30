@@ -147,6 +147,9 @@
 //!   `surgeon_causal_trace` and now `surgeon_compose` also take mixed lists (`["0",
 //!   "18-35"]`) and mixed CSV (`"0,1,18-35"`); every former value stays valid. Only the
 //!   `schema` hash (the patch schema) and the tool schema hash moved.
+//! - message language: the global option `--lang <en|fr>` (env `SURGEON_LANG`, default `en`)
+//!   and the value name `FILE|-` of `--events` (was `FICHIER|-`). Human messages are English
+//!   unless French is asked for; no JSON key, error kind, tool schema or output hash moved.
 //!
 //! Apart from that value, no entry changed or disappeared, and the only output hashes that moved are the two
 //! schemas, which list those properties; every extraction file is still byte for byte what
