@@ -81,6 +81,19 @@ fn every_package_carries_the_licenses() {
 }
 
 #[test]
+fn the_install_scripts_fetch_the_release_assets_and_check_them() {
+    let sh = repo("install.sh");
+    for platform in ["linux-x64", "linux-arm64", "macos-arm64"] {
+        assert!(sh.contains(platform), "{platform}");
+    }
+    let ps = repo("install.ps1");
+    assert!(ps.contains("windows-x64"));
+    for script in [&sh, &ps] {
+        assert!(script.contains("SHA256SUMS") && script.contains("SHA-256 mismatch"));
+    }
+}
+
+#[test]
 fn the_binary_is_built_small_and_static() {
     // One workspace: the profiles live in the root manifest, `dist` is the GUI's.
     let manifest = repo("Cargo.toml");
