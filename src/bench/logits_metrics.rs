@@ -285,7 +285,8 @@ pub fn compare(
 ) -> Result<Comparison> {
     let (positions, vocab) = (before.positions, before.vocab);
     if k == 0 || k > vocab {
-        return Err(BenchError::InvalidArgument(format!(
+        return Err(BenchError::InvalidArgument(tr!(
+            "--top-k {k}: must be between 1 and the vocabulary size ({vocab})",
             "--top-k {k} : doit être entre 1 et la taille du vocabulaire ({vocab})"
         )));
     }
@@ -359,8 +360,8 @@ pub(crate) fn compare_rows(
             .collect();
         return Err(BenchError::NonFiniteLogits {
             side: match side {
-                BadSide::Before => "avant",
-                BadSide::After => "après",
+                BadSide::Before => crate::i18n::pick("before", "avant"),
+                BadSide::After => crate::i18n::pick("after", "après"),
             },
             positions: side_bad,
         });
@@ -473,7 +474,8 @@ pub fn run(
         ("--warn-top1-shift", req.warn_top1_shift),
     ] {
         if value.is_some_and(|v| !(v.is_finite() && v >= 0.0)) {
-            return Err(BenchError::InvalidArgument(format!(
+            return Err(BenchError::InvalidArgument(tr!(
+                "{name} must be a positive number",
                 "{name} doit être un nombre positif"
             )));
         }
@@ -488,18 +490,19 @@ pub fn run(
     let mut threshold_warnings = Vec::new();
     if let Some(t) = req.warn_kl {
         match (cmp.kl_infinite_positions, cmp.kl_mean) {
-            (n, _) if n > 0 => threshold_warnings.push(format!(
+            (n, _) if n > 0 => threshold_warnings.push(tr!(
+                "infinite KL on {n} position(s), beyond any threshold ({t})",
                 "KL infinie sur {n} position(s), au-delà de tout seuil ({t})"
             )),
-            (_, Some(mean)) if mean > t => {
-                threshold_warnings.push(format!("KL moyenne {mean:.4} > {t}"))
-            }
+            (_, Some(mean)) if mean > t => threshold_warnings
+                .push(tr!("mean KL {mean:.4} > {t}", "KL moyenne {mean:.4} > {t}")),
             _ => {}
         }
     }
     if let Some(t) = req.warn_top1_shift {
         if cmp.top1_shift_rate > t {
-            threshold_warnings.push(format!(
+            threshold_warnings.push(tr!(
+                "top-1 changed on {:.1} % of the positions > {:.1} %",
                 "top-1 changé sur {:.1} % des positions > {:.1} %",
                 cmp.top1_shift_rate * 100.0,
                 t * 100.0
@@ -804,7 +807,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(&err, BenchError::NonFiniteLogits { side: "avant", positions } if positions == &[2, 7]),
+            matches!(&err, BenchError::NonFiniteLogits { side: "before", positions } if positions == &[2, 7]),
             "{err:?}"
         );
         let stop = AtomicBool::new(true);

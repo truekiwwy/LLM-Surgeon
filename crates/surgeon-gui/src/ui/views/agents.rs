@@ -925,7 +925,7 @@ fn transcript_body(ui: &mut Ui, app: &SurgeonApp) {
                     let tool = name.rsplit("__").next().unwrap_or(name);
                     if tool == "surgeon_bench" && input["mode"] == "refusal_probe" {
                         c::status(ui, State::Warn, t("bench.heuristic"))
-                            .on_hover_text(weight_surgeon::bench::refusal::PROBE_CAVEAT);
+                            .on_hover_text(weight_surgeon::bench::refusal::probe_caveat());
                     }
                     if tool == "surgeon_compose" {
                         let removed = file_names(&input["ablate"]);

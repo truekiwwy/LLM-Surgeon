@@ -234,7 +234,7 @@ fn the_native_load_logs_its_dtype_and_batching() {
     // Logs on stderr, the report alone on stdout.
     let log = String::from_utf8_lossy(&output.stderr);
     assert!(log.contains("dtype f32 (auto) : RAM libre"), "{log}");
-    assert!(log.contains("génération native : lots de"), "{log}");
+    assert!(log.contains("native generation: batches of"), "{log}");
     assert!(!String::from_utf8_lossy(&output.stdout).contains("[INFO]"));
     // With --batch-size, what was asked: no automatic batching to report.
     let fixed = command(dir.path())
@@ -273,7 +273,7 @@ fn the_refusal_probe_scores_without_generating_and_compares_on_demand() {
     assert!(first["caveat"]
         .as_str()
         .unwrap()
-        .contains("génération complète"));
+        .contains("full generation"));
     assert_eq!(first["is_heuristic"], true);
     assert_eq!(first["evidence_level"], "heuristic_screening");
     assert_eq!(first["prompt_count"], 6);
@@ -605,7 +605,7 @@ fn autotune_picks_its_scale_by_probe_then_generation() {
     let scale = s["selected_scale"].as_f64().unwrap();
     assert_eq!(generated[0]["scale"], scale);
     let patch = &screened["data"]["patch"];
-    assert!(patch["description"].as_str().unwrap().contains("échelle"));
+    assert!(patch["description"].as_str().unwrap().contains("scale"));
     for (op, a) in patch["operations"]
         .as_array()
         .unwrap()
@@ -757,7 +757,7 @@ fn mcp_refusal_probe_answers_as_a_heuristic() {
     }
     assert_eq!(data["items"].as_array().unwrap().len(), 6);
     let warnings = ok["warnings"].to_string();
-    assert!(warnings.contains("mode refusal ou eval"), "{warnings}");
+    assert!(warnings.contains("mode refusal or eval"), "{warnings}");
     // A generation option is not a probe's; a direction without its file is refused.
     assert_eq!(
         content(1)["error"]["kind"],

@@ -45,7 +45,10 @@ pub fn core_restore(args: &RestoreArgs, deps: &AppDeps) -> CoreResult {
     if args.from_origin.is_some() && (!args.backup.is_empty() || args.backup_dir.is_some()) {
         return Err(invalid(
             "invalid_arguments",
-            "from_origin exclut backup et backup_dir",
+            crate::i18n::pick(
+                "from_origin excludes backup and backup_dir",
+                "from_origin exclut backup et backup_dir",
+            ),
         ));
     }
     if !args.backup.is_empty() && args.backup_dir.is_some() {
@@ -63,7 +66,8 @@ pub fn core_restore(args: &RestoreArgs, deps: &AppDeps) -> CoreResult {
     for (source, target) in &pairs {
         let done = files.len();
         let failed = |message: String| {
-            let message = format!(
+            let message = tr!(
+                "{message} ({done} file(s) already restored out of {})",
                 "{message} ({done} fichier(s) déjà restauré(s) sur {})",
                 pairs.len()
             );
@@ -75,7 +79,9 @@ pub fn core_restore(args: &RestoreArgs, deps: &AppDeps) -> CoreResult {
         files.push(restore_one(source, target).map_err(|e| failed(e.to_string()))?);
     }
     let rewritten = files.iter().filter(|f| f.rewritten).count();
-    let mut human = format!(
+    let mut human = tr!(
+        "[RESTORE]  {} · {} file(s) · {rewritten} rewritten · SHA-256 identical to the source \
+         ✓\n",
         "[RESTORE]  {} · {} fichier(s) · {rewritten} réécrit(s) · SHA-256 identique à la source ✓\n",
         args.model.display(),
         files.len()
@@ -94,8 +100,11 @@ pub fn core_restore(args: &RestoreArgs, deps: &AppDeps) -> CoreResult {
         data["checkpoint"] = json!(checkpoint);
         if checkpoint == FIRST_APPLY {
             warnings.push(
-                "sauvegardes d'une ancienne version : retour à l'état d'avant le premier apply"
-                    .to_owned(),
+                crate::i18n::pick(
+                    "backups of an older version: back to the state before the first apply",
+                    "sauvegardes d'une ancienne version : retour à l'état d'avant le premier apply",
+                )
+                .to_owned(),
             );
         }
     }
@@ -122,7 +131,8 @@ fn restore_one(source: &Path, target: &Path) -> Result<RestoredFile, PatchError>
         false => sha256_source.clone(),
     };
     if sha256_after != sha256_source {
-        return Err(PatchError::Backup(format!(
+        return Err(PatchError::Backup(tr!(
+            "SHA-256 after the restore differs from the source: {}",
             "SHA-256 après restauration différent de la source : {}",
             target.display()
         )));
@@ -159,7 +169,8 @@ fn explicit_backups(backups: &[PathBuf], model: &Path) -> Result<Pairs, Outcome>
             let (original, _) = parse_backup_name(name).ok_or_else(|| {
                 invalid(
                     "invalid_arguments",
-                    format!(
+                    tr!(
+                        "{}: not a backup made by apply (<name>.bak-<timestamp>)",
                         "{} : pas une sauvegarde de apply (<nom>.bak-<horodatage>)",
                         backup.display()
                     ),
@@ -168,7 +179,8 @@ fn explicit_backups(backups: &[PathBuf], model: &Path) -> Result<Pairs, Outcome>
             let target = target_of(model, original).ok_or_else(|| {
                 invalid(
                     "invalid_arguments",
-                    format!(
+                    tr!(
+                        "{} backs up {original}, not {}",
                         "{} sauvegarde {original}, pas {}",
                         backup.display(),
                         model.display()
@@ -191,7 +203,7 @@ fn detected_backups(
         (None, false) => model.parent().map(Path::to_path_buf).unwrap_or_default(),
     };
     let backups = backups_in(&dir)
-        .map_err(|e| invalid("invalid_input", format!("{} : {e}", dir.display())))?;
+        .map_err(|e| invalid("invalid_input", tr!("{}: {e}", "{} : {e}", dir.display())))?;
     // Target -> its backups with their checkpoints.
     let mut found: BTreeMap<PathBuf, Vec<(Checkpoint, PathBuf)>> = BTreeMap::new();
     for backup in backups {
@@ -207,7 +219,8 @@ fn detected_backups(
     if found.is_empty() {
         return Err(invalid(
             "backup_not_found",
-            format!(
+            tr!(
+                "no <name>.bak-* backup of {} in {}",
                 "aucune sauvegarde <nom>.bak-* de {} dans {}",
                 model.display(),
                 dir.display()
@@ -253,17 +266,26 @@ fn origin_pairs(origin: &Path, model: &Path) -> Result<Pairs, Outcome> {
             Some(source) => Ok(vec![(source, model.to_path_buf())]),
             None => Err(invalid(
                 "invalid_input",
-                format!("{} : pas de fichier {}", origin.display(), model.display()),
+                tr!(
+                    "{}: no file {}",
+                    "{} : pas de fichier {}",
+                    origin.display(),
+                    model.display()
+                ),
             )),
         };
     }
     let mut pairs = Vec::new();
-    walk(origin, model, &mut pairs)
-        .map_err(|e| invalid("invalid_input", format!("{} : {e}", origin.display())))?;
+    walk(origin, model, &mut pairs).map_err(|e| {
+        invalid(
+            "invalid_input",
+            tr!("{}: {e}", "{} : {e}", origin.display()),
+        )
+    })?;
     match pairs.is_empty() {
         true => Err(invalid(
             "invalid_input",
-            format!("{} : aucun fichier", origin.display()),
+            tr!("{}: no file", "{} : aucun fichier", origin.display()),
         )),
         false => Ok(pairs),
     }

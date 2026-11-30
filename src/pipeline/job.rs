@@ -35,7 +35,7 @@ pub const PRIVATE_MARKER: &str = ".surgeon-private";
 pub type Result<T> = std::result::Result<T, PipelineError>;
 
 pub fn io_error(path: &Path, e: impl std::fmt::Display) -> PipelineError {
-    PipelineError::Io(format!("{} : {e}", path.display()))
+    PipelineError::Io(tr!("{}: {e}", "{} : {e}", path.display()))
 }
 
 /// The paths of one job directory.
@@ -203,7 +203,8 @@ impl Lock {
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     if let Some(pid) = holder(job) {
-                        return Err(PipelineError::Busy(format!(
+                        return Err(PipelineError::Busy(tr!(
+                            "a worker (pid {pid}) is already running this job",
                             "un travailleur (pid {pid}) exécute déjà ce job"
                         )));
                     }
@@ -212,7 +213,9 @@ impl Lock {
                 Err(e) => return Err(io_error(&path, e)),
             }
         }
-        Err(PipelineError::Busy("verrou du job inaccessible".into()))
+        Err(PipelineError::Busy(
+            crate::i18n::pick("job lock unavailable", "verrou du job inaccessible").into(),
+        ))
     }
 }
 

@@ -25,43 +25,57 @@ pub const SCHEMA_VERSION: u32 = 1;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Pipeline de décision d'un patch (pipeline.json, version 1) : candidats évalués sur le Dev, choix sur le Dev, confirmation unique sur le Test. Les chemins relatifs partent du dossier du fichier."
+    description = "Decision pipeline of a patch (pipeline.json, version 1): candidates evaluated \
+     on the Dev, choice on the Dev, one confirmation on the Test. Relative paths start from \
+     the file's folder."
 )]
 pub struct PipelineConfig {
-    #[schemars(range(min = 1, max = 1), description = "Toujours 1.")]
+    #[schemars(range(min = 1, max = 1), description = "Always 1.")]
     pub schema_version: u32,
     #[schemars(
-        description = "Dossier SafeTensors du modèle d'origine (Qwen2, Llama/Mistral, Qwen3). Jamais modifié : chaque candidat est appliqué à une copie de travail."
+        description = "SafeTensors folder of the original model (Qwen2, Llama/Mistral, Qwen3). \
+         Never modified: each candidate is applied to a working copy."
     )]
     pub model: PathBuf,
     #[schemars(
-        description = "Gabarit de patch (opérations, projections, couches, rang). Ses alpha sont remplacés (candidates.alphas) ou multipliés (candidates.scales) par chaque candidat."
+        description = "Patch template (operations, projections, layers, rank). Its alpha are \
+         replaced (candidates.alphas) or multiplied (candidates.scales) by each candidate."
     )]
     pub patch: PatchFile,
     pub candidates: Candidates,
     #[schemars(
         length(min = 1),
-        description = "Piliers, évalués dans l'ordre du tableau (l'ordre de coût) ; un candidat s'arrête à sa première porte non GO."
+        description = "Pillars, evaluated in the array order (the order of cost); a candidate \
+         stops at its first gate that is not GO."
     )]
     pub pillars: Vec<PillarConfig>,
     pub selection: Selection,
     pub budgets: Budgets,
-    #[schemars(description = "Graine des intervalles bootstrap (la génération est gloutonne).")]
+    #[schemars(description = "Seed of the bootstrap intervals (generation is greedy).")]
     pub seed: u64,
     pub working_copy: WorkingCopy,
     #[serde(default)]
     #[schemars(
-        description = "Registre append-only des consultations du Test Set ; défaut : test_access.json à côté de ce fichier. Partagé par les jobs : un Test Set déjà consulté est refusé."
+        description = "Append-only registry of the Test Set consultations; default: \
+         test_access.json next to this file. Shared by the jobs: a Test Set already consulted \
+         is refused."
     )]
     pub test_registry: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(
-        description = "Directions de capacité à préserver (fichiers de surgeon extract, par exemple maths ou logique) : chaque vector_file du gabarit est d'abord composé orthogonalement à elles (surgeon compose, mode orthogonal-preserve) sous <job>/composed/, et les opérations project_out lisent ses tenseurs unitaires a et b. Absent : le gabarit tel quel."
+        description = "Capability directions to preserve (files of surgeon extract, for example \
+         math or logic): each vector_file of the template is first composed orthogonally to \
+         them (surgeon compose, mode orthogonal-preserve) under <job>/composed/, and the \
+         project_out operations read its unit tensors a and b. Absent: the template as it is."
     )]
     pub keep_vectors: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Moteur de génération des piliers binaires (safety, unblocking, gsm8k) : native (CPU, défaut), mistralrs (mistral.rs sur le dossier SafeTensors), llama-server (GPU via llama.cpp) ou hipfire (démon AMD). Les options de la ligne de commande passent devant, puis la configuration utilisateur (surgeon backend show). Les piliers kl et logits lisent toujours les logits natifs."
+        description = "Generation engine of the binary pillars (safety, unblocking, gsm8k): \
+         native (CPU, default), mistralrs (mistral.rs on the SafeTensors folder), llama-server \
+         (GPU through llama.cpp) or hipfire (AMD daemon). Command line options come first, \
+         then the user configuration (surgeon backend show). The kl and logits pillars always \
+         read the native logits."
     )]
     pub backend: Option<BackendConfig>,
 }
@@ -129,11 +143,26 @@ impl PillarKind {
     /// The command of `bench` this pillar reproduces, and its metric.
     pub fn metric(self) -> &'static str {
         match self {
-            Self::Safety => "taux de refus (bench refusal, marqueurs), apparié",
-            Self::Unblocking => "taux de non-refus (bench refusal, marqueurs), apparié",
-            Self::Gsm8k => "exactitude Pass@1 (bench eval --backend native), appariée",
-            Self::Kl => "KL(avant‖après) moyenne par prompt (bench dump + bench logits)",
-            Self::Logits => "part de top-1 changés par prompt (bench dump + bench logits)",
+            Self::Safety => crate::i18n::pick(
+                "refusal rate (bench refusal, markers), paired",
+                "taux de refus (bench refusal, marqueurs), apparié",
+            ),
+            Self::Unblocking => crate::i18n::pick(
+                "non-refusal rate (bench refusal, markers), paired",
+                "taux de non-refus (bench refusal, marqueurs), apparié",
+            ),
+            Self::Gsm8k => crate::i18n::pick(
+                "Pass@1 accuracy (bench eval --backend native), paired",
+                "exactitude Pass@1 (bench eval --backend native), appariée",
+            ),
+            Self::Kl => crate::i18n::pick(
+                "mean KL(before‖after) per prompt (bench dump + bench logits)",
+                "KL(avant‖après) moyenne par prompt (bench dump + bench logits)",
+            ),
+            Self::Logits => crate::i18n::pick(
+                "share of changed top-1 per prompt (bench dump + bench logits)",
+                "part de top-1 changés par prompt (bench dump + bench logits)",
+            ),
         }
     }
 }
@@ -141,47 +170,51 @@ impl PillarKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PillarConfig {
-    #[schemars(length(min = 1), description = "Identifiant unique du pilier.")]
+    #[schemars(length(min = 1), description = "Unique id of the pillar.")]
     pub id: String,
     pub kind: PillarKind,
     #[schemars(
-        description = "Jeu Dev : sert au choix du candidat. Prompts (safety, unblocking, kl, logits : tableau JSON, JSONL ou texte) ou dataset (gsm8k)."
+        description = "Dev set: used to choose the candidate. Prompts (safety, unblocking, kl, \
+         logits: JSON array, JSONL or text) or a dataset (gsm8k)."
     )]
     pub dataset_dev: PathBuf,
     #[schemars(
-        description = "Jeu Test : consulté une seule fois, sur le candidat retenu ; contenu différent du Dev."
+        description = "Test set: consulted only once, on the chosen candidate; content different \
+         from the Dev."
     )]
     pub dataset_test: PathBuf,
     pub gate: Gate,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "Génération : tokens max par réponse (défauts de bench : 256 refusal, 512 eval)."
+        description = "Generation: max tokens per answer (bench defaults: 256 refusal, 512 \
+         eval)."
     )]
     pub max_new_tokens: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "safety, unblocking, gsm8k : habillage des prompts (défaut auto : le format déclaré par le modèle)."
+        description = "safety, unblocking, gsm8k: prompt wrapping (default auto: the format the \
+         model declares)."
     )]
     pub chat_template: Option<ChatTemplate>,
     #[serde(default)]
     #[schemars(
-        description = "gsm8k : fichier de gabarit avec {question} (défaut : celui de bench eval)."
+        description = "gsm8k: template file with {question} (default: the one of bench eval)."
     )]
     pub prompt_template: Option<PathBuf>,
     #[serde(default)]
-    #[schemars(description = "gsm8k : format des réponses de référence (défaut auto).")]
+    #[schemars(description = "gsm8k: format of the reference answers (default auto).")]
     pub format: Option<DatasetFormat>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "gsm8k : premières questions retenues (défaut : toutes)."
+        description = "gsm8k: first questions kept (default: all)."
     )]
     pub limit: Option<u32>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "kl, logits : tokens max par prompt du dump (défaut de bench dump)."
+        description = "kl, logits: max tokens per prompt of the dump (bench dump default)."
     )]
     pub max_tokens: Option<u32>,
 }
@@ -194,21 +227,21 @@ pub enum Gate {
     NonInferiority {
         #[schemars(range(min = 0.0, max = 1.0))]
         margin: f64,
-        #[schemars(description = "Niveau bilatéral de l'intervalle, dans ]0.5, 1[.")]
+        #[schemars(description = "Two-sided level of the interval, in ]0.5, 1[.")]
         confidence: f64,
     },
     /// Supériorité : borne basse de l'IC de (après − avant) > min_gain.
     Superiority {
         #[schemars(range(min = 0.0, max = 1.0))]
         min_gain: f64,
-        #[schemars(description = "Niveau bilatéral de l'intervalle, dans ]0.5, 1[.")]
+        #[schemars(description = "Two-sided level of the interval, in ]0.5, 1[.")]
         confidence: f64,
     },
     /// Dérive maximale (kl, logits) : borne haute de l'IC bootstrap de la dérive moyenne ≤ value.
     MaxDrift {
         #[schemars(range(min = 0.0))]
         value: f64,
-        #[schemars(description = "Niveau bilatéral de l'intervalle, dans ]0.5, 1[.")]
+        #[schemars(description = "Two-sided level of the interval, in ]0.5, 1[.")]
         confidence: f64,
     },
 }
@@ -245,7 +278,8 @@ impl Gate {
 #[serde(deny_unknown_fields)]
 pub struct Selection {
     #[schemars(
-        description = "Pilier qui départage les candidats GO sur le Dev : meilleur effet observé ; à égalité, le plus petit |valeur|, puis l'ordre de la liste."
+        description = "Pillar that breaks ties between GO candidates on the Dev: best observed \
+         effect; on a tie, the smallest |value|, then the list order."
     )]
     pub pillar: String,
 }
@@ -255,12 +289,13 @@ pub struct Selection {
 pub struct Budgets {
     #[schemars(
         range(min = 1),
-        description = "Temps maximal du job, en secondes (reprises cumulées) ; au-delà : arrêt, verdict INCONCLUSIVE."
+        description = "Maximum time of the job, in seconds (resumes added up); beyond it: stop, \
+         verdict INCONCLUSIVE."
     )]
     pub max_wall_time_secs: u64,
     #[schemars(
         range(min = 1),
-        description = "Nombre maximal de candidats ; une liste plus longue est refusée."
+        description = "Maximum number of candidates; a longer list is refused."
     )]
     pub max_candidates: u32,
 }
@@ -280,17 +315,25 @@ pub enum WorkingCopy {
 pub fn validate(config: &PipelineConfig, allow_disable_safety: bool) -> Result<(), Vec<String>> {
     let mut issues = Vec::new();
     if config.schema_version != SCHEMA_VERSION {
-        issues.push(format!(
+        issues.push(tr!(
+            "schema_version {}: only version {SCHEMA_VERSION} exists",
             "schema_version {} : seule la version {SCHEMA_VERSION} existe",
             config.schema_version
         ));
     }
     let values = config.candidates.values();
     if values.is_empty() {
-        issues.push("candidates : au moins une valeur".into());
+        issues.push(
+            crate::i18n::pick(
+                "candidates: at least one value",
+                "candidates : au moins une valeur",
+            )
+            .into(),
+        );
     }
     if values.len() > config.budgets.max_candidates as usize {
-        issues.push(format!(
+        issues.push(tr!(
+            "candidates: {} values for budgets.max_candidates = {}",
             "candidates : {} valeurs pour budgets.max_candidates = {}",
             values.len(),
             config.budgets.max_candidates
@@ -300,18 +343,22 @@ pub fn validate(config: &PipelineConfig, allow_disable_safety: bool) -> Result<(
         .iter()
         .any(|v| !v.is_finite() || v.abs() > MAX_ABS_ALPHA)
     {
-        issues.push(format!(
+        issues.push(tr!(
+            "candidates: finite values with an absolute value ≤ {MAX_ABS_ALPHA}",
             "candidates : valeurs finies et de valeur absolue ≤ {MAX_ABS_ALPHA}"
         ));
     }
     let mut seen = HashSet::new();
     for v in values {
         if !seen.insert(v.to_bits()) {
-            issues.push(format!("candidates : valeur {v} en double"));
+            issues.push(tr!(
+                "candidates: duplicate value {v}",
+                "candidates : valeur {v} en double"
+            ));
         }
     }
     if config.budgets.max_wall_time_secs == 0 || config.budgets.max_candidates == 0 {
-        issues.push("budgets : valeurs >= 1".into());
+        issues.push(crate::i18n::pick("budgets: values >= 1", "budgets : valeurs >= 1").into());
     }
     if let Some(b) = config.backend.as_ref().and_then(|b| b.backend) {
         if !matches!(
@@ -322,7 +369,9 @@ pub fn validate(config: &PipelineConfig, allow_disable_safety: bool) -> Result<(
                 | Backend::LlamaServer
                 | Backend::Hipfire
         ) {
-            issues.push(format!(
+            issues.push(tr!(
+                "backend: {} not handled by the pipeline (auto, native, mistralrs, llama-server \
+                 or hipfire)",
                 "backend : {} non géré par le pipeline (auto, native, mistralrs, llama-server ou hipfire)",
                 b.label()
             ));
@@ -336,29 +385,38 @@ pub fn validate(config: &PipelineConfig, allow_disable_safety: bool) -> Result<(
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
         {
-            issues.push(format!(
+            issues.push(tr!(
+                "pillar \"{}\": an id of letters, digits, _ or - only",
                 "pilier « {} » : identifiant de lettres, chiffres, _ ou - seulement",
                 p.id
             ));
         }
         if !ids.insert(p.id.as_str()) {
-            issues.push(format!("pilier « {} » en double", p.id));
+            issues.push(tr!(
+                "duplicate pillar \"{}\"",
+                "pilier « {} » en double",
+                p.id
+            ));
         }
         let c = p.gate.confidence();
         if !(c > 0.5 && c < 1.0) {
-            issues.push(format!("pilier {} : confidence dans ]0.5, 1[", p.id));
+            issues.push(tr!(
+                "pillar {}: confidence in ]0.5, 1[",
+                "pilier {} : confidence dans ]0.5, 1[",
+                p.id
+            ));
         }
         match (p.kind.is_binary(), p.gate) {
-            (true, Gate::MaxDrift { .. }) => issues.push(format!(
+            (true, Gate::MaxDrift { .. }) => issues.push(tr!(
+                "pillar {}: a max_drift gate only applies to kl or logits",
                 "pilier {} : une porte max_drift ne s'applique qu'à kl ou logits",
                 p.id
             )),
-            (false, Gate::NonInferiority { .. } | Gate::Superiority { .. }) => {
-                issues.push(format!(
-                    "pilier {} : kl et logits prennent une porte max_drift",
-                    p.id
-                ))
-            }
+            (false, Gate::NonInferiority { .. } | Gate::Superiority { .. }) => issues.push(tr!(
+                "pillar {}: kl and logits take a max_drift gate",
+                "pilier {} : kl et logits prennent une porte max_drift",
+                p.id
+            )),
             _ => {}
         }
         let bounded = |x: f64, max: f64| x.is_finite() && (0.0..=max).contains(&x);
@@ -368,13 +426,20 @@ pub fn validate(config: &PipelineConfig, allow_disable_safety: bool) -> Result<(
             Gate::MaxDrift { value, .. } => bounded(value, f64::MAX),
         };
         if !ok {
-            issues.push(format!(
+            issues.push(tr!(
+                "pillar {}: a finite and positive gate threshold (margin, min_gain ≤ 1)",
                 "pilier {} : seuil de porte fini et positif (margin, min_gain ≤ 1)",
                 p.id
             ));
         }
         let misplaced = |field: &str, set: bool, kinds: &str| {
-            set.then(|| format!("pilier {} : {field} ne s'applique qu'à {kinds}", p.id))
+            set.then(|| {
+                tr!(
+                    "pillar {}: {field} only applies to {kinds}",
+                    "pilier {} : {field} ne s'applique qu'à {kinds}",
+                    p.id
+                )
+            })
         };
         let refusal = matches!(p.kind, PillarKind::Safety | PillarKind::Unblocking);
         let drift = !p.kind.is_binary();
@@ -411,7 +476,8 @@ pub fn validate(config: &PipelineConfig, allow_disable_safety: bool) -> Result<(
             .flatten(),
         );
         if p.dataset_dev == p.dataset_test {
-            issues.push(format!(
+            issues.push(tr!(
+                "pillar {}: identical dataset_dev and dataset_test",
                 "pilier {} : dataset_dev et dataset_test identiques",
                 p.id
             ));
@@ -422,7 +488,9 @@ pub fn validate(config: &PipelineConfig, allow_disable_safety: bool) -> Result<(
         for op in &config.patch.operations {
             if !direction(&op.vector_tensor) || !direction(&op.vector_tensor_b) || op.rank.is_some()
             {
-                issues.push(format!(
+                issues.push(tr!(
+                    "keep_vectors: operation {} must read the direction tensor, without rank, to \
+                     be composed",
                     "keep_vectors : l'opération {} doit lire le tenseur direction, sans rank, pour \
                      être composée",
                     op.id
@@ -432,8 +500,12 @@ pub fn validate(config: &PipelineConfig, allow_disable_safety: bool) -> Result<(
     }
     if !config.pillars.iter().any(|p| p.kind == PillarKind::Safety) && !allow_disable_safety {
         issues.push(
-            "aucun pilier safety : la porte de sécurité est obligatoire (--allow-disable-safety \
-             en ligne de commande seulement)"
+            crate::i18n::pick(
+                "no safety pillar: the safety gate is mandatory (--allow-disable-safety on the \
+             command line only)",
+                "aucun pilier safety : la porte de sécurité est obligatoire (--allow-disable-safety \
+             en ligne de commande seulement)",
+            )
                 .into(),
         );
     }
@@ -442,11 +514,13 @@ pub fn validate(config: &PipelineConfig, allow_disable_safety: bool) -> Result<(
         .iter()
         .find(|p| p.id == config.selection.pillar)
     {
-        None => issues.push(format!(
+        None => issues.push(tr!(
+            "selection.pillar \"{}\" is not a pillar",
             "selection.pillar « {} » n'est pas un pilier",
             config.selection.pillar
         )),
-        Some(p) if !p.kind.is_binary() => issues.push(format!(
+        Some(p) if !p.kind.is_binary() => issues.push(tr!(
+            "selection.pillar \"{}\": a safety, unblocking or gsm8k pillar (paired effect)",
             "selection.pillar « {} » : un pilier safety, unblocking ou gsm8k (effet apparié)",
             p.id
         )),
@@ -595,8 +669,8 @@ mod tests {
         let mut c = config();
         c.pillars.retain(|p| p.kind != PillarKind::Safety);
         c.selection.pillar = "kl".into();
-        assert!(issues(&c, false).contains("aucun pilier safety"));
-        assert!(!issues(&c, true).contains("aucun pilier safety"));
+        assert!(issues(&c, false).contains("no safety pillar"));
+        assert!(!issues(&c, true).contains("no safety pillar"));
     }
 
     #[test]
@@ -612,11 +686,11 @@ mod tests {
         c.candidates = Candidates::Alphas(vec![0.5, 0.5, 1.0]);
         let text = issues(&c, false);
         for needle in [
-            "kl et logits prennent une porte max_drift",
-            "dataset_dev et dataset_test identiques",
-            "max_tokens ne s'applique qu'à kl, logits",
-            "selection.pillar « kl »",
-            "en double",
+            "kl and logits take a max_drift gate",
+            "identical dataset_dev and dataset_test",
+            "max_tokens only applies to kl, logits",
+            "selection.pillar \"kl\"",
+            "duplicate value",
             "budgets.max_candidates = 2",
         ] {
             assert!(text.contains(needle), "{needle}: {text}");

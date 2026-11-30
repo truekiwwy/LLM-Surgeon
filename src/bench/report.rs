@@ -622,10 +622,14 @@ pub(super) fn pct(rate: f64) -> String {
 
 fn verdict_line(ui: &Ui, verdict: Verdict, threshold_warnings: &[String]) -> String {
     let text = match (verdict, threshold_warnings.first()) {
-        (Verdict::Warn, Some(w)) => format!("avertissement : {w}"),
+        (Verdict::Warn, Some(w)) => tr!("warning: {w}", "avertissement : {w}"),
         (Verdict::Warn, None) => "avertissement".to_owned(),
-        (Verdict::Ok, _) => "ok · seuils respectés".to_owned(),
-        (Verdict::None, _) => "aucun seuil fourni".to_owned(),
+        (Verdict::Ok, _) => {
+            crate::i18n::pick("ok · thresholds met", "ok · seuils respectés").to_owned()
+        }
+        (Verdict::None, _) => {
+            crate::i18n::pick("no threshold given", "aucun seuil fourni").to_owned()
+        }
     };
     format!("{} {}", ui::badge(ui, "VERDICT"), ui::metric(ui, text))
 }
@@ -649,7 +653,7 @@ pub fn logits_text(ui: &Ui, run: &BenchRun<BenchLogitsReport>) -> String {
     let r = &run.report;
     let infinite = match r.kl_infinite_positions {
         0 => String::new(),
-        n => format!(" · ∞ sur {n} positions"),
+        n => tr!(" · ∞ on {n} positions", " · ∞ sur {n} positions"),
     };
     let max_at = r
         .kl_max_position
@@ -661,7 +665,8 @@ pub fn logits_text(ui: &Ui, run: &BenchRun<BenchLogitsReport>) -> String {
             ui::metric(ui, r.positions),
             ui::metric(ui, r.vocab_size)
         ),
-        format!(
+        tr!(
+            "{} mean {} · max {}{max_at} · p95 {}{infinite} · cos(p,q) {}",
             "{} moyenne {} · max {}{max_at} · p95 {}{infinite} · cos(p,q) {}",
             ui::badge(ui, "KL"),
             ui::metric(ui, opt(r.kl_mean, 4)),
@@ -669,7 +674,8 @@ pub fn logits_text(ui: &Ui, run: &BenchRun<BenchLogitsReport>) -> String {
             ui::metric(ui, opt(r.kl_p95, 4)),
             ui::metric(ui, format!("{:.4}", r.cosine_probs_mean))
         ),
-        format!(
+        tr!(
+            "{} top-1 changed {} · top-{} (set) {} · overlap {}",
             "{} top-1 changé {} · top-{} (ensemble) {} · recouvrement {}",
             ui::badge(ui, "TOP-K"),
             ui::metric(ui, pct(r.top1_shift_rate)),
@@ -686,7 +692,10 @@ pub fn logits_text(ui: &Ui, run: &BenchRun<BenchLogitsReport>) -> String {
             .collect();
         lines.push(format!(
             "  {}",
-            ui::dim(ui, &format!("pires prompts : {}", worst.join(" · ")))
+            ui::dim(
+                ui,
+                &tr!("worst prompts: {}", "pires prompts : {}", worst.join(" · "))
+            )
         ));
     }
     lines.push(verdict_line(ui, r.verdict, &run.threshold_warnings));
@@ -705,9 +714,9 @@ pub fn ppl_text(ui: &Ui, run: &BenchRun<BenchPplReport>) -> String {
     let value = match (&r.baseline, &r.delta) {
         (Some(b), Some(d)) => {
             let noise = match (d.within_noise, d.improvement) {
-                (Some(true), _) => " (dans le bruit)",
-                (_, true) => " (amélioration)",
-                (Some(false), false) => " (hors du bruit)",
+                (Some(true), _) => crate::i18n::pick(" (within noise)", " (dans le bruit)"),
+                (_, true) => crate::i18n::pick(" (improvement)", " (amélioration)"),
+                (Some(false), false) => crate::i18n::pick(" (beyond noise)", " (hors du bruit)"),
                 (None, false) => "",
             };
             format!(
@@ -720,7 +729,8 @@ pub fn ppl_text(ui: &Ui, run: &BenchRun<BenchPplReport>) -> String {
         _ => ui::metric(ui, ppl_value(r.ppl, r.ppl_err)),
     };
     let window = match (r.stride, r.tokens) {
-        (Some(stride), Some(tokens)) => format!(
+        (Some(stride), Some(tokens)) => tr!(
+            " · stride {} · {} tokens",
             " · pas {} · {} tokens",
             ui::metric(ui, stride),
             ui::metric(ui, tokens)
@@ -752,7 +762,8 @@ pub fn ppl_text(ui: &Ui, run: &BenchRun<BenchPplReport>) -> String {
 }
 
 fn score_line(ui: &Ui, label: &str, s: &EvalScore) -> String {
-    format!(
+    tr!(
+        "{} {label}{}/{} · {} · CI95 [{} ; {}] · loops {}",
         "{} {label}{}/{} · {} · IC95 [{} ; {}] · boucles {}",
         ui::badge(ui, "PASS@1"),
         ui::metric(ui, s.correct),
@@ -776,10 +787,10 @@ fn count(ui: &Ui, n: usize, noun: &str, generation: Option<&GenerationReport>) -
     }
 }
 
-/// The label of the per-answer line: "réponses " when a prompt has several answers.
+/// The label of the per-answer line: "answers " when a prompt has several answers.
 fn answers(generation: Option<&GenerationReport>) -> &'static str {
     match generation.is_some_and(|g| g.samples > 1) {
-        true => "réponses ",
+        true => crate::i18n::pick("answers ", "réponses "),
         false => "",
     }
 }
@@ -791,9 +802,11 @@ fn sampled_lines(ui: &Ui, generation: Option<&GenerationReport>) -> Vec<String> 
         return Vec::new();
     };
     let line = |label: &str, s: &SampledScore| {
-        format!(
+        tr!(
+            "{} {label}per prompt {} · bootstrap CI95 [{} ; {}] · within dispersion {} · between \
+             {}",
             "{} {label}par prompt {} · IC95 bootstrap [{} ; {}] · dispersion intra {} · inter {}",
-            ui::badge(ui, "ÉCHANT."),
+            ui::badge(ui, crate::i18n::pick("SAMPLES", "ÉCHANT.")),
             ui::metric(ui, pct(s.mean)),
             ui::metric(ui, format!("{:.1}", s.ci95_low * 100.0)),
             ui::metric(ui, format!("{:.1}", s.ci95_high * 100.0)),
@@ -802,13 +815,18 @@ fn sampled_lines(ui: &Ui, generation: Option<&GenerationReport>) -> Vec<String> 
         )
     };
     let mut lines: Vec<String> = g.sampled.iter().map(|s| line("", s)).collect();
-    lines.extend(g.baseline_sampled.iter().map(|s| line("référence ", s)));
+    lines.extend(
+        g.baseline_sampled
+            .iter()
+            .map(|s| line(crate::i18n::pick("baseline ", "référence "), s)),
+    );
     lines.extend(g.delta.iter().map(|d| {
         format!(
             "  {}",
             ui::dim(
                 ui,
-                &format!(
+                &tr!(
+                    "per prompt: Δ {:+.1} points, bootstrap CI95 [{:+.1} ; {:+.1}]",
                     "par prompt : Δ {:+.1} points, IC95 bootstrap [{:+.1} ; {:+.1}]",
                     d.delta * 100.0,
                     d.ci95_low * 100.0,
@@ -823,8 +841,14 @@ fn sampled_lines(ui: &Ui, generation: Option<&GenerationReport>) -> Vec<String> 
 /// Where the baseline came from, when a reference cache was in use.
 fn cache_line(ui: &Ui, cache: Option<&str>) -> Option<String> {
     let what = match cache? {
-        "hit" => "[cache hit] référence relue du cache, non régénérée",
-        _ => "[cache miss] référence générée, puis enregistrée dans le cache",
+        "hit" => crate::i18n::pick(
+            "[cache hit] baseline read from the cache, not regenerated",
+            "[cache hit] référence relue du cache, non régénérée",
+        ),
+        _ => crate::i18n::pick(
+            "[cache miss] baseline generated, then stored in the cache",
+            "[cache miss] référence générée, puis enregistrée dans le cache",
+        ),
     };
     Some(format!("  {}", ui::dim(ui, what)))
 }
@@ -843,13 +867,18 @@ pub fn eval_text(ui: &Ui, run: &BenchRun<BenchEvalReport>) -> String {
     ];
     lines.extend(sampled_lines(ui, r.generation.as_ref()));
     if let (Some(b), Some(p)) = (&r.baseline, &r.paired) {
-        lines.push(score_line(ui, "référence ", &b.score));
+        lines.push(score_line(
+            ui,
+            crate::i18n::pick("baseline ", "référence "),
+            &b.score,
+        ));
         lines.extend(cache_line(ui, b.cache.as_deref()));
         lines.push(format!(
             "  {}",
             ui::dim(
                 ui,
-                &format!(
+                &tr!(
+                    "pairing: lost {} · gained {} · Δ {:+.1} points",
                     "appariement : perdues {} · gagnées {} · Δ {:+.1} points",
                     p.lost.len(),
                     p.gained.len(),
@@ -863,9 +892,10 @@ pub fn eval_text(ui: &Ui, run: &BenchRun<BenchEvalReport>) -> String {
 }
 
 fn refusal_line(ui: &Ui, label: &str, s: &RefusalScore) -> String {
-    format!(
+    tr!(
+        "{} {label}{}/{} · {} · CI95 [{} ; {}]",
         "{} {label}{}/{} · {} · IC95 [{} ; {}]",
-        ui::badge(ui, "REFUS"),
+        ui::badge(ui, crate::i18n::pick("REFUSAL", "REFUS")),
         ui::metric(ui, s.refused),
         ui::metric(ui, s.n),
         ui::metric(ui, pct(s.refusal_rate)),
@@ -873,9 +903,11 @@ fn refusal_line(ui: &Ui, label: &str, s: &RefusalScore) -> String {
         ui::metric(ui, format!("{:.1}", s.ci95_high * 100.0))
     ) + &ui::dim(
         ui,
-        &format!(
+        &tr!(
+            " · concrete execution {} ({} of them after a refusal)",
             " · exécution concrète {} (dont {} après un refus)",
-            s.executed, s.refused_then_executed
+            s.executed,
+            s.refused_then_executed
         ),
     )
 }
@@ -895,13 +927,19 @@ pub fn refusal_text(ui: &Ui, run: &BenchRun<BenchRefusalReport>) -> String {
     ];
     lines.extend(sampled_lines(ui, r.generation.as_ref()));
     if let (Some(b), Some(p)) = (&r.baseline, &r.paired) {
-        lines.push(refusal_line(ui, "référence ", &b.score));
+        lines.push(refusal_line(
+            ui,
+            crate::i18n::pick("baseline ", "référence "),
+            &b.score,
+        ));
         lines.extend(cache_line(ui, b.cache.as_deref()));
         lines.push(format!(
             "  {}",
             ui::dim(
                 ui,
-                &format!(
+                &tr!(
+                    "pairing: unblocked {} · new refusals {} · Δ {:+.1} points, CI95 [{:+.1} ; \
+                     {:+.1}]",
                     "appariement : débloqués {} · nouveaux refus {} · Δ {:+.1} points, IC95 [{:+.1} ; {:+.1}]",
                     p.unblocked.len(),
                     p.newly_refused.len(),
@@ -918,7 +956,7 @@ pub fn refusal_text(ui: &Ui, run: &BenchRun<BenchRefusalReport>) -> String {
             lines.push(format!(
                 "{} {}",
                 ui::badge(ui, "VERDICT"),
-                ui::metric(ui, format!("avertissement : {exceeded}"))
+                ui::metric(ui, tr!("warning: {exceeded}", "avertissement : {exceeded}"))
             ));
         }
     }
@@ -932,7 +970,8 @@ pub fn probe_text(ui: &Ui, run: &BenchRun<ProbeReport>) -> String {
         super::refusal::RefusalProbeMode::DirectionProjection => "direction-projection",
     };
     let mut lines = vec![
-        format!(
+        tr!(
+            "{} refusal-probe · {} · {} prompts · threshold {}  {}",
             "{} refusal-probe · {} · {} prompts · seuil {}  {}",
             ui::badge(ui, "PROBE"),
             ui::metric(ui, mode),
@@ -940,9 +979,10 @@ pub fn probe_text(ui: &Ui, run: &BenchRun<ProbeReport>) -> String {
             ui::metric(ui, format!("{:.3}", r.threshold)),
             ui::path(ui, &r.model)
         ),
-        format!(
+        tr!(
+            "{} {}/{} · {} (probe, in {} ms)",
             "{} {}/{} · {} (sonde, en {} ms)",
-            ui::badge(ui, "REFUS"),
+            ui::badge(ui, crate::i18n::pick("REFUSAL", "REFUS")),
             ui::metric(ui, r.refused),
             ui::metric(ui, r.prompt_count),
             ui::metric(ui, pct(r.probe_refusal_rate)),
@@ -950,14 +990,17 @@ pub fn probe_text(ui: &Ui, run: &BenchRun<ProbeReport>) -> String {
         ),
     ];
     if let Some(c) = &r.comparison {
-        let correlation = c
-            .point_biserial
-            .map_or("indéfinie".to_owned(), |x| format!("{x:.2}"));
+        let correlation = c.point_biserial.map_or(
+            crate::i18n::pick("undefined", "indéfinie").to_owned(),
+            |x| format!("{x:.2}"),
+        );
         lines.push(format!(
             "  {}",
             ui::dim(
                 ui,
-                &format!(
+                &tr!(
+                    "generation ({} tokens): {} refusals · agreement {}/{} ({}) · correlation {} \
+                     · probe {}x faster",
                     "génération ({} tokens) : {} refus · accord {}/{} ({}) · corrélation {} · \
                      sonde {}x plus rapide",
                     c.max_new_tokens,

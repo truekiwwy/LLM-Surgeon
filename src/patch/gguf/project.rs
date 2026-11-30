@@ -160,7 +160,7 @@ impl Projector<'_> {
         let wave = self.wave_bytes(k * cols);
         for (w, chunk) in bytes.chunks(wave).enumerate() {
             if cancelled() {
-                return Err(INTERRUPTED.into());
+                return Err(interrupted().into());
             }
             let first = w * wave / row_bytes;
             let partials: Vec<Vec<f64>> = chunk
@@ -208,7 +208,7 @@ impl Projector<'_> {
         };
         for (w, chunk) in bytes.chunks(wave).enumerate() {
             if cancelled() {
-                return Err(INTERRUPTED.into());
+                return Err(interrupted().into());
             }
             let first = w * wave / row_bytes;
             let parts: Vec<Sweep> = chunk
@@ -344,8 +344,13 @@ impl Projector<'_> {
                 .for_each(|(c, e)| *c += e);
         }
         // `passes.max(1)`: the loop ran at least once.
-        best.map(|plan| Plan { history, ..plan })
-            .ok_or_else(|| "project_out : aucune passe mesurée".to_owned())
+        best.map(|plan| Plan { history, ..plan }).ok_or_else(|| {
+            crate::i18n::pick(
+                "project_out: no pass measured",
+                "project_out : aucune passe mesurée",
+            )
+            .to_owned()
+        })
     }
 
     /// The write pass: rows `first_row..` of `chunk` (their original bytes) receive the
@@ -366,4 +371,9 @@ impl Projector<'_> {
     }
 }
 
-pub(super) const INTERRUPTED: &str = "interrompu (Ctrl-C ou annulation)";
+pub(super) fn interrupted() -> &'static str {
+    crate::i18n::pick(
+        "interrupted (Ctrl-C or cancellation)",
+        "interrompu (Ctrl-C ou annulation)",
+    )
+}

@@ -596,7 +596,11 @@ pub fn run(
 ) -> Result<BenchRun<BenchEvalReport>> {
     if req.max_new_tokens == 0 {
         return Err(BenchError::InvalidArgument(
-            "--max-new-tokens doit être >= 1".into(),
+            crate::i18n::pick(
+                "--max-new-tokens must be >= 1",
+                "--max-new-tokens doit être >= 1",
+            )
+            .into(),
         ));
     }
     if req
@@ -604,12 +608,19 @@ pub fn run(
         .is_some_and(|m| !(m.is_finite() && (0.0..=1.0).contains(&m)))
     {
         return Err(BenchError::InvalidArgument(
-            "--min-accuracy doit être entre 0 et 1".into(),
+            crate::i18n::pick(
+                "--min-accuracy must be between 0 and 1",
+                "--min-accuracy doit être entre 0 et 1",
+            )
+            .into(),
         ));
     }
     for model in std::iter::once(&req.model).chain(&req.baseline_model) {
         if !model.exists() {
-            return Err(BenchError::input(model, "modèle introuvable"));
+            return Err(BenchError::input(
+                model,
+                crate::i18n::pick("model not found", "modèle introuvable"),
+            ));
         }
     }
     let items = dataset::load(&req.dataset, req.format, req.limit)?;
@@ -680,16 +691,20 @@ pub fn run(
     let mut warnings = cache_notes;
     let mut threshold_warnings = Vec::new();
     if main.n < SMALL_SAMPLE {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "small sample (n = {}): the confidence interval is wide (± {:.1} points)",
             "échantillon réduit (n = {}) : l'intervalle de confiance est large (± {:.1} points)",
             main.n,
             (main.ci95_high - main.ci95_low) / 2.0 * 100.0
         ));
     }
     if main.truncated > 0 {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "{} generation(s) out of {} cut by max_new_tokens = {} before the end of the answer",
             "{} génération(s) sur {} coupée(s) par max_new_tokens = {} avant la fin de la réponse",
-            main.truncated, main.n, req.max_new_tokens
+            main.truncated,
+            main.n,
+            req.max_new_tokens
         ));
     }
     if let Some(min) = req.min_accuracy {
@@ -1000,10 +1015,7 @@ mod tests {
         assert_eq!(r.items[1].rule.as_deref(), Some("boxed"));
         assert_eq!(r.verdict, Verdict::Warn);
         assert_eq!(run.threshold_warnings.len(), 1);
-        assert!(run
-            .warnings
-            .iter()
-            .any(|w| w.contains("échantillon réduit")));
+        assert!(run.warnings.iter().any(|w| w.contains("small sample")));
         let (lo, hi) = wilson(2, 5);
         assert_eq!((r.score.ci95_low, r.score.ci95_high), (lo, hi));
         assert!(r.baseline.is_none() && r.paired.is_none());

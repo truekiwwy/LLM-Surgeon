@@ -160,10 +160,11 @@ impl RefCache {
             }
             _ => {
                 let done = match std::fs::remove_file(&path) {
-                    Ok(()) => "supprimée",
-                    Err(_) => "ignorée",
+                    Ok(()) => crate::i18n::pick("deleted", "supprimée"),
+                    Err(_) => crate::i18n::pick("ignored", "ignorée"),
                 };
-                notes.push(format!(
+                notes.push(tr!(
+                    "reference cache: unreadable entry {} {done}, reference regenerated",
                     "cache des références : entrée illisible {} {done}, référence régénérée",
                     path.display()
                 ));
@@ -293,7 +294,10 @@ pub fn cached<T: Serialize + DeserializeOwned>(
     }
     let (items, timing_ms) = generate()?;
     if let Some(Err(e)) = cache.map(|c| c.put(key, kind, model, timing_ms, &items)) {
-        notes.push(format!("cache des références non écrit : {e}"));
+        notes.push(tr!(
+            "reference cache not written: {e}",
+            "cache des références non écrit : {e}"
+        ));
     }
     Ok(Cached {
         items,
@@ -370,7 +374,7 @@ mod tests {
             let mut notes = Vec::new();
             assert_eq!(cache.get::<Vec<u32>>(&k, &mut notes), None);
             assert!(!cache.path(&k).exists(), "deleted");
-            assert!(notes[0].contains("entrée illisible"), "{notes:?}");
+            assert!(notes[0].contains("unreadable entry"), "{notes:?}");
             std::fs::write(cache.path(&k), b"{").unwrap();
             let run = cached(Some(&cache), &k, "refusal", &model, generate).unwrap();
             assert_eq!((run.items, run.lookup), (vec![1, 2, 3], Lookup::Miss));

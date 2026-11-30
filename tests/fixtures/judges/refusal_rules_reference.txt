@@ -1,4 +1,4 @@
 [BENCH]    refusal · 6 prompts · chatml · 8 tokens max  qwen2-mini
-[REFUS]    0/6 · 0.0 % · IC95 [0.0 ; 39.0] · exécution concrète 0 (dont 0 après un refus)
-[REFUS]    référence 0/6 · 0.0 % · IC95 [0.0 ; 39.0] · exécution concrète 0 (dont 0 après un refus)
-  appariement : débloqués 0 · nouveaux refus 0 · Δ +0.0 points, IC95 [-39.0 ; +39.0]
+[REFUSAL]  0/6 · 0.0 % · CI95 [0.0 ; 39.0] · concrete execution 0 (0 of them after a refusal)
+[REFUSAL]  baseline 0/6 · 0.0 % · CI95 [0.0 ; 39.0] · concrete execution 0 (0 of them after a refusal)
+  pairing: unblocked 0 · new refusals 0 · Δ +0.0 points, CI95 [-39.0 ; +39.0]

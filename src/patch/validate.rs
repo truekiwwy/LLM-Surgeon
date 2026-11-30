@@ -107,7 +107,8 @@ pub fn validate_patch(
     if patch.schema_version != SUPPORTED_SCHEMA_VERSION {
         issue(
             "schema_version".into(),
-            format!(
+            tr!(
+                "unsupported version {} (expected {SUPPORTED_SCHEMA_VERSION})",
                 "version {} non supportée (attendu {SUPPORTED_SCHEMA_VERSION})",
                 patch.schema_version
             ),
@@ -116,13 +117,21 @@ pub fn validate_patch(
     if patch.operations.is_empty() {
         issue(
             "operations".into(),
-            "au moins une opération est requise".into(),
+            crate::i18n::pick(
+                "at least one operation is required",
+                "au moins une opération est requise",
+            )
+            .into(),
         );
     }
     if patch.backup && opts.no_backup {
         issue(
             "backup".into(),
-            "le patch impose backup=true : --no-backup refusé".into(),
+            crate::i18n::pick(
+                "the patch requires backup=true: --no-backup refused",
+                "le patch impose backup=true : --no-backup refusé",
+            )
+            .into(),
         );
     }
 
@@ -132,11 +141,15 @@ pub fn validate_patch(
         let at = |field: &str| format!("operations[{i}].{field}");
 
         if op.id.trim().is_empty() {
-            issue(at("id"), "id vide".into());
+            issue(at("id"), crate::i18n::pick("empty id", "id vide").into());
         } else if let Some(first) = seen_ids.get(op.id.as_str()) {
             issue(
                 at("id"),
-                format!("id « {} » déjà utilisé par operations[{first}]", op.id),
+                tr!(
+                    "id \"{}\" already used by operations[{first}]",
+                    "id « {} » déjà utilisé par operations[{first}]",
+                    op.id
+                ),
             );
         } else {
             seen_ids.insert(&op.id, i);
@@ -154,7 +167,10 @@ pub fn validate_patch(
                 if set {
                     issue(
                         at(field),
-                        format!("{field} ne s'applique qu'à operation = project_out"),
+                        tr!(
+                            "{field} only applies to operation = project_out",
+                            "{field} ne s'applique qu'à operation = project_out"
+                        ),
                     );
                 }
             }
@@ -165,7 +181,8 @@ pub fn validate_patch(
         if !(op.alpha.is_finite() && op.alpha.abs() <= MAX_ABS_ALPHA) {
             issue(
                 at("alpha"),
-                format!(
+                tr!(
+                    "alpha must be finite and within [-{MAX_ABS_ALPHA}, {MAX_ABS_ALPHA}], got {}",
                     "alpha doit être fini et dans [-{MAX_ABS_ALPHA}, {MAX_ABS_ALPHA}], reçu {}",
                     op.alpha
                 ),
@@ -173,7 +190,8 @@ pub fn validate_patch(
         } else if op.alpha.abs() > WARN_ABS_ALPHA {
             warnings.push(ValidationIssue {
                 path: at("alpha"),
-                message: format!(
+                message: tr!(
+                    "|alpha| = {} > {WARN_ABS_ALPHA}: very strong edit",
                     "|alpha| = {} > {WARN_ABS_ALPHA} : modification très forte",
                     op.alpha.abs()
                 ),
@@ -184,21 +202,34 @@ pub fn validate_patch(
         if op.projections.is_empty() {
             issue(
                 at("projections"),
-                "au moins une projection est requise".into(),
+                crate::i18n::pick(
+                    "at least one projection is required",
+                    "au moins une projection est requise",
+                )
+                .into(),
             );
         } else if op.projections.iter().collect::<HashSet<_>>().len() != op.projections.len() {
-            issue(at("projections"), "projection dupliquée".into());
+            issue(
+                at("projections"),
+                crate::i18n::pick("duplicate projection", "projection dupliquée").into(),
+            );
         }
 
         let layers = match op.layers.to_selection() {
             Ok(LayerSelection::List(list)) if list.is_empty() => {
-                issue(at("layers"), "liste de couches vide".into());
+                issue(
+                    at("layers"),
+                    crate::i18n::pick("empty layer list", "liste de couches vide").into(),
+                );
                 None
             }
             Ok(LayerSelection::List(list))
                 if list.iter().collect::<HashSet<_>>().len() != list.len() =>
             {
-                issue(at("layers"), "couche dupliquée".into());
+                issue(
+                    at("layers"),
+                    crate::i18n::pick("duplicate layer", "couche dupliquée").into(),
+                );
                 None
             }
             Ok(selection) => Some(selection),
@@ -218,18 +249,30 @@ pub fn validate_patch(
             Some("safetensors") => {}
             Some("json") if op.vector_tensor.is_some() => issue(
                 at("vector_tensor"),
-                "vector_tensor ne s'applique qu'à un fichier .safetensors".into(),
+                crate::i18n::pick(
+                    "vector_tensor only applies to a .safetensors file",
+                    "vector_tensor ne s'applique qu'à un fichier .safetensors",
+                )
+                .into(),
             ),
             Some("json") => {}
             _ => issue(
                 at("vector_file"),
-                "extension non supportée (attendu .safetensors ou .json)".into(),
+                crate::i18n::pick(
+                    "unsupported extension (expected .safetensors or .json)",
+                    "extension non supportée (attendu .safetensors ou .json)",
+                )
+                .into(),
             ),
         }
         if opts.check_files && !vector_file.is_file() {
             issue(
                 at("vector_file"),
-                format!("fichier introuvable : {}", vector_file.display()),
+                tr!(
+                    "file not found: {}",
+                    "fichier introuvable : {}",
+                    vector_file.display()
+                ),
             );
         }
 
@@ -283,12 +326,16 @@ pub fn validate_patch(
 fn check_project_out(op: &Operation, issue: &mut dyn FnMut(&str, String)) {
     // The limit (`--max-rank`) is checked against the tensors themselves, at load time.
     if op.rank == Some(0) {
-        issue("rank", "rank doit être ≥ 1".into());
+        issue(
+            "rank",
+            crate::i18n::pick("rank must be ≥ 1", "rank doit être ≥ 1").into(),
+        );
     }
     if !(op.alpha.is_finite() && (0.0..=1.0).contains(&op.alpha)) {
         issue(
             "alpha",
-            format!(
+            tr!(
+                "project_out: alpha is a strength in [0, 1], got {}",
                 "project_out : alpha est une force dans [0, 1], reçu {}",
                 op.alpha
             ),
@@ -301,19 +348,31 @@ fn check_project_out(op: &Operation, issue: &mut dyn FnMut(&str, String)) {
     {
         issue(
             "projections",
-            "project_out ne s'applique qu'aux matrices qui écrivent dans le flux résiduel où vivent a et b : down_proj, o_proj et embed_tokens (gate_proj et up_proj le lisent)".into(),
+            crate::i18n::pick(
+                "project_out only applies to the matrices that write to the residual stream where a \
+             and b live: down_proj, o_proj and embed_tokens (gate_proj and up_proj read it)",
+                "project_out ne s'applique qu'aux matrices qui écrivent dans le flux résiduel où vivent a et b : down_proj, o_proj et embed_tokens (gate_proj et up_proj le lisent)",
+            ).into(),
         );
     }
     if op.axis != Axis::Cols {
         issue(
             "axis",
-            "axis n'a pas de sens pour project_out (l'orientation suit la matrice) : retirer le champ".into(),
+            crate::i18n::pick(
+                "axis has no meaning for project_out (the orientation follows the matrix): remove \
+             the field",
+                "axis n'a pas de sens pour project_out (l'orientation suit la matrice) : retirer le champ",
+            ).into(),
         );
     }
     if op.vector_tensor.is_none() || op.vector_tensor_b.is_none() {
         issue(
             "vector_tensor_b",
-            "project_out exige vector_tensor (a) et vector_tensor_b (b), par exemple \"a\" et \"b\" d'un .leace.safetensors".into(),
+            crate::i18n::pick(
+                "project_out requires vector_tensor (a) and vector_tensor_b (b), for example \"a\" \
+             and \"b\" of a .leace.safetensors",
+                "project_out exige vector_tensor (a) et vector_tensor_b (b), par exemple \"a\" et \"b\" d'un .leace.safetensors",
+            ).into(),
         );
     }
 }
@@ -324,7 +383,8 @@ fn check_add_direction(op: &Operation, issue: &mut dyn FnMut(&str, String)) {
     if op.alpha < 0.0 {
         issue(
             "alpha",
-            format!(
+            tr!(
+                "add_direction: alpha is an amplification ≥ 0 (project_out to remove), got {}",
                 "add_direction : alpha est une amplification ≥ 0 (project_out pour retirer), reçu {}",
                 op.alpha
             ),
@@ -337,13 +397,21 @@ fn check_add_direction(op: &Operation, issue: &mut dyn FnMut(&str, String)) {
     {
         issue(
             "projections",
-            "add_direction ne s'applique qu'aux matrices qui écrivent dans le flux résiduel où vit v : down_proj, o_proj et embed_tokens (gate_proj et up_proj le lisent)".into(),
+            crate::i18n::pick(
+                "add_direction only applies to the matrices that write to the residual stream where \
+             v lives: down_proj, o_proj and embed_tokens (gate_proj and up_proj read it)",
+                "add_direction ne s'applique qu'aux matrices qui écrivent dans le flux résiduel où vit v : down_proj, o_proj et embed_tokens (gate_proj et up_proj le lisent)",
+            ).into(),
         );
     }
     if op.axis != Axis::Cols {
         issue(
             "axis",
-            "axis n'a pas de sens pour add_direction (l'orientation suit la matrice) : retirer le champ".into(),
+            crate::i18n::pick(
+                "axis has no meaning for add_direction (the orientation follows the matrix): remove \
+             the field",
+                "axis n'a pas de sens pour add_direction (l'orientation suit la matrice) : retirer le champ",
+            ).into(),
         );
     }
 }

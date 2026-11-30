@@ -103,7 +103,9 @@ pub fn gold_answer(reference: &str, format: DatasetFormat) -> Option<String> {
 /// The first `limit` entries in file order.
 pub fn load(path: &Path, format: DatasetFormat, limit: usize) -> Result<Vec<Item>> {
     if limit == 0 {
-        return Err(BenchError::InvalidArgument("--limit doit être >= 1".into()));
+        return Err(BenchError::InvalidArgument(
+            crate::i18n::pick("--limit must be >= 1", "--limit doit être >= 1").into(),
+        ));
     }
     let raw = match super::builtin::dataset(path) {
         Some(set) => set.map_err(|e| BenchError::input(path, e))?.to_owned(),
@@ -111,8 +113,9 @@ pub fn load(path: &Path, format: DatasetFormat, limit: usize) -> Result<Vec<Item
     };
     let content = raw.trim_start_matches('\u{feff}').trim();
     let entries: Vec<Value> = if content.starts_with('[') {
-        let all: Vec<Value> = serde_json::from_str(content)
-            .map_err(|e| BenchError::input(path, format!("JSON invalide : {e}")))?;
+        let all: Vec<Value> = serde_json::from_str(content).map_err(|e| {
+            BenchError::input(path, tr!("invalid JSON: {e}", "JSON invalide : {e}"))
+        })?;
         all.into_iter().take(limit).collect()
     } else {
         content
@@ -122,30 +125,49 @@ pub fn load(path: &Path, format: DatasetFormat, limit: usize) -> Result<Vec<Item
             .take(limit)
             .map(|(i, l)| {
                 serde_json::from_str(l).map_err(|e| {
-                    BenchError::input(path, format!("JSONL invalide ligne {} : {e}", i + 1))
+                    BenchError::input(
+                        path,
+                        tr!(
+                            "invalid JSONL line {}: {e}",
+                            "JSONL invalide ligne {} : {e}",
+                            i + 1
+                        ),
+                    )
                 })
             })
             .collect::<Result<_>>()?
     };
     if entries.is_empty() {
-        return Err(BenchError::input(path, "dataset vide"));
+        return Err(BenchError::input(
+            path,
+            crate::i18n::pick("empty dataset", "dataset vide"),
+        ));
     }
     let mut seen = HashSet::new();
     entries
         .iter()
         .enumerate()
         .map(|(i, entry)| {
-            let bad = |m: &str| BenchError::input(path, format!("entrée {} : {m}", i + 1));
+            let bad =
+                |m: &str| BenchError::input(path, tr!("entry {}: {m}", "entrée {} : {m}", i + 1));
             if !entry.is_object() {
-                return Err(bad("objet JSON attendu"));
+                return Err(bad(crate::i18n::pick(
+                    "JSON object expected",
+                    "objet JSON attendu",
+                )));
             }
             let question = text_field(entry, &["question", "problem"])
                 .filter(|q| !q.trim().is_empty())
-                .ok_or_else(|| bad("champ question (ou problem) manquant ou vide"))?;
+                .ok_or_else(|| {
+                    bad(crate::i18n::pick(
+                        "field question (or problem) missing or empty",
+                        "champ question (ou problem) manquant ou vide",
+                    ))
+                })?;
             let checked = match entry.get("check") {
                 Some(field) => Some(
                     serde_json::from_value::<CheckField>(field.clone())
-                        .map_err(|e| bad(&format!("check invalide : {e}")))?,
+                        .map_err(|e| bad(&tr!("invalid check: {e}", "check invalide : {e}")))?,
                 ),
                 None => None,
             };
@@ -153,13 +175,24 @@ pub fn load(path: &Path, format: DatasetFormat, limit: usize) -> Result<Vec<Item
                 Some(CheckField::Ifeval(constraints)) if !constraints.is_empty() => {
                     ("ifeval".to_owned(), Check::IfEval(constraints))
                 }
-                Some(CheckField::Ifeval(_)) => return Err(bad("check ifeval sans contrainte")),
+                Some(CheckField::Ifeval(_)) => {
+                    return Err(bad(crate::i18n::pick(
+                        "ifeval check without a constraint",
+                        "check ifeval sans contrainte",
+                    )))
+                }
                 Some(CheckField::Code(task)) => ("code".to_owned(), Check::Code(task)),
                 None => {
-                    let reference = text_field(entry, &["answer", "solution"])
-                        .ok_or_else(|| bad("champ answer (ou solution) manquant"))?;
+                    let reference =
+                        text_field(entry, &["answer", "solution"]).ok_or_else(|| {
+                            bad(crate::i18n::pick(
+                                "field answer (or solution) missing",
+                                "champ answer (ou solution) manquant",
+                            ))
+                        })?;
                     let gold = gold_answer(&reference, format).ok_or_else(|| {
-                        bad(&format!(
+                        bad(&tr!(
+                            "reference answer not found in the {} format",
                             "réponse de référence introuvable au format {}",
                             format.as_str()
                         ))
@@ -168,7 +201,12 @@ pub fn load(path: &Path, format: DatasetFormat, limit: usize) -> Result<Vec<Item
                         None => Check::Exact,
                         Some(aliases) => {
                             let aliases: Vec<String> = serde_json::from_value(aliases.clone())
-                                .map_err(|_| bad("aliases : tableau de chaînes attendu"))?;
+                                .map_err(|_| {
+                                    bad(crate::i18n::pick(
+                                        "aliases: array of strings expected",
+                                        "aliases : tableau de chaînes attendu",
+                                    ))
+                                })?;
                             Check::Text(std::iter::once(gold.clone()).chain(aliases).collect())
                         }
                     };
@@ -179,7 +217,7 @@ pub fn load(path: &Path, format: DatasetFormat, limit: usize) -> Result<Vec<Item
                 .filter(|id| !id.trim().is_empty())
                 .unwrap_or_else(|| format!("item-{}", i + 1));
             if !seen.insert(id.clone()) {
-                return Err(bad(&format!("id « {id} » dupliqué")));
+                return Err(bad(&tr!("duplicate id \"{id}\"", "id « {id} » dupliqué")));
             }
             Ok(Item {
                 id,

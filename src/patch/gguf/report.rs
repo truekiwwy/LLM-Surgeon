@@ -51,7 +51,8 @@ pub fn apply_text(ui: &Ui, model: &Path, run: &GgufRun, dry_run: bool, no_verify
         Requant::KeepScales => "keep-scales",
         Requant::Recompute => "recompute",
     };
-    let mut text = format!(
+    let mut text = tr!(
+        "{} {} · GGUF v{} · {} · requant {} · {} tensors\n",
         "{} {} · GGUF v{} · {} · requant {} · {} tenseurs\n",
         ui::badge(ui, "GGUF"),
         ui::path(ui, model),
@@ -61,26 +62,28 @@ pub fn apply_text(ui: &Ui, model: &Path, run: &GgufRun, dry_run: bool, no_verify
         ui::metric(ui, run.tensors.len()),
     );
     let headers = [
-        "tenseur",
+        crate::i18n::pick("tensor", "tenseur"),
         "type",
-        "réalisé/voulu",
+        crate::i18n::pick("achieved/wanted", "réalisé/voulu"),
         "corr",
-        "inchangés",
-        "saturés",
+        crate::i18n::pick("unchanged", "inchangés"),
+        crate::i18n::pick("saturated", "saturés"),
         "nmse",
-        "résiduel",
+        crate::i18n::pick("residual", "résiduel"),
         "passes",
     ];
     text.push_str(&ui::table(ui, &headers, &rows));
     let p = &run.preflight;
-    text.push_str(&format!(
+    text.push_str(&tr!(
+        "{} {} tensors, {} targeted, {} to process{}{}\n",
         "{} {} tenseurs, {} ciblés, {} à traiter{}{}
 ",
-        ui::badge(ui, "PRÉ-VOL"),
+        ui::badge(ui, crate::i18n::pick("PREFLIGHT", "PRÉ-VOL")),
         ui::metric(ui, p.tensors),
         ui::metric(ui, size(p.target_bytes)),
         ui::metric(ui, size(p.work_bytes)),
-        p.estimated_seconds.map_or(String::new(), |s| format!(
+        p.estimated_seconds.map_or(String::new(), |s| tr!(
+            ", ~{} estimated",
             ", ~{} estimées",
             ui::metric(ui, format!("{s:.1} s"))
         )),
@@ -90,9 +93,18 @@ pub fn apply_text(ui: &Ui, model: &Path, run: &GgufRun, dry_run: bool, no_verify
         )),
     ));
     let verify = match (dry_run, no_verify) {
-        (true, _) => "dry-run : rien n'a été écrit".to_owned(),
-        (false, true) => "relecture désactivée (--no-verify) ; en-tête inchangé".to_owned(),
-        (false, false) => format!(
+        (true, _) => crate::i18n::pick(
+            "dry run: nothing was written",
+            "dry-run : rien n'a été écrit",
+        )
+        .to_owned(),
+        (false, true) => crate::i18n::pick(
+            "read-back disabled (--no-verify); header unchanged",
+            "relecture désactivée (--no-verify) ; en-tête inchangé",
+        )
+        .to_owned(),
+        (false, false) => tr!(
+            "read-back OK: bytes, scales and finite values; header unchanged (sha256 {}…)",
             "relecture OK : octets, échelles et valeurs finies ; en-tête inchangé (sha256 {}…)",
             run.header_sha256.get(..12).unwrap_or_default()
         ),
@@ -127,7 +139,7 @@ pub fn inspect(
     arch_spec: Option<&ArchSpec>,
     ui: &Ui,
 ) -> Result<(Value, String), String> {
-    let fail = |e: &dyn std::fmt::Display| format!("{} : {e}", model.display());
+    let fail = |e: &dyn std::fmt::Display| tr!("{}: {e}", "{} : {e}", model.display());
     let file = std::fs::File::open(model).map_err(|e| fail(&e))?;
     let map = kernel::map_read(&file).map_err(|e| fail(&e))?;
     let parsed = parse::parse(&map).map_err(|e| fail(&e))?;
@@ -161,9 +173,13 @@ pub fn inspect(
         let layout = mapping::layout_as(t, role.layout);
         let reason = match &layout {
             Err(e) => Some(e.to_string()),
-            Ok(_) if tied && role.role == arch::Role::Embed => {
-                Some("lié à la tête de sortie : --allow-tied-embedding".to_owned())
-            }
+            Ok(_) if tied && role.role == arch::Role::Embed => Some(
+                crate::i18n::pick(
+                    "tied to the output head: --allow-tied-embedding",
+                    "lié à la tête de sortie : --allow-tied-embedding",
+                )
+                .to_owned(),
+            ),
             Ok(_) => None,
         };
         let patchable = layout.is_ok();
@@ -199,7 +215,8 @@ pub fn inspect(
     let mut banner = Vec::new();
     let _ = ui::print_banner(ui, &mut banner);
     let mut human = String::from_utf8_lossy(&banner).into_owned();
-    human.push_str(&format!(
+    human.push_str(&tr!(
+        "{} {} tensors selected · GGUF v{} · {}\n",
         "{} {} tenseurs sélectionnés · GGUF v{} · {}\n",
         ui::badge(ui, "INSPECT"),
         ui::metric(ui, rows.len()),
@@ -212,15 +229,21 @@ pub fn inspect(
         ui::text(ui, &report.summary())
     ));
     if show_stats {
-        human.push_str(&ui::dim(ui, "statistiques non disponibles pour un GGUF\n"));
+        human.push_str(&ui::dim(
+            ui,
+            crate::i18n::pick(
+                "statistics not available for a GGUF\n",
+                "statistiques non disponibles pour un GGUF\n",
+            ),
+        ));
     }
     let headers = [
-        "couche",
+        crate::i18n::pick("layer", "couche"),
         "proj",
         "type",
         "orientation",
         "shape",
-        "taille",
+        crate::i18n::pick("size", "taille"),
         "patchable",
     ];
     human.push_str(&ui::table(ui, &headers, &rows));

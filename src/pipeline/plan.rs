@@ -161,8 +161,9 @@ fn dump_bytes(
     max_tokens: usize,
     vocab: u64,
 ) -> Result<u64> {
-    let failed =
-        |e: &dyn std::fmt::Display| PipelineError::Bench(format!("{} : {e}", dataset.display()));
+    let failed = |e: &dyn std::fmt::Display| {
+        PipelineError::Bench(tr!("{}: {e}", "{} : {e}", dataset.display()))
+    };
     let mut positions = 0u64;
     for prompt in load_prompt_texts(dataset).map_err(|e| failed(&e))? {
         let tokens = tokenize(tokenizer, &prompt, max_tokens).map_err(|e| failed(&e))?;
@@ -220,7 +221,8 @@ pub fn plan(
         let n_test = measure::count_items(p.kind, &p.dataset_test, p.limit)?;
         let (sha_dev, sha_test) = (sha256_file(&p.dataset_dev)?, sha256_file(&p.dataset_test)?);
         if sha_dev == sha_test {
-            return Err(PipelineError::Config(vec![format!(
+            return Err(PipelineError::Config(vec![tr!(
+                "pillar {}: dataset_dev and dataset_test have the same content",
                 "pilier {} : dataset_dev et dataset_test ont le même contenu",
                 p.id
             )]));
@@ -236,7 +238,10 @@ pub fn plan(
         let short = |n: usize| min_n_possible.is_some_and(|m| n < m);
         let rate_dependent = |n: usize| !short(n) && min_n_for_go.is_some_and(|m| n < m);
         if short(n_dev) || short(n_test) {
-            warnings.push(format!(
+            warnings.push(tr!(
+                "pillar {}: {} Dev prompts, {} Test, at least {} are needed for a \
+                 non-inferiority at this margin to be GO without a net gain of the patch: \
+                 INCONCLUSIVE verdict guaranteed for a patch that changes no answer",
                 "pilier {} : {} prompts Dev, {} Test, il en faut au moins {} pour qu'une \
                  non-infériorité à cette marge puisse être GO sans gain net du patch : verdict \
                  INCONCLUSIVE garanti pour un patch qui ne change aucune réponse",
@@ -246,7 +251,9 @@ pub fn plan(
                 min_n_possible.unwrap_or_default()
             ));
         } else if rate_dependent(n_dev) || rate_dependent(n_test) {
-            warnings.push(format!(
+            warnings.push(tr!(
+                "pillar {}: {} Dev prompts, {} Test, below {}: a patch that changes no answer is \
+                 GO or INCONCLUSIVE depending on the base rate (GO at 1/2, not at 0 nor at 1)",
                 "pilier {} : {} prompts Dev, {} Test, en dessous de {} : un patch qui ne change \
                  aucune réponse est GO ou INCONCLUSIVE selon le taux de base (GO à 1/2, pas à 0 \
                  ni à 1)",
@@ -257,7 +264,9 @@ pub fn plan(
             ));
         }
         if p.kind.cost_rank() < previous_rank {
-            warnings.push(format!(
+            warnings.push(tr!(
+                "pillar {}: cheaper than an earlier pillar; the order of the array is the \
+                 evaluation order",
                 "pilier {} : moins coûteux qu'un pilier précédent ; l'ordre du tableau est \
                  l'ordre d'évaluation",
                 p.id
@@ -331,7 +340,9 @@ pub fn plan(
     };
     if let Some(secs) = estimated_secs {
         if secs > config.budgets.max_wall_time_secs {
-            warnings.push(format!(
+            warnings.push(tr!(
+                "estimated time {secs} s beyond the budget of {} s: the job will stop before the \
+                 end if no candidate stops early",
                 "durée estimée {secs} s au-delà du budget de {} s : le job s'arrêtera avant la fin \
                  si aucun candidat ne s'arrête tôt",
                 config.budgets.max_wall_time_secs

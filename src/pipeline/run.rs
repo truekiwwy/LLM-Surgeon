@@ -66,9 +66,11 @@ pub fn resolve_backend(config: &mut PipelineConfig, flags: BackendConfig) -> Res
     ));
     match effective.backend {
         Some(Backend::Llama | Backend::LlamaCompletion) => {
-            return Err(PipelineError::Config(vec![
-                "backend : native, mistralrs, llama-server ou hipfire".into(),
-            ]))
+            return Err(PipelineError::Config(vec![crate::i18n::pick(
+                "backend: native, mistralrs, llama-server or hipfire",
+                "backend : native, mistralrs, llama-server ou hipfire",
+            )
+            .into()]))
         }
         // Before any work: an engine that cannot be found stops the job now.
         Some(Backend::Hipfire) => {
@@ -90,7 +92,7 @@ pub fn resolve_backend(config: &mut PipelineConfig, flags: BackendConfig) -> Res
 pub fn load_config(path: &Path, options: &RunOptions) -> Result<PipelineConfig> {
     let text = fs::read_to_string(path).map_err(|e| io_error(path, e))?;
     let mut config: PipelineConfig = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|e| PipelineError::Config(vec![format!("{} : {e}", path.display())]))?;
+        .map_err(|e| PipelineError::Config(vec![tr!("{}: {e}", "{} : {e}", path.display())]))?;
     // Absolute: the patch is applied with the working copy as base directory.
     let base = std::path::absolute(path)
         .map_err(|e| io_error(path, e))?
@@ -110,17 +112,19 @@ pub fn bind(job: &Job, config: Option<PipelineConfig>, options: RunOptions) -> R
         (Some(file), None) => Ok(file),
         (Some(file), Some(config)) => {
             if file.config != config {
-                return Err(PipelineError::Config(vec![format!(
+                return Err(PipelineError::Config(vec![tr!(
+                    "{} is bound to another configuration (job {})",
                     "{} est lié à une autre configuration (job {})",
                     job.dir.display(),
                     file.job_id
                 )]));
             }
             if file.options != options {
-                return Err(PipelineError::Config(vec![
-                    "options différentes de celles du job (--allow-*) : reprenez avec les mêmes"
-                        .into(),
-                ]));
+                return Err(PipelineError::Config(vec![crate::i18n::pick(
+                    "options differ from the job's (--allow-*): resume with the same ones",
+                    "options différentes de celles du job (--allow-*) : reprenez avec les mêmes",
+                )
+                .into()]));
             }
             Ok(file)
         }
@@ -137,7 +141,8 @@ pub fn bind(job: &Job, config: Option<PipelineConfig>, options: RunOptions) -> R
             write_json(&path, &file)?;
             Ok(file)
         }
-        (None, None) => Err(PipelineError::Config(vec![format!(
+        (None, None) => Err(PipelineError::Config(vec![tr!(
+            "{}: no job (job.json missing); give --config",
             "{} : aucun job (job.json absent) ; donnez --config",
             job.dir.display()
         )])),
@@ -273,7 +278,8 @@ pub fn diagnosis(candidates: &[CandidateResult]) -> String {
         .iter()
         .map(|c| {
             let why = match (&c.failure, &c.static_error, c.stopped_at.as_deref()) {
-                (Some(m), _, _) => format!(
+                (Some(m), _, _) => tr!(
+                    "{} {}, effect {:.3}, bound {:.3} against threshold {:.3} (gap {:.3})",
                     "{} {}, effet {:.3}, borne {:.3} contre seuil {:.3} (écart {:.3})",
                     m.pillar,
                     verdict(m.verdict),
@@ -282,14 +288,23 @@ pub fn diagnosis(candidates: &[CandidateResult]) -> String {
                     m.threshold,
                     m.gap
                 ),
-                (None, Some(_), _) => "contrôles statiques".into(),
-                (None, None, Some(stage)) => format!("arrêt : {stage}"),
-                (None, None, None) => "toutes les portes Dev GO".into(),
+                (None, Some(_), _) => {
+                    crate::i18n::pick("static checks", "contrôles statiques").into()
+                }
+                (None, None, Some(stage)) => tr!("stop: {stage}", "arrêt : {stage}"),
+                (None, None, None) => {
+                    crate::i18n::pick("every Dev gate GO", "toutes les portes Dev GO").into()
+                }
             };
-            format!("candidat {} ({}) : {why}", c.index, c.value)
+            tr!(
+                "candidate {} ({}): {why}",
+                "candidat {} ({}) : {why}",
+                c.index,
+                c.value
+            )
         })
         .collect::<Vec<_>>()
-        .join(" ; ")
+        .join(crate::i18n::pick("; ", " ; "))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -325,14 +340,28 @@ pub struct Results {
     pub notes: Vec<String>,
 }
 
-const NOTES: [&str; 3] = [
-    "Les chiffres Dev ont servi à choisir le candidat : ce sont des chiffres de sélection, pas \
-     de généralisation.",
-    "La confirmation sur le Test, une seule fois et pour le seul candidat retenu, tient lieu de \
-     correction de multiplicité.",
-    "Tests appariés (mêmes prompts avant et après) : Newcombe apparié pour les piliers \
-     binaires, bootstrap sur les prompts pour les dérives.",
-];
+fn notes() -> [&'static str; 3] {
+    [
+        crate::i18n::pick(
+            "The Dev figures were used to choose the candidate: they are selection figures, \
+             not generalization figures.",
+            "Les chiffres Dev ont servi à choisir le candidat : ce sont des chiffres de \
+             sélection, pas de généralisation.",
+        ),
+        crate::i18n::pick(
+            "The confirmation on the Test, done once and for the chosen candidate only, stands \
+             in for a multiplicity correction.",
+            "La confirmation sur le Test, une seule fois et pour le seul candidat retenu, tient \
+             lieu de correction de multiplicité.",
+        ),
+        crate::i18n::pick(
+            "Paired tests (same prompts before and after): paired Newcombe for the binary \
+             pillars, bootstrap over the prompts for the drifts.",
+            "Tests appariés (mêmes prompts avant et après) : Newcombe apparié pour les piliers \
+             binaires, bootstrap sur les prompts pour les dérives.",
+        ),
+    ]
+}
 
 // ------------------------------------------------------------------ worker
 
@@ -592,11 +621,18 @@ impl Worker<'_> {
                 self.binary(pillar, &dataset, &model, &cand_checkpoint, candidate, false)?;
             let (Outcomes::Binary(b), Outcomes::Binary(a)) = (&before.outcomes, &after.outcomes)
             else {
-                return Err(PipelineError::Io("point de reprise incohérent".into()));
+                return Err(PipelineError::Io(
+                    crate::i18n::pick("inconsistent resume point", "point de reprise incohérent")
+                        .into(),
+                ));
             };
             let counts = PairedCounts::from_pairs(b, a);
             let gate = pillar.gate.binary().ok_or_else(|| {
-                PipelineError::Config(vec![format!("pilier {} : porte non binaire", pillar.id)])
+                PipelineError::Config(vec![tr!(
+                    "pillar {}: non-binary gate",
+                    "pilier {} : porte non binaire",
+                    pillar.id
+                )])
             })?;
             let rate = |v: &[bool]| v.iter().filter(|x| **x).count() as f64 / v.len().max(1) as f64;
             // How many GSM8K items of a measurement carry `field == value`.
@@ -632,11 +668,15 @@ impl Worker<'_> {
                 candidate,
             )?;
             let Outcomes::Drift(values) = &m.outcomes else {
-                return Err(PipelineError::Io("point de reprise incohérent".into()));
+                return Err(PipelineError::Io(
+                    crate::i18n::pick("inconsistent resume point", "point de reprise incohérent")
+                        .into(),
+                ));
             };
             let values: Vec<f64> = values.iter().map(|v| v.unwrap_or(f64::INFINITY)).collect();
             let config::Gate::MaxDrift { value, confidence } = pillar.gate else {
-                return Err(PipelineError::Config(vec![format!(
+                return Err(PipelineError::Config(vec![tr!(
+                    "pillar {}: max_drift gate expected",
                     "pilier {} : porte max_drift attendue",
                     pillar.id
                 )]));
@@ -699,8 +739,9 @@ pub fn template(
     if config.keep_vectors.is_empty() {
         return Ok((patch, Vec::new(), Vec::new()));
     }
-    let failed =
-        |e: compose::ComposeError| PipelineError::Config(vec![format!("keep_vectors : {e}")]);
+    let failed = |e: compose::ComposeError| {
+        PipelineError::Config(vec![tr!("keep_vectors: {e}", "keep_vectors : {e}")])
+    };
     let keep = config
         .keep_vectors
         .iter()
@@ -938,8 +979,12 @@ fn hipfire_guard(w: &Worker) -> Result<Option<String>> {
     }
     if config.and_then(|b| b.hipfire_requantize) != Some(Requantize::Off) {
         return Ok(Some(
-            "hipfire_requantize = auto : chaque candidat est requantifié avant sa mesure sur \
-             hipfire"
+            crate::i18n::pick(
+                "hipfire_requantize = auto: each candidate is requantized before its measurement on \
+             hipfire",
+                "hipfire_requantize = auto : chaque candidat est requantifié avant sa mesure sur \
+             hipfire",
+            )
                 .into(),
         ));
     }
@@ -950,14 +995,17 @@ fn hipfire_guard(w: &Worker) -> Result<Option<String>> {
         w.file.options.allow_stale_hipfire,
     )
     .map(|decision| decision.warning)
-    .map_err(|e| PipelineError::Config(vec![format!("backend hipfire : {e}")]))
+    .map_err(|e| PipelineError::Config(vec![tr!("hipfire backend: {e}", "backend hipfire : {e}")]))
 }
 
 fn execute(w: &mut Worker) -> Result<Ended> {
     let config = w.config().clone();
     // For the report's notes: nothing of the worker is printed.
     let hipfire_warning = hipfire_guard(w)?;
-    w.step("static_checks", "modèle d'origine".into())?;
+    w.step(
+        "static_checks",
+        crate::i18n::pick("original model", "modèle d'origine").into(),
+    )?;
     let model_before = sha256_dir(&config.model)?;
     w.model_sha256 = model_before.clone();
     let check = core_check(
@@ -969,7 +1017,8 @@ fn execute(w: &mut Worker) -> Result<Ended> {
         &crate::ui::Ui::off(),
     );
     if let Err(o) = check {
-        return Err(PipelineError::Apply(format!(
+        return Err(PipelineError::Apply(tr!(
+            "check: {}",
             "check : {}",
             o.error.map_or_else(String::new, |e| e.message)
         )));
@@ -977,7 +1026,8 @@ fn execute(w: &mut Worker) -> Result<Ended> {
     for p in &config.pillars {
         let (dev, test) = (w.hash(&p.dataset_dev)?, w.hash(&p.dataset_test)?);
         if dev == test {
-            return Err(PipelineError::Config(vec![format!(
+            return Err(PipelineError::Config(vec![tr!(
+                "pillar {}: dataset_dev and dataset_test have the same content",
                 "pilier {} : dataset_dev et dataset_test ont le même contenu",
                 p.id
             )]));
@@ -1021,7 +1071,13 @@ fn execute(w: &mut Worker) -> Result<Ended> {
             candidates.push(result);
             continue;
         }
-        w.step("static_checks", format!("dry-run du candidat {index}"))?;
+        w.step(
+            "static_checks",
+            tr!(
+                "dry run of candidate {index}",
+                "dry-run du candidat {index}"
+            ),
+        )?;
         if let Err(e) = dry_run(patch, &config.model, w.deps) {
             result.static_error = Some(e);
             result.stopped_at = Some("static_checks".into());
@@ -1136,9 +1192,14 @@ fn execute(w: &mut Worker) -> Result<Ended> {
                     .any(|e| e.datasets_sha256.iter().any(|d| datasets.contains(d)));
                 if seen && !w.file.options.allow_test_reuse {
                     return Err(PipelineError::TestSet(
-                        "Test Set déjà consulté (registre des accès) : seconde consultation \
+                        crate::i18n::pick(
+                            "Test Set already consulted (access registry): a second consultation is \
+                         refused; --allow-test-reuse (command line) allows it and marks the \
+                         report as contaminated",
+                            "Test Set déjà consulté (registre des accès) : seconde consultation \
                          refusée ; --allow-test-reuse (ligne de commande) la permet et marque le \
-                         rapport comme contaminé"
+                         rapport comme contaminé",
+                        )
                             .into(),
                     ));
                 }
@@ -1195,18 +1256,38 @@ fn execute(w: &mut Worker) -> Result<Ended> {
     let (verdict, reason) = match (&test, selected, budget_exceeded) {
         (_, _, true) => (
             Verdict::Inconclusive,
-            "budget de temps épuisé avant la fin".to_string(),
+            crate::i18n::pick(
+                "time budget exhausted before the end",
+                "budget de temps épuisé avant la fin",
+            )
+            .to_string(),
         ),
         (Some(t), _, _) if contaminated && t.verdict == Verdict::Go => (
             Verdict::Inconclusive,
-            "Test Set contaminé (déjà consulté) : pas de confirmation indépendante".into(),
+            crate::i18n::pick(
+                "contaminated Test Set (already consulted): no independent confirmation",
+                "Test Set contaminé (déjà consulté) : pas de confirmation indépendante",
+            )
+            .into(),
         ),
         (Some(t), _, _) => (
             t.verdict,
             match t.verdict {
-                Verdict::Go => "le candidat retenu passe toutes les portes sur le Test".into(),
-                Verdict::NoGo => "au moins une porte échoue sur le Test".into(),
-                Verdict::Inconclusive => "au moins une porte du Test n'est pas concluante".into(),
+                Verdict::Go => crate::i18n::pick(
+                    "the chosen candidate passes every gate on the Test",
+                    "le candidat retenu passe toutes les portes sur le Test",
+                )
+                .into(),
+                Verdict::NoGo => crate::i18n::pick(
+                    "at least one gate fails on the Test",
+                    "au moins une porte échoue sur le Test",
+                )
+                .into(),
+                Verdict::Inconclusive => crate::i18n::pick(
+                    "at least one Test gate is inconclusive",
+                    "au moins une porte du Test n'est pas concluante",
+                )
+                .into(),
             },
         ),
         (None, None, _) => {
@@ -1218,13 +1299,19 @@ fn execute(w: &mut Worker) -> Result<Ended> {
             match any_inconclusive {
                 _ if candidates.iter().all(|c| c.static_error.is_some()) => (
                     Verdict::NoGo,
-                    "aucun candidat ne passe les contrôles statiques (dry-run du patch sur le \
-                     modèle d'origine, voir candidates[].static_error) : le Dev n'a pas été mesuré"
+                    crate::i18n::pick(
+                        "no candidate passes the static checks (dry run of the patch on the original \
+                     model, see candidates[].static_error): the Dev was not measured",
+                        "aucun candidat ne passe les contrôles statiques (dry-run du patch sur le \
+                     modèle d'origine, voir candidates[].static_error) : le Dev n'a pas été mesuré",
+                    )
                         .into(),
                 ),
                 true => (
                     Verdict::Inconclusive,
-                    format!(
+                    tr!(
+                        "no candidate passes the Dev; at least one gate is inconclusive; \
+                         original model kept, no patch to promote ({})",
                         "aucun candidat ne passe le Dev ; au moins une porte non concluante ; \
                          modèle d'origine conservé, aucun patch à promouvoir ({})",
                         diagnosis(&candidates)
@@ -1232,7 +1319,9 @@ fn execute(w: &mut Worker) -> Result<Ended> {
                 ),
                 false => (
                     Verdict::NoGo,
-                    format!(
+                    tr!(
+                        "no candidate passes the Dev; original model kept, no patch to promote \
+                         ({})",
                         "aucun candidat ne passe le Dev ; modèle d'origine conservé, aucun \
                          patch à promouvoir ({})",
                         diagnosis(&candidates)
@@ -1240,7 +1329,10 @@ fn execute(w: &mut Worker) -> Result<Ended> {
                 ),
             }
         }
-        (None, Some(_), _) => (Verdict::Inconclusive, "Test non évalué".into()),
+        (None, Some(_), _) => (
+            Verdict::Inconclusive,
+            crate::i18n::pick("Test not evaluated", "Test non évalué").into(),
+        ),
     };
     let results = Results {
         backend: crate::backend::describe_config(&BackendConfig::of_job(config.backend.as_ref())),
@@ -1254,7 +1346,11 @@ fn execute(w: &mut Worker) -> Result<Ended> {
         verdict_reason: if model_after == model_before {
             reason
         } else {
-            "le modèle d'origine a changé pendant le job".into()
+            crate::i18n::pick(
+                "the original model changed during the job",
+                "le modèle d'origine a changé pendant le job",
+            )
+            .into()
         },
         model: ModelCheck {
             path: config.model.clone(),
@@ -1268,13 +1364,17 @@ fn execute(w: &mut Worker) -> Result<Ended> {
         candidates,
         selected,
         test,
-        notes: NOTES
+        notes: notes()
             .iter()
             .map(|s| s.to_string())
             .chain(hipfire_warning)
             .chain((!config.keep_vectors.is_empty()).then(|| {
-                "vecteurs du gabarit composés orthogonalement à keep_vectors (surgeon compose, \
-                 orthogonal-preserve) : recette dans report.json, manifest.composition"
+                crate::i18n::pick(
+                    "template vectors composed orthogonally to keep_vectors (surgeon compose, \
+                 orthogonal-preserve): recipe in report.json, manifest.composition",
+                    "vecteurs du gabarit composés orthogonalement à keep_vectors (surgeon compose, \
+                 orthogonal-preserve) : recette dans report.json, manifest.composition",
+                )
                     .to_string()
             }))
             .chain(compose_warnings)
@@ -1329,7 +1429,7 @@ fn report(w: &mut Worker, results: &Results) -> Result<Value> {
             "backend": results.backend,
             "llama_cpp": match config.backend.as_ref().and_then(|b| b.llama_cpp_dir.as_ref()) {
                 Some(dir) => json!(dir),
-                None => json!("non utilisé (backend natif, décodage glouton)"),
+                None => json!(crate::i18n::pick("not used (native backend, greedy decoding)", "non utilisé (backend natif, décodage glouton)")),
             },
             "seeds": {"bootstrap": config.seed},
             "options": w.file.options,
@@ -1477,8 +1577,8 @@ mod tests {
         assert_eq!(select(&candidates, "unblock"), None);
         let text = diagnosis(&candidates);
         for needle in [
-            "candidat 0 (1) : retention NO_GO, effet -0.300, borne -0.400 contre seuil -0.050 (écart 0.350)",
-            "candidat 1 (0.25) : kl NO_GO, effet 0.700, borne 0.800 contre seuil 0.500 (écart 0.300)",
+            "candidate 0 (1): retention NO_GO, effect -0.300, bound -0.400 against threshold -0.050 (gap 0.350)",
+            "candidate 1 (0.25): kl NO_GO, effect 0.700, bound 0.800 against threshold 0.500 (gap 0.300)",
         ] {
             assert!(text.contains(needle), "{needle} in {text}");
         }

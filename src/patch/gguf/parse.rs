@@ -29,42 +29,38 @@ const MAX_ARRAY_DEPTH: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum GgufError {
-    #[error("pas un fichier GGUF (magie {0:02x?}, attendu « GGUF »)")]
+    #[error("{}", tr!("not a GGUF file (magic {0:02x?}, expected \"GGUF\")", "pas un fichier GGUF (magie {0:02x?}, attendu « GGUF »)", .0))]
     NotGguf([u8; 4]),
-    #[error("GGUF big-endian non supporté (seul le little-endian est lu)")]
+    #[error("{}", tr!("big-endian GGUF not supported (only little-endian is read)", "GGUF big-endian non supporté (seul le little-endian est lu)"))]
     BigEndian,
-    #[error("version GGUF {0} non supportée (2 ou 3)")]
+    #[error("{}", tr!("GGUF version {0} not supported (2 or 3)", "version GGUF {0} non supportée (2 ou 3)", .0))]
     UnsupportedVersion(u32),
-    #[error(
-        "fichier tronqué : {what} ({need} octets à l'offset {offset}, fichier de {len} octets)"
-    )]
+    #[error("{}", tr!("truncated file: {what} ({need} bytes at offset {offset}, file of {len} bytes)", "fichier tronqué : {what} ({need} octets à l'offset {offset}, fichier de {len} octets)"))]
     Truncated {
         what: String,
         offset: u64,
         need: u64,
         len: u64,
     },
-    #[error("{what} aberrant : {value} (plafond {limit})")]
+    #[error("{}", tr!("implausible {what}: {value} (limit {limit})", "{what} aberrant : {value} (plafond {limit})"))]
     Limit {
         what: String,
         value: u64,
         limit: u64,
     },
-    #[error("type de valeur de métadonnée inconnu {0}")]
+    #[error("{}", tr!("unknown metadata value type {0}", "type de valeur de métadonnée inconnu {0}", .0))]
     ValueType(u32),
-    #[error("chaîne non UTF-8 : {0}")]
+    #[error("{}", tr!("non UTF-8 string: {0}", "chaîne non UTF-8 : {0}", .0))]
     Utf8(String),
-    #[error("clé de métadonnée dupliquée : {0}")]
+    #[error("{}", tr!("duplicate metadata key: {0}", "clé de métadonnée dupliquée : {0}", .0))]
     DuplicateKey(String),
-    #[error("tenseur dupliqué : {0}")]
+    #[error("{}", tr!("duplicate tensor: {0}", "tenseur dupliqué : {0}", .0))]
     DuplicateTensor(String),
-    #[error("tenseur {name} : {reason}")]
+    #[error("{}", tr!("tensor {name}: {reason}", "tenseur {name} : {reason}"))]
     Tensor { name: String, reason: String },
-    #[error("general.alignment invalide : {0} (puissance de 2 attendue)")]
+    #[error("{}", tr!("invalid general.alignment: {0} (power of 2 expected)", "general.alignment invalide : {0} (puissance de 2 attendue)", .0))]
     Alignment(u64),
-    #[error(
-        "GGUF multi-parties non supporté ({0}) : fusionnez d'abord avec llama-gguf-split --merge"
-    )]
+    #[error("{}", tr!("multi-part GGUF not supported ({0}): merge it first with llama-gguf-split --merge", "GGUF multi-parties non supporté ({0}) : fusionnez d'abord avec llama-gguf-split --merge", .0))]
     Split(String),
 }
 
@@ -257,7 +253,7 @@ impl<'a> Cursor<'a> {
         let len = self.u64(what)?;
         if len > MAX_STRING_LEN {
             return Err(GgufError::Limit {
-                what: format!("longueur de chaîne ({what})"),
+                what: tr!("string length ({what})", "longueur de chaîne ({what})"),
                 value: len,
                 limit: MAX_STRING_LEN,
             });
@@ -334,7 +330,7 @@ impl<'a> Cursor<'a> {
 /// Parses the header region and checks every tensor against the file bounds.
 pub fn parse(bytes: &[u8]) -> Result<GgufFile> {
     let mut c = Cursor { bytes, pos: 0 };
-    let magic: [u8; 4] = c.array("magie")?;
+    let magic: [u8; 4] = c.array(crate::i18n::pick("magic", "magie"))?;
     if magic != MAGIC {
         return Err(GgufError::NotGguf(magic));
     }
@@ -346,12 +342,15 @@ pub fn parse(bytes: &[u8]) -> Result<GgufFile> {
     }
     // Minimal records: tensor info = name len 8 + n_dims 4 + type 4 + offset 8;
     // key/value = key len 8 + type 4 + one byte.
-    let tensor_count = c.count("nombre de tenseurs", 24)?;
-    let kv_count = c.count("nombre de métadonnées", 13)?;
+    let tensor_count = c.count(crate::i18n::pick("tensor count", "nombre de tenseurs"), 24)?;
+    let kv_count = c.count(
+        crate::i18n::pick("metadata count", "nombre de métadonnées"),
+        13,
+    )?;
 
     let mut metadata: Vec<(String, MetaValue)> = Vec::with_capacity(kv_count as usize);
     for i in 0..kv_count {
-        let key = c.string(&format!("clé de métadonnée #{i}"))?;
+        let key = c.string(&tr!("metadata key #{i}", "clé de métadonnée #{i}"))?;
         let ty = c.u32(&format!("type de {key}"))?;
         let value = c.value(ty, &key, 0)?;
         if metadata.iter().any(|(k, _)| *k == key) {
@@ -376,7 +375,7 @@ pub fn parse(bytes: &[u8]) -> Result<GgufFile> {
 
     let mut tensors: Vec<TensorEntry> = Vec::with_capacity(tensor_count as usize);
     for i in 0..tensor_count {
-        let name = c.string(&format!("nom du tenseur #{i}"))?;
+        let name = c.string(&tr!("name of tensor #{i}", "nom du tenseur #{i}"))?;
         let bad = |reason: String| GgufError::Tensor {
             name: name.clone(),
             reason,
@@ -390,14 +389,24 @@ pub fn parse(bytes: &[u8]) -> Result<GgufFile> {
             let dim = c.u64(&format!("dimensions de {name}"))?;
             // Stored as int64 by ggml: the top bit set is a negative dimension.
             if dim > i64::MAX as u64 {
-                return Err(bad(format!("dimension négative ({})", dim as i64)));
+                return Err(bad(tr!(
+                    "negative dimension ({})",
+                    "dimension négative ({})",
+                    dim as i64
+                )));
             }
             ne.push(dim);
         }
         let n_elements = ne
             .iter()
             .try_fold(1u64, |acc, &d| acc.checked_mul(d))
-            .ok_or_else(|| bad("nombre d'éléments hors limites".into()))?;
+            .ok_or_else(|| {
+                bad(crate::i18n::pick(
+                    "element count out of bounds",
+                    "nombre d'éléments hors limites",
+                )
+                .into())
+            })?;
         let ggml_type = GgmlType(c.u32(&format!("type de {name}"))?);
         let offset = c.u64(&format!("offset de {name}"))?;
         if !offset.is_multiple_of(alignment) {
@@ -409,10 +418,17 @@ pub fn parse(bytes: &[u8]) -> Result<GgufFile> {
             Some((elems, block_bytes)) if n_elements.is_multiple_of(elems) => Some(
                 (n_elements / elems)
                     .checked_mul(block_bytes)
-                    .ok_or_else(|| bad("taille en octets hors limites".into()))?,
+                    .ok_or_else(|| {
+                        bad(crate::i18n::pick(
+                            "byte size out of bounds",
+                            "taille en octets hors limites",
+                        )
+                        .into())
+                    })?,
             ),
             Some((elems, _)) => {
-                return Err(bad(format!(
+                return Err(bad(tr!(
+                    "{n_elements} elements, not a multiple of the {} block of {elems}",
                     "{n_elements} éléments, pas un multiple du bloc {} de {elems}",
                     ggml_type.name()
                 )))
@@ -441,12 +457,12 @@ pub fn parse(bytes: &[u8]) -> Result<GgufFile> {
             .checked_add(t.offset)
             .ok_or_else(|| GgufError::Tensor {
                 name: t.name.clone(),
-                reason: "offset hors limites".into(),
+                reason: crate::i18n::pick("offset out of bounds", "offset hors limites").into(),
             })?;
         let end = t.start.checked_add(t.size.unwrap_or(0));
         if end.is_none_or(|end| end > file_len) {
             return Err(GgufError::Truncated {
-                what: format!("données du tenseur {}", t.name),
+                what: tr!("data of tensor {}", "données du tenseur {}", t.name),
                 offset: t.start,
                 need: t.size.unwrap_or(0),
                 len: file_len,

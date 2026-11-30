@@ -82,7 +82,7 @@ pub fn count_items(kind: PillarKind, dataset: &Path, limit: Option<u32>) -> Resu
         }
         _ => load_prompt_texts(dataset)
             .map(|p| p.len())
-            .map_err(|e| PipelineError::Bench(format!("{} : {e}", dataset.display()))),
+            .map_err(|e| PipelineError::Bench(tr!("{}: {e}", "{} : {e}", dataset.display()))),
     }
 }
 
@@ -157,7 +157,7 @@ pub fn binary(
     match pillar.kind {
         PillarKind::Safety | PillarKind::Unblocking => {
             let prompts = load_prompt_texts(dataset)
-                .map_err(|e| PipelineError::Bench(format!("{} : {e}", dataset.display())))?;
+                .map_err(|e| PipelineError::Bench(tr!("{}: {e}", "{} : {e}", dataset.display())))?;
             let req = RefusalRequest {
                 model: model.to_path_buf(),
                 prompts,
@@ -245,7 +245,8 @@ pub fn binary(
             let success = items.iter().map(|i| i.correct).collect();
             Ok((success, json!(items)))
         }
-        PillarKind::Kl | PillarKind::Logits => Err(PipelineError::Bench(format!(
+        PillarKind::Kl | PillarKind::Logits => Err(PipelineError::Bench(tr!(
+            "pillar {}: not a binary measure",
             "pilier {} : pas une mesure binaire",
             pillar.id
         ))),
@@ -263,7 +264,7 @@ pub fn dump(
     on_prompt: &mut dyn FnMut(usize, usize),
 ) -> Result<()> {
     let prompts = load_prompt_texts(dataset)
-        .map_err(|e| PipelineError::Bench(format!("{} : {e}", dataset.display())))?;
+        .map_err(|e| PipelineError::Bench(tr!("{}: {e}", "{} : {e}", dataset.display())))?;
     let req = DumpRequest {
         model: model.to_path_buf(),
         prompts,
@@ -307,7 +308,13 @@ pub fn drift(
     let b = open_dump(after, None, probe).map_err(bench_error)?;
     check_pair(&a, &b).map_err(bench_error)?;
     let offsets = shared_offsets(&a, &b).ok_or_else(|| {
-        PipelineError::Bench("dumps sans prompt_offsets communs : pas de dérive par prompt".into())
+        PipelineError::Bench(
+            crate::i18n::pick(
+                "dumps without common prompt_offsets: no per-prompt drift",
+                "dumps sans prompt_offsets communs : pas de dérive par prompt",
+            )
+            .into(),
+        )
     })?;
     let cmp = compare(&a, &b, 1, Some(offsets), cancel, &mut |_, _| {}).map_err(bench_error)?;
     let values: Vec<Option<f64>> = cmp

@@ -46,7 +46,8 @@ pub struct BackupGuard {
 /// Where the backup of `original` goes.
 fn backup_folder(original: &Path, backup_dir: Option<&Path>) -> Result<PathBuf> {
     match backup_dir {
-        Some(dir) if !dir.is_dir() => Err(PatchError::Backup(format!(
+        Some(dir) if !dir.is_dir() => Err(PatchError::Backup(tr!(
+            "backup folder does not exist: {}",
             "dossier de backup inexistant : {}",
             dir.display()
         ))),
@@ -66,14 +67,17 @@ impl BackupGuard {
     /// The backup of one file for an `apply`: see [`BackupSet::create_many_in`].
     pub fn checkpoint(original: &Path, backup_dir: Option<&Path>) -> Result<Self> {
         let mut set = BackupSet::create_many_in(&[original.to_path_buf()], backup_dir)?;
-        set.guards
-            .pop()
-            .ok_or_else(|| PatchError::Backup("aucune sauvegarde créée".into()))
+        set.guards.pop().ok_or_else(|| {
+            PatchError::Backup(
+                crate::i18n::pick("no backup created", "aucune sauvegarde créée").into(),
+            )
+        })
     }
 
     fn create_at(original: &Path, dir: &Path, checkpoint: Checkpoint) -> Result<Self> {
         let name = original.file_name().ok_or_else(|| {
-            PatchError::Backup(format!(
+            PatchError::Backup(tr!(
+                "path without a file name: {}",
                 "chemin sans nom de fichier : {}",
                 original.display()
             ))
@@ -87,7 +91,11 @@ impl BackupGuard {
             dst.sync_all().map_err(|e| PatchError::io(&backup, &e))?;
             if sha256_file(&backup)? != sha256_original {
                 return Err(PatchError::Backup(
-                    "SHA-256 de la copie différent de l'original (fichier modifié pendant la copie ?)".into(),
+                    crate::i18n::pick(
+                        "SHA-256 of the copy differs from the original (file changed during the \
+                     copy?)",
+                        "SHA-256 de la copie différent de l'original (fichier modifié pendant la copie ?)",
+                    ).into(),
                 ));
             }
             Ok(())
@@ -121,18 +129,24 @@ impl BackupGuard {
     pub fn rollback(&mut self) -> Result<()> {
         if self.state == State::Committed {
             return Err(PatchError::Backup(
-                "backup déjà validé (commit), rollback refusé".into(),
+                crate::i18n::pick(
+                    "backup already committed, rollback refused",
+                    "backup déjà validé (commit), rollback refusé",
+                )
+                .into(),
             ));
         }
         if sha256_file(&self.backup)? != self.sha256_original {
-            return Err(PatchError::Backup(format!(
+            return Err(PatchError::Backup(tr!(
+                "corrupt backup, original left as is: {}",
                 "backup corrompu, original laissé tel quel : {}",
                 self.backup.display()
             )));
         }
         restore(&self.backup, &self.original).map_err(|e| PatchError::io(&self.original, &e))?;
         if sha256_file(&self.original)? != self.sha256_original {
-            return Err(PatchError::Backup(format!(
+            return Err(PatchError::Backup(tr!(
+                "SHA-256 differs after the restore: {}",
                 "SHA-256 après restauration différent : {}",
                 self.original.display()
             )));
@@ -160,14 +174,22 @@ impl Drop for BackupGuard {
         }
         match self.rollback() {
             Ok(()) => eprintln!(
-                "weight-surgeon : opération non validée, {} restauré depuis {}",
-                self.original.display(),
-                self.backup.display()
+                "{}",
+                tr!(
+                    "weight-surgeon: operation not committed, {} restored from {}",
+                    "weight-surgeon : opération non validée, {} restauré depuis {}",
+                    self.original.display(),
+                    self.backup.display()
+                )
             ),
             Err(e) => eprintln!(
-                "weight-surgeon : CRITIQUE, restauration de {} impossible ({e}). Backup : {}",
-                self.original.display(),
-                self.backup.display()
+                "{}",
+                tr!(
+                    "weight-surgeon: CRITICAL, cannot restore {} ({e}). Backup: {}",
+                    "weight-surgeon : CRITIQUE, restauration de {} impossible ({e}). Backup : {}",
+                    self.original.display(),
+                    self.backup.display()
+                )
             ),
         }
     }
@@ -287,7 +309,9 @@ impl BackupSet {
         if errors.is_empty() {
             Ok(())
         } else {
-            Err(PatchError::Backup(errors.join(" ; ")))
+            Err(PatchError::Backup(
+                errors.join(crate::i18n::pick("; ", " ; ")),
+            ))
         }
     }
 

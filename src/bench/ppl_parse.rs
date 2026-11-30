@@ -40,15 +40,22 @@ fn number(text: &str) -> Option<f64> {
 /// Last `Final estimate`. `Err(reason)` when absent, not finite or not positive.
 pub fn parse_final(output: &str) -> Result<PplEstimate, String> {
     let clean = strip_ansi(output);
-    let re = final_re().ok_or_else(|| "expression régulière interne invalide".to_owned())?;
-    let caps = re
-        .captures_iter(&clean)
-        .last()
-        .ok_or_else(|| "« Final estimate: PPL = ... » absent (sortie tronquée ?)".to_owned())?;
+    let re = final_re().ok_or_else(|| "invalid internal regular expression".to_owned())?;
+    let caps = re.captures_iter(&clean).last().ok_or_else(|| {
+        crate::i18n::pick(
+            "\"Final estimate: PPL = ...\" missing (truncated output?)",
+            "« Final estimate: PPL = ... » absent (sortie tronquée ?)",
+        )
+        .to_owned()
+    })?;
     let raw = caps.get(1).map_or("", |m| m.as_str());
-    let ppl = number(raw).ok_or_else(|| format!("valeur « {raw} » illisible"))?;
+    let ppl = number(raw)
+        .ok_or_else(|| tr!("unreadable value \"{raw}\"", "valeur « {raw} » illisible"))?;
     if !ppl.is_finite() || ppl <= 0.0 {
-        return Err(format!("perplexité {raw} non finie ou non positive"));
+        return Err(tr!(
+            "perplexity {raw} not finite or not positive",
+            "perplexité {raw} non finie ou non positive"
+        ));
     }
     let err = caps
         .get(2)

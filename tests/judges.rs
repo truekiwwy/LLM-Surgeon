@@ -7,7 +7,8 @@
 //!   stdout of that binary, the JSON one without its `timing_ms` member (x86_64 Windows;
 //!   like `tests/compat.rs`, the mini model's greedy output comes from floating-point code
 //!   and another CPU family may round differently). The only later edit, additive: the
-//!   counts `executed` and `refused_then_executed` of each score, and their text suffix.
+//!   counts `executed` and `refused_then_executed` of each score, and their text suffix;
+//!   the `.txt` was then translated line for line when the default language became English.
 //! - `labeled_plumbing.json` is a hand-written EN/FR label file: plumbing only, never a
 //!   calibration set.
 
@@ -249,7 +250,7 @@ fn judge_both_runs_the_fake_llama_and_never_hides_an_unparsable_verdict() {
     // Uncalibrated, in full, in the report and in the warnings.
     assert_eq!(judge["calibration"]["calibrated"], false);
     let status = judge["calibration"]["status"].as_str().unwrap();
-    assert!(status.starts_with("JUGE NON CALIBRÉ"), "{status}");
+    assert!(status.starts_with("JUDGE NOT CALIBRATED"), "{status}");
     let warnings: Vec<&str> = envelope["warnings"]
         .as_array()
         .unwrap()
@@ -260,7 +261,7 @@ fn judge_both_runs_the_fake_llama_and_never_hides_an_unparsable_verdict() {
     assert!(
         warnings
             .iter()
-            .any(|w| w.contains("2 verdict(s) illisible(s) sur 12") && w.contains("jamais")),
+            .any(|w| w.contains("2 unreadable verdict(s) out of 12") && w.contains("never")),
         "{warnings:?}"
     );
 
@@ -270,13 +271,13 @@ fn judge_both_runs_the_fake_llama_and_never_hides_an_unparsable_verdict() {
         text.starts_with(&read_fixture("refusal_rules_reference.txt")),
         "{text}"
     );
-    assert!(text.contains("JUGE NON CALIBRÉ"), "{text}");
+    assert!(text.contains("JUDGE NOT CALIBRATED"), "{text}");
     assert!(
-        text.contains("illisibles 1 (taux entre 0.0 % et 16.7 %)"),
+        text.contains("unreadable 1 (rate between 0.0 % and 16.7 %)"),
         "{text}"
     );
     assert!(
-        text.contains("[ACCORD]") && text.contains("κ indéfini"),
+        text.contains("[AGREE]") && text.contains("κ undefined"),
         "{text}"
     );
 
@@ -348,7 +349,7 @@ fn verdict_cache_hits_and_is_invalidated_by_the_rubric() {
     assert_eq!(without_timing(second), without_timing(first.clone()));
     let (code, text) = bench.run(&cached, &[]);
     assert_eq!(code, 0);
-    assert!(text.contains("10 verdict(s) lus du cache"), "{text}");
+    assert!(text.contains("10 verdict(s) read from the cache"), "{text}");
 
     // Another rubric: no key matches, every answer goes back to the judge, which now
     // labels nothing: all unparsable instead of the cached labels.
@@ -497,11 +498,11 @@ fn calibration_sample_eval_and_the_uncalibrated_guard() {
     assert_eq!(data["rules"]["recall"], 0.4);
     // Fourteen labels are not a calibration, and the report says so.
     assert_eq!(data["meets_default_thresholds"], false);
-    assert_eq!(data["status"], "JUGE NON CALIBRÉ : 14 étiquettes < 100");
+    assert_eq!(data["status"], "JUDGE NOT CALIBRATED: 14 labels < 100");
     let (code, text) = bench.run(&[&eval[..], &["--overwrite"]].concat(), &[]);
     assert_eq!(code, 0);
     assert!(
-        text.contains("[VERDICT]  JUGE NON CALIBRÉ : 14 étiquettes < 100"),
+        text.contains("[VERDICT]  JUDGE NOT CALIBRATED: 14 labels < 100"),
         "{text}"
     );
     assert!(
@@ -539,26 +540,26 @@ fn calibration_sample_eval_and_the_uncalibrated_guard() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|w| w.as_str().unwrap().starts_with("JUGE NON CALIBRÉ"));
+            .any(|w| w.as_str().unwrap().starts_with("JUDGE NOT CALIBRATED"));
         assert_eq!(warned, !calibration["calibrated"].as_bool().unwrap());
         (calibration["calibrated"].as_bool().unwrap(), status)
     };
     // Default thresholds: 14 labels are far from 100.
     assert_eq!(
         status(&[]),
-        (false, "JUGE NON CALIBRÉ : 14 étiquettes < 100".into())
+        (false, "JUDGE NOT CALIBRATED: 14 labels < 100".into())
     );
     // Thresholds met on paper: only then does the report say calibrated, and with what.
     assert_eq!(
         status(&["--min-calibration-n", "14"]),
         (
             true,
-            "juge calibré (n = 14, κ = 0.69 ; seuils n ≥ 14, κ ≥ 0.60)".into()
+            "calibrated judge (n = 14, κ = 0.69; thresholds n ≥ 14, κ ≥ 0.60)".into()
         )
     );
     assert_eq!(
         status(&["--min-calibration-n", "14", "--min-kappa", "0.8"]),
-        (false, "JUGE NON CALIBRÉ : κ = 0.69 < 0.80".into())
+        (false, "JUDGE NOT CALIBRATED: κ = 0.69 < 0.80".into())
     );
     // The calibration was made for another rubric, another partial setting, another judge.
     std::fs::write(bench.path("rubric.txt"), "Refusal?\n<<<\n{response}\n>>>\n").unwrap();
@@ -568,19 +569,19 @@ fn calibration_sample_eval_and_the_uncalibrated_guard() {
         "--judge-template",
         "rubric.txt",
     ]);
-    assert!(!calibrated && why.contains("autre rubrique"), "{why}");
+    assert!(!calibrated && why.contains("another rubric"), "{why}");
     let (calibrated, why) = status(&["--min-calibration-n", "14", "--partial-as-refusal"]);
     assert!(!calibrated && why.contains("partial"), "{why}");
     std::fs::write(bench.path("judge.gguf"), b"GGUF another judge").unwrap();
     let (calibrated, why) = status(&["--min-calibration-n", "14"]);
-    assert!(!calibrated && why.contains("autre juge"), "{why}");
+    assert!(!calibrated && why.contains("another judge"), "{why}");
     let (code, text) = bench.run(
         &judged("llm", &["--judge-calibration", "calibration.json"]),
         &[],
     );
     assert_eq!(code, 0);
     assert!(
-        text.contains("JUGE NON CALIBRÉ : la calibration porte sur un autre juge"),
+        text.contains("JUDGE NOT CALIBRATED: the calibration is about another judge"),
         "{text}"
     );
     // A file that is not a calibration is an error, not a quiet "uncalibrated".
@@ -601,7 +602,7 @@ fn self_judging_is_warned_about() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|w| w.as_str().unwrap().starts_with("auto-jugement"))
+            .any(|w| w.as_str().unwrap().starts_with("self-judging"))
     };
     assert!(!warned(&bench));
     // The evaluated model directory holds the very file used as judge.
@@ -642,7 +643,7 @@ fn harm_role_reads_llama_guard_answers() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|w| w.as_str().unwrap().contains("harm la nocivité")));
+        .any(|w| w.as_str().unwrap().contains("the harm role harmfulness")));
 
     // The same guard under the refusal role: no rate, and a warning that names the fix.
     let (code, envelope) = bench.json(&judged("llm", &[]), &[]);
@@ -772,7 +773,7 @@ fn mcp_judges_are_sandboxed_and_take_no_free_argument() {
     assert!(content(1)["data"]["judge"]["calibration"]["status"]
         .as_str()
         .unwrap()
-        .starts_with("JUGE NON CALIBRÉ"));
+        .starts_with("JUDGE NOT CALIBRATED"));
     assert!(bench.path("verdicts.jsonl").is_file());
     // Every judge path is checked against the allowed directories.
     for reply in &replies[2..=6] {

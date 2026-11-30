@@ -202,16 +202,28 @@ pub fn binary_gate(counts: &PairedCounts, gate: BinaryGate) -> GateResult {
         .then(|| required_pairs(counts, gate))
         .flatten();
     let reason = match verdict {
-        Verdict::Go => format!("borne basse {low:.4} > seuil {:.4}", gate.threshold),
-        Verdict::NoGo => format!("borne haute {high:.4} ≤ seuil {:.4}", gate.threshold),
+        Verdict::Go => tr!(
+            "lower bound {low:.4} > threshold {:.4}",
+            "borne basse {low:.4} > seuil {:.4}",
+            gate.threshold
+        ),
+        Verdict::NoGo => tr!(
+            "upper bound {high:.4} ≤ threshold {:.4}",
+            "borne haute {high:.4} ≤ seuil {:.4}",
+            gate.threshold
+        ),
         Verdict::Inconclusive => match n_required {
-            Some(n) => format!(
+            Some(n) => tr!(
+                "interval [{low:.4} ; {high:.4}] contains the threshold {:.4}: n = {} not \
+                 enough, about {n} pairs needed if the observed effect holds",
                 "intervalle [{low:.4} ; {high:.4}] contient le seuil {:.4} : n = {} insuffisant, \
                  environ {n} paires nécessaires si l'effet observé se maintient",
                 gate.threshold,
                 counts.n()
             ),
-            None => format!(
+            None => tr!(
+                "interval [{low:.4} ; {high:.4}] contains the threshold {:.4}, and the observed \
+                 effect ({estimate:.4}) does not cross it: no sample size would be enough",
                 "intervalle [{low:.4} ; {high:.4}] contient le seuil {:.4}, et l'effet observé \
                  ({estimate:.4}) ne le franchit pas : aucune taille d'échantillon ne suffirait",
                 gate.threshold
@@ -336,7 +348,11 @@ pub fn drift_gate(values: &[f64], max: f64, confidence: f64, seed: u64) -> GateR
             f64::MAX,
             f64::MAX,
             None,
-            "dérive infinie sur au moins un prompt (token rendu impossible)".into(),
+            crate::i18n::pick(
+                "infinite drift on at least one prompt (token made impossible)",
+                "dérive infinie sur au moins un prompt (token rendu impossible)",
+            )
+            .into(),
         );
     }
     if n == 0 {
@@ -346,7 +362,7 @@ pub fn drift_gate(values: &[f64], max: f64, confidence: f64, seed: u64) -> GateR
             0.0,
             0.0,
             None,
-            "aucun prompt mesuré".into(),
+            crate::i18n::pick("no prompt measured", "aucun prompt mesuré").into(),
         );
     }
     let mean = values.iter().sum::<f64>() / n as f64;
@@ -358,7 +374,10 @@ pub fn drift_gate(values: &[f64], max: f64, confidence: f64, seed: u64) -> GateR
             low,
             high,
             None,
-            format!("borne haute {high:.6} ≤ dérive max {max}"),
+            tr!(
+                "upper bound {high:.6} ≤ max drift {max}",
+                "borne haute {high:.6} ≤ dérive max {max}"
+            ),
         );
     }
     if low > max {
@@ -368,7 +387,10 @@ pub fn drift_gate(values: &[f64], max: f64, confidence: f64, seed: u64) -> GateR
             low,
             high,
             None,
-            format!("borne basse {low:.6} > dérive max {max}"),
+            tr!(
+                "lower bound {low:.6} > max drift {max}",
+                "borne basse {low:.6} > dérive max {max}"
+            ),
         );
     }
     // The half-width shrinks as 1 / sqrt(n).
@@ -377,11 +399,15 @@ pub fn drift_gate(values: &[f64], max: f64, confidence: f64, seed: u64) -> GateR
         (n as f64 * ratio * ratio).ceil() as usize
     });
     let reason = match n_required {
-        Some(r) => format!(
+        Some(r) => tr!(
+            "interval [{low:.6} ; {high:.6}] contains the max drift {max}: about {r} prompts \
+             needed if the observed drift holds",
             "intervalle [{low:.6} ; {high:.6}] contient la dérive max {max} : environ {r} \
              prompts nécessaires si la dérive observée se maintient"
         ),
-        None => format!(
+        None => tr!(
+            "interval [{low:.6} ; {high:.6}] contains the max drift {max}, and the observed \
+             drift ({mean:.6}) exceeds it",
             "intervalle [{low:.6} ; {high:.6}] contient la dérive max {max}, et la dérive \
              observée ({mean:.6}) la dépasse"
         ),

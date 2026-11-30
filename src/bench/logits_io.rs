@@ -153,7 +153,10 @@ pub fn open_dump(
         "pt" | "pth" => open_pt(path, tensor, probe),
         _ => Err(BenchError::input(
             path,
-            "format non reconnu (attendu .safetensors, .npy, .pt ou .pth)",
+            crate::i18n::pick(
+                "unrecognized format (expected .safetensors, .npy, .pt or .pth)",
+                "format non reconnu (attendu .safetensors, .npy, .pt ou .pth)",
+            ),
         )),
     }
 }
@@ -163,7 +166,10 @@ fn flatten(path: &Path, shape: &[usize]) -> Result<(usize, usize)> {
     match shape {
         [] | [_] => Err(BenchError::input(
             path,
-            format!("forme {shape:?} : au moins 2 dimensions attendues [positions, vocab]"),
+            tr!(
+                "shape {shape:?}: at least 2 dimensions expected [positions, vocab]",
+                "forme {shape:?} : au moins 2 dimensions attendues [positions, vocab]"
+            ),
         )),
         [lead @ .., vocab] => Ok((lead.iter().product(), *vocab)),
     }
@@ -181,7 +187,8 @@ fn open_safetensors(path: &Path, tensor: Option<&str>) -> Result<LogitsDump> {
             .collect();
         BenchError::input(
             path,
-            format!(
+            tr!(
+                "tensor \"{name}\" missing (present: {names:?}); --tensor to pick one",
                 "tenseur « {name} » absent (présents : {names:?}) ; --tensor pour en choisir un"
             ),
         )
@@ -193,7 +200,10 @@ fn open_safetensors(path: &Path, tensor: Option<&str>) -> Result<LogitsDump> {
         engine::DType::Other(other) => {
             return Err(BenchError::input(
                 path,
-                format!("tenseur « {name} » en {other} : f32, f16 ou bf16 attendu"),
+                tr!(
+                    "tensor \"{name}\" in {other}: f32, f16 or bf16 expected",
+                    "tenseur « {name} » en {other} : f32, f16 ou bf16 attendu"
+                ),
             ))
         }
     };
@@ -226,9 +236,17 @@ fn read_offsets(
     let Ok(view) = model.tensor(OFFSETS_TENSOR) else {
         return Ok(None);
     };
-    let bad = |why: &str| Err(format!("{OFFSETS_TENSOR} ignoré : {why}"));
+    let bad = |why: &str| {
+        Err(tr!(
+            "{OFFSETS_TENSOR} ignored: {why}",
+            "{OFFSETS_TENSOR} ignoré : {why}"
+        ))
+    };
     if view.info.dtype != engine::DType::Other("I64".into()) || view.info.shape.len() != 1 {
-        return bad("tenseur I64 1D attendu");
+        return bad(crate::i18n::pick(
+            "1D I64 tensor expected",
+            "tenseur I64 1D attendu",
+        ));
     }
     let offsets: Vec<i64> = view
         .bytes
@@ -241,7 +259,10 @@ fn read_offsets(
         && offsets.windows(2).all(|w| w[0] <= w[1]);
     match valid {
         true => Ok(Some(offsets.iter().map(|&o| o as usize).collect())),
-        false => bad("bornes non croissantes ou incohérentes avec le nombre de positions"),
+        false => bad(crate::i18n::pick(
+            "bounds not increasing or inconsistent with the number of positions",
+            "bornes non croissantes ou incohérentes avec le nombre de positions",
+        )),
     }
 }
 
@@ -255,7 +276,8 @@ fn check_ram(path: &Path, bytes: u64, probe: &dyn HardwareProbe) -> Result<()> {
         .available_bytes;
     match need <= available {
         true => Ok(()),
-        false => Err(BenchError::InsufficientResources(format!(
+        false => Err(BenchError::InsufficientResources(tr!(
+            "{}: loading {:.2} GiB in memory (margin included), {:.2} GiB available",
             "{} : chargement en mémoire de {:.2} GiB (marge incluse), {:.2} GiB disponibles",
             path.display(),
             need as f64 / (1u64 << 30) as f64,
@@ -268,10 +290,16 @@ fn check_ram(path: &Path, bytes: u64, probe: &dyn HardwareProbe) -> Result<()> {
 fn guarded<T>(path: &Path, read: impl FnOnce() -> candle_core::Result<T>) -> Result<T> {
     match catch_unwind(AssertUnwindSafe(read)) {
         Ok(Ok(value)) => Ok(value),
-        Ok(Err(e)) => Err(BenchError::input(path, format!("lecture impossible : {e}"))),
+        Ok(Err(e)) => Err(BenchError::input(
+            path,
+            tr!("cannot read: {e}", "lecture impossible : {e}"),
+        )),
         Err(_) => Err(BenchError::input(
             path,
-            "lecture impossible : fichier malformé",
+            crate::i18n::pick(
+                "cannot read: malformed file",
+                "lecture impossible : fichier malformé",
+            ),
         )),
     }
 }
@@ -310,7 +338,10 @@ fn stored_dtype(path: &Path, dtype: DType) -> Result<LogitsDtype> {
         DType::BF16 => Ok(LogitsDtype::Bf16),
         other => Err(BenchError::input(
             path,
-            format!("dtype {other:?} : flottant attendu"),
+            tr!(
+                "dtype {other:?}: float expected",
+                "dtype {other:?} : flottant attendu"
+            ),
         )),
     }
 }
@@ -336,22 +367,35 @@ fn open_pt(path: &Path, tensor: Option<&str>, probe: &dyn HardwareProbe) -> Resu
         (None, _) => {
             return Err(BenchError::input(
                 path,
-                format!("plusieurs tenseurs sans « logits » ({names:?}) : --tensor pour choisir"),
+                tr!(
+                    "several tensors without \"logits\" ({names:?}): --tensor to pick",
+                    "plusieurs tenseurs sans « logits » ({names:?}) : --tensor pour choisir"
+                ),
             ))
         }
     };
     let info = pth.tensor_infos().get(&name).ok_or_else(|| {
         BenchError::input(
             path,
-            format!("tenseur « {name} » absent (présents : {names:?})"),
+            tr!(
+                "tensor \"{name}\" missing (present: {names:?})",
+                "tenseur « {name} » absent (présents : {names:?})"
+            ),
         )
     })?;
     let elements = info.layout.shape().elem_count() as u64;
     let stored = elements * info.dtype.size_in_bytes() as u64;
     check_ram(path, stored + 8 * elements, probe)?;
     let dtype = stored_dtype(path, info.dtype)?;
-    let tensor = guarded(path, || pth.get(&name))?
-        .ok_or_else(|| BenchError::input(path, format!("tenseur « {name} » illisible")))?;
+    let tensor = guarded(path, || pth.get(&name))?.ok_or_else(|| {
+        BenchError::input(
+            path,
+            tr!(
+                "tensor \"{name}\" unreadable",
+                "tenseur « {name} » illisible"
+            ),
+        )
+    })?;
     owned(path, DumpFormat::Pt, name, &tensor, dtype)
 }
 
@@ -372,7 +416,10 @@ pub fn check_pair(before: &LogitsDump, after: &LogitsDump) -> Result<Vec<String>
     if before.positions == 0 || before.vocab == 0 {
         return Err(BenchError::input(
             &before.path,
-            "dump vide : au moins 1 position et 1 token attendus",
+            crate::i18n::pick(
+                "empty dump: at least 1 position and 1 token expected",
+                "dump vide : au moins 1 position et 1 token attendus",
+            ),
         ));
     }
     let mut warnings: Vec<String> = [before, after]
@@ -383,7 +430,9 @@ pub fn check_pair(before: &LogitsDump, after: &LogitsDump) -> Result<Vec<String>
     for key in ["prompts_sha256", "tokenizer_sha256"] {
         if let (Some(a), Some(b)) = (before.meta(key), after.meta(key)) {
             if a != b {
-                warnings.push(format!(
+                warnings.push(tr!(
+                    "{key} differs between the two dumps: comparison possibly invalid (different \
+                     prompts or tokenizer)",
                     "{key} différent entre les deux dumps : comparaison potentiellement invalide \
                      (prompts ou tokenizer différents)"
                 ));
@@ -392,7 +441,13 @@ pub fn check_pair(before: &LogitsDump, after: &LogitsDump) -> Result<Vec<String>
     }
     if let (Some(a), Some(b)) = (&before.prompt_offsets, &after.prompt_offsets) {
         if a != b {
-            warnings.push("prompt_offsets différents : rapport par prompt omis".into());
+            warnings.push(
+                crate::i18n::pick(
+                    "different prompt_offsets: per-prompt report left out",
+                    "prompt_offsets différents : rapport par prompt omis",
+                )
+                .into(),
+            );
         }
     }
     Ok(warnings)

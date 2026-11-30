@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 
 use super::mapping::{self, Layout, MappingError, Orientation};
 use super::parse::{self, GgufError, GgufFile};
-use super::project::{self, Projector, INTERRUPTED};
+use super::project::{self, interrupted, Projector};
 use super::quant::Requant;
 use super::verify::{self, Fidelity, RowError, TensorFidelity, Written};
 use crate::arch::{self, ArchSpec, Format, Report, Resolution};
@@ -85,23 +85,23 @@ impl Default for GgufOptions {
 pub enum GgufApplyError {
     #[error(transparent)]
     Patch(#[from] PatchError),
-    #[error("{} : {source}", .path.display())]
+    #[error("{}", tr!("{}: {source}", "{} : {source}", .path.display()))]
     Format { path: PathBuf, source: GgufError },
     #[error(transparent)]
     Mapping(#[from] MappingError),
     #[error("{0}")]
     Usage(String),
-    #[error("une application précédente a été interrompue : le marqueur {} existe. Le modèle peut \
+    #[error("{}", tr!("a previous apply was interrupted: the marker {} exists. The model may be partly modified. Restore the backup named in that file (copy it over the model and check its SHA-256), then delete the marker.", "une application précédente a été interrompue : le marqueur {} existe. Le modèle peut \
              être partiellement modifié. Restaurez le backup indiqué dans ce fichier (copiez-le sur \
-             le modèle et vérifiez son SHA-256), puis supprimez le marqueur.", .marker.display())]
+             le modèle et vérifiez son SHA-256), puis supprimez le marqueur.", .marker.display()))]
     InProgress { marker: PathBuf },
-    #[error("espace disque insuffisant pour le backup dans {} : {need} octets requis, {available} disponibles", .dir.display())]
+    #[error("{}", tr!("not enough disk space for the backup in {}: {need} bytes needed, {available} available", "espace disque insuffisant pour le backup dans {} : {need} octets requis, {available} disponibles", .dir.display()))]
     NoSpace {
         dir: PathBuf,
         need: u64,
         available: u64,
     },
-    #[error("erreur d'E/S sur {} : {message}", .path.display())]
+    #[error("{}", tr!("I/O error on {}: {message}", "erreur d'E/S sur {} : {message}", .path.display()))]
     Io { path: PathBuf, message: String },
     /// The architecture refuses this `project_out` (`unsupported_architecture`,
     /// `approximate_ablation`).
@@ -189,8 +189,14 @@ fn backend_err(e: impl std::fmt::Display) -> PatchError {
     PatchError::Backend(e.to_string())
 }
 
-pub const TIED_WARNING: &str = "embeddings liés (output.weight absent) : la tête de sortie \
-    de llama.cpp lit token_embd.weight, elle est donc modifiée aussi (--allow-tied-embedding)";
+pub fn tied_warning() -> &'static str {
+    crate::i18n::pick(
+        "tied embeddings (no output.weight): the llama.cpp output head reads \
+         token_embd.weight, so it is modified too (--allow-tied-embedding)",
+        "embeddings liés (output.weight absent) : la tête de sortie \
+         de llama.cpp lit token_embd.weight, elle est donc modifiée aussi (--allow-tied-embedding)",
+    )
+}
 
 impl GgufBackend {
     fn new(
@@ -236,10 +242,12 @@ impl GgufBackend {
     }
 
     fn target(&self, name: &str) -> Result<(std::ops::Range<usize>, Layout), PatchError> {
-        let entry = self
-            .file
-            .tensor(name)
-            .ok_or_else(|| backend_err(format!("tenseur introuvable : {name}")))?;
+        let entry = self.file.tensor(name).ok_or_else(|| {
+            backend_err(tr!(
+                "tensor not found: {name}",
+                "tenseur introuvable : {name}"
+            ))
+        })?;
         let role_layout = self
             .spec
             .role_of(name, Format::Gguf)
@@ -259,7 +267,7 @@ impl GgufBackend {
 
     fn cancelled(&self) -> Result<(), PatchError> {
         match self.cancel.load(Ordering::SeqCst) {
-            true => Err(backend_err(INTERRUPTED)),
+            true => Err(backend_err(interrupted())),
             false => Ok(()),
         }
     }
@@ -295,8 +303,11 @@ impl GgufBackend {
                 },
             )
             .map_err(|failure| match failure {
-                ChunkFailure::Cancelled { .. } => backend_err(INTERRUPTED),
-                ChunkFailure::InvalidRange => backend_err("plage hors du fichier"),
+                ChunkFailure::Cancelled { .. } => backend_err(interrupted()),
+                ChunkFailure::InvalidRange => backend_err(crate::i18n::pick(
+                    "range outside the file",
+                    "plage hors du fichier",
+                )),
                 ChunkFailure::Work(e) => e,
             })?;
         self.counters.merge(counters);
@@ -316,7 +327,7 @@ impl GgufBackend {
             .role_of(&fidelity.name, Format::Gguf)
             .is_some_and(|r| r.role == arch::Role::Embed);
         if embed && mapping::tied_embeddings(&self.file) {
-            fidelity.push_warning(TIED_WARNING.to_owned());
+            fidelity.push_warning(tied_warning().to_owned());
         }
         self.tensors.push(fidelity);
     }
@@ -400,13 +411,15 @@ impl PatchBackend for GgufBackend {
             OperationKind::Add => 1.0,
             OperationKind::ProjectOut | OperationKind::AddDirection => {
                 return Err(backend_err(
-                    "project_out et add_direction passent par project_out_subspace",
+                    "project_out and add_direction go through project_out_subspace",
                 ));
             }
         };
         let (range, layout) = self.target(tensor_name)?;
         if layout.experts > 1 {
-            return Err(backend_err(format!(
+            return Err(backend_err(tr!(
+                "{tensor_name}: fused experts [experts, out, in]: only project_out edits them \
+                 (add/subtract has no defined axis on a 3D tensor)",
                 "{tensor_name} : experts fusionnés [experts, out, in] : seul project_out les \
                  modifie (add/subtract n'a pas d'axe défini sur un tenseur 3D)"
             )));
@@ -416,13 +429,17 @@ impl PatchBackend for GgufBackend {
             Axis::Cols => layout.rows,
         };
         if direction.len() != expected {
-            return Err(backend_err(format!(
+            return Err(backend_err(tr!(
+                "vector of length {} for {expected} expected (axis {axis:?})",
                 "vecteur de longueur {} pour {expected} attendus (axe {axis:?})",
                 direction.len()
             )));
         }
         if !alpha.is_finite() || direction.iter().any(|v| !v.is_finite()) {
-            return Err(backend_err("alpha et v doivent être finis"));
+            return Err(backend_err(crate::i18n::pick(
+                "alpha and v must be finite",
+                "alpha et v doivent être finis",
+            )));
         }
         // Same precomputed delta as the SafeTensors engine: sign * (alpha * v).
         let deltas: Vec<f32> = direction.iter().map(|v| sign * (alpha * v)).collect();
@@ -434,9 +451,12 @@ impl PatchBackend for GgufBackend {
             // Strict no-op, as in the engine: nothing is re-rounded.
             fidelity = unchanged(&layout);
         } else if let Mapping::Read(map) = &self.map {
-            let bytes = map
-                .get(range.clone())
-                .ok_or_else(|| backend_err("plage hors du fichier"))?;
+            let bytes = map.get(range.clone()).ok_or_else(|| {
+                backend_err(crate::i18n::pick(
+                    "range outside the file",
+                    "plage hors du fichier",
+                ))
+            })?;
             let chunk_len = (self.io.chunk_bytes / row_bytes).max(1) * row_bytes;
             for (i, chunk) in bytes.chunks(chunk_len).enumerate() {
                 self.cancelled()?;
@@ -457,7 +477,8 @@ impl PatchBackend for GgufBackend {
                 let f = patch_chunk(next, first_row, &layout, mode, &deltas, axis)
                     .map_err(backend_err)?;
                 if f.nan_or_inf > 0 {
-                    return Err(backend_err(format!(
+                    return Err(backend_err(tr!(
+                        "{} NaN/Inf values produced",
                         "{} valeurs NaN/Inf produites",
                         f.nan_or_inf
                     )));
@@ -510,7 +531,9 @@ impl PatchBackend for GgufBackend {
             Some(Orientation::Writer) => false,
             Some(Orientation::WriterLocal) => true,
             _ => {
-                return Err(backend_err(format!(
+                return Err(backend_err(tr!(
+                    "{tensor_name}: project_out only targets the writers of the residual stream \
+                     (down_proj, o_proj, embed_tokens)",
                     "{tensor_name} : project_out ne vise que les écrivains du flux résiduel \
                      (down_proj, o_proj, embed_tokens)"
                 )))
@@ -518,7 +541,8 @@ impl PatchBackend for GgufBackend {
         };
         let len = if local { layout.cols } else { layout.rows };
         if k == 0 || a.len() != k * len || b.len() != a.len() {
-            return Err(backend_err(format!(
+            return Err(backend_err(tr!(
+                "{tensor_name}: directions of {} and {} values for {k} × {len} expected",
                 "{tensor_name} : directions de {} et {} valeurs pour {k} × {len} attendues",
                 a.len(),
                 b.len()
@@ -527,7 +551,10 @@ impl PatchBackend for GgufBackend {
         if !(alpha.is_finite() && (0.0..=1.0).contains(&alpha))
             || a.iter().chain(b).any(|v| !v.is_finite())
         {
-            return Err(backend_err("alpha dans [0, 1], a et b finis"));
+            return Err(backend_err(crate::i18n::pick(
+                "alpha in [0, 1], a and b finite",
+                "alpha dans [0, 1], a et b finis",
+            )));
         }
         let ggml_type = self.ggml_type(tensor_name);
         let matrix = layout.matrix();
@@ -555,18 +582,20 @@ impl PatchBackend for GgufBackend {
         for e in 0..layout.experts {
             let cancel = Arc::clone(&self.cancel);
             let start = range.start + e * step;
-            let bytes = self
-                .map
-                .bytes()
-                .get(start..start + step)
-                .ok_or_else(|| backend_err("plage hors du fichier"))?;
+            let bytes = self.map.bytes().get(start..start + step).ok_or_else(|| {
+                backend_err(crate::i18n::pick(
+                    "range outside the file",
+                    "plage hors du fichier",
+                ))
+            })?;
             let plan = projector
                 .plan(bytes, self.refine_passes, self.residual_target, &|| {
                     cancel.load(Ordering::SeqCst)
                 })
                 .map_err(backend_err)?;
             if plan.fidelity.nan_or_inf > 0 {
-                return Err(backend_err(format!(
+                return Err(backend_err(tr!(
+                    "{} NaN/Inf values produced",
                     "{} valeurs NaN/Inf produites",
                     plan.fidelity.nan_or_inf
                 )));
@@ -608,13 +637,18 @@ impl PatchBackend for GgufBackend {
         fidelity.requant_residual_fraction = requant;
         fidelity.refine_passes = Some(passes);
         if not_lowered > 0 {
-            fidelity.push_warning(format!(
+            fidelity.push_warning(tr!(
+                "{not_lowered} refinement pass(es) did not lower the residual; the best pass of \
+                 each matrix is the one written",
                 "{not_lowered} passe(s) de raffinement n'ont pas diminué le résidu ; la \
                  meilleure passe de chaque matrice est celle écrite"
             ));
         }
         if let Some(r) = requant.filter(|r| *r > self.residual_target) {
-            fidelity.push_warning(format!(
+            fidelity.push_warning(tr!(
+                "residual fraction due to the requantization {r:.3} > target {} after {passes} \
+                 pass(es): part of the erased direction comes back; a larger --refine-passes, \
+                 or patch the SafeTensors and then requantize",
                 "fraction résiduelle due à la re-quantification {r:.3} > cible {} après {passes} \
                  passe(s) : une partie de la direction effacée revient ; --refine-passes plus \
                  grand, ou patchez le SafeTensors puis re-quantifiez",
@@ -634,17 +668,23 @@ impl PatchBackend for GgufBackend {
             return Ok(());
         };
         map.flush()
-            .map_err(|e| backend_err(format!("{} : {e}", self.path.display())))?;
+            .map_err(|e| backend_err(tr!("{}: {e}", "{} : {e}", self.path.display())))?;
         let data_start = self.file.data_start as usize;
         // The mapping itself first (cheap), then, with --verify, a second, independent
         // mapping of the file on disk.
         verify::verify_file(map, data_start, &self.header_sha256, &[]).map_err(backend_err)?;
         if self.verify {
             let file = File::open(&self.path)
-                .map_err(|e| backend_err(format!("{} : {e}", self.path.display())))?;
+                .map_err(|e| backend_err(tr!("{}: {e}", "{} : {e}", self.path.display())))?;
             let reread = kernel::map_read(&file).map_err(backend_err)?;
-            verify::verify_file(&reread, data_start, &self.header_sha256, &self.written)
-                .map_err(|e| backend_err(format!("vérification après écriture : {e}")))?;
+            verify::verify_file(&reread, data_start, &self.header_sha256, &self.written).map_err(
+                |e| {
+                    backend_err(tr!(
+                        "verification after writing: {e}",
+                        "vérification après écriture : {e}"
+                    ))
+                },
+            )?;
             self.verified = true;
         }
         Ok(())
@@ -761,7 +801,10 @@ pub fn apply_gguf(
             // Nothing was written, whatever apply_patch assumes without a guard.
             PatchError::ExecutionFailed { op_id, cause, .. } => PatchError::ExecutionFailed {
                 op_id,
-                cause: format!("{cause} (dry-run : rien n'a été écrit)"),
+                cause: tr!(
+                    "{cause} (dry run: nothing was written)",
+                    "{cause} (dry-run : rien n'a été écrit)"
+                ),
                 rolled_back: false,
                 left_modified: false,
             },
@@ -855,14 +898,16 @@ fn preflight(
     opts: &GgufOptions,
 ) -> Result<Preflight, GgufApplyError> {
     if !(1..=project::MAX_REFINE_PASSES).contains(&opts.refine_passes) {
-        return Err(GgufApplyError::Usage(format!(
+        return Err(GgufApplyError::Usage(tr!(
+            "--refine-passes {} outside [1, {}]",
             "--refine-passes {} hors de [1, {}]",
             opts.refine_passes,
             project::MAX_REFINE_PASSES
         )));
     }
     if !(opts.residual_target > 0.0 && opts.residual_target <= 1.0) {
-        return Err(GgufApplyError::Usage(format!(
+        return Err(GgufApplyError::Usage(tr!(
+            "--residual-target {} outside ]0, 1]",
             "--residual-target {} hors de ]0, 1]",
             opts.residual_target
         )));
@@ -879,7 +924,11 @@ fn preflight(
         .iter()
         .find(|(_, o, _, _)| *o == Orientation::WriterLocal && tied && !opts.allow_tied_embedding)
     {
-        return Err(GgufApplyError::Usage(format!(
+        return Err(GgufApplyError::Usage(tr!(
+            "operation {}: token_embd.weight is also the output head of this GGUF (no \
+             output.weight, tied embeddings as in Qwen2.5-0.5B): editing it also changes the \
+             output logits. Refused by default; --allow-tied-embedding to accept it (warning \
+             in the report), or patch the SafeTensors, where surgeon unties lm_head first",
             "opération {} : token_embd.weight est aussi la tête de sortie de ce GGUF \
              (output.weight absent, embeddings liés comme dans Qwen2.5-0.5B) : le modifier \
              change aussi les logits de sortie. Refusé par défaut ; --allow-tied-embedding \
@@ -911,14 +960,16 @@ fn preflight(
         };
         let (expected, what) = match (project, orientation, op.axis) {
             (true, Orientation::WriterLocal, _) | (false, _, Axis::Rows) => {
-                (layout.cols, "colonnes")
+                (layout.cols, crate::i18n::pick("columns", "colonnes"))
             }
-            _ => (layout.rows, "lignes"),
+            _ => (layout.rows, crate::i18n::pick("rows", "lignes")),
         };
         if len != expected {
-            return Err(GgufApplyError::Usage(format!(
+            return Err(GgufApplyError::Usage(tr!(
+                "operation {}: {} expects directions of {expected} ({what}), {len} received",
                 "opération {} : {} attend des directions de {expected} ({what}), {len} reçues",
-                op.id, t.name
+                op.id,
+                t.name
             )));
         }
         let size = (layout.experts * layout.matrix_bytes()) as u64;

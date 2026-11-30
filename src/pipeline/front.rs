@@ -54,7 +54,9 @@ pub fn core_plan(
         std::fs::create_dir_all(job_dir).map_err(|e| failure(job::io_error(job_dir, e)))?;
         job::write_json(&Job::new(job_dir).path("plan.json"), &plan).map_err(failure)?;
     }
-    let human = format!(
+    let human = tr!(
+        "[PLAN]     job {} · {} · {} candidate(s) · {} pillar(s) · disk {} MiB · estimated time \
+         {}\n{}",
         "[PLAN]     job {} · {} · {} candidat(s) · {} pilier(s) · disque {} Mio · durée estimée {}\n{}",
         plan.job_id,
         plan.backend,
@@ -62,7 +64,7 @@ pub fn core_plan(
         plan.pillars.len(),
         plan.disk.total_bytes / (1 << 20),
         plan.estimated_secs
-            .map_or_else(|| "non calibrée".into(), |s| format!("{s} s")),
+            .map_or_else(|| crate::i18n::pick("not calibrated", "non calibrée").into(), |s| format!("{s} s")),
         plan.warnings
             .iter()
             .map(|w| format!("  ! {w}\n"))
@@ -85,9 +87,11 @@ pub fn core_run(
 ) -> CoreResult {
     let job = Job::new(job_dir);
     if config_path.is_none() && flags != BackendConfig::default() {
-        return Err(failure(PipelineError::Config(vec![
-            "options de backend sans --config : la reprise garde le backend du job".into(),
-        ])));
+        return Err(failure(PipelineError::Config(vec![crate::i18n::pick(
+            "backend options without --config: the resume keeps the job's backend",
+            "options de backend sans --config : la reprise garde le backend du job",
+        )
+        .into()])));
     }
     let config = config_path
         .map(|p| {
@@ -109,7 +113,11 @@ pub fn core_run(
         "[PIPELINE] {} · {}{}\n",
         name(&results.verdict),
         results.verdict_reason,
-        if budget { " (budget épuisé)" } else { "" }
+        if budget {
+            crate::i18n::pick(" (budget exhausted)", " (budget épuisé)")
+        } else {
+            ""
+        }
     );
     Ok(Outcome::ok(json!(results), human))
 }
@@ -124,7 +132,8 @@ pub fn core_detach(
 ) -> CoreResult {
     let job = Job::new(job_dir);
     if let Some(pid) = job::holder(&job) {
-        return Err(failure(PipelineError::Busy(format!(
+        return Err(failure(PipelineError::Busy(tr!(
+            "a worker (pid {pid}) is already running this job",
             "un travailleur (pid {pid}) exécute déjà ce job"
         ))));
     }
@@ -140,10 +149,14 @@ pub fn core_detach(
         .stdout(file)
         .stderr(err)
         .spawn()
-        .map_err(|e| failure(PipelineError::Io(format!("travailleur : {e}"))))?;
+        .map_err(|e| failure(PipelineError::Io(tr!("worker: {e}", "travailleur : {e}"))))?;
     Ok(Outcome::ok(
         json!({"job_dir": job_dir, "pid": spawned.id(), "log": log}),
-        format!("[PIPELINE] travailleur détaché (pid {})\n", spawned.id()),
+        tr!(
+            "[PIPELINE] worker detached (pid {})\n",
+            "[PIPELINE] travailleur détaché (pid {})\n",
+            spawned.id()
+        ),
     ))
 }
 
@@ -155,8 +168,9 @@ pub fn worker_command(
     flags: &BackendConfig,
     watch_stdin: bool,
 ) -> super::job::Result<Command> {
-    let exe = std::env::current_exe()
-        .map_err(|e| PipelineError::Io(format!("exécutable courant : {e}")))?;
+    let exe = std::env::current_exe().map_err(|e| {
+        PipelineError::Io(tr!("current executable: {e}", "exécutable courant : {e}"))
+    })?;
     let mut cmd = crate::process::command(exe);
     cmd.args(["pipeline", "run", "--job-dir"]).arg(job_dir);
     if let Some(config) = config_path {
@@ -204,7 +218,8 @@ pub fn worker_command(
 pub fn core_status(job_dir: &Path) -> CoreResult {
     let view = super::status(&Job::new(job_dir)).map_err(failure)?;
     let human = match &view.state {
-        Some(s) => format!(
+        Some(s) => tr!(
+            "[STATUS]   {} · {} {} · {}/{} units · {} left\n",
             "[STATUT]   {} · {} {} · {}/{} unités · reste {}\n",
             name(&s.status),
             s.stage,
@@ -213,7 +228,7 @@ pub fn core_status(job_dir: &Path) -> CoreResult {
             s.units_total,
             s.eta_secs.map_or_else(|| "?".into(), |e| format!("{e} s"))
         ),
-        None => "[STATUT]   aucun lancement\n".into(),
+        None => crate::i18n::pick("[STATUS]   no run\n", "[STATUT]   aucun lancement\n").into(),
     };
     Ok(Outcome::ok(json!(view), human))
 }
@@ -222,7 +237,11 @@ pub fn core_cancel(job_dir: &Path) -> CoreResult {
     let view = super::cancel(&Job::new(job_dir)).map_err(failure)?;
     Ok(Outcome::ok(
         json!(view),
-        "[PIPELINE] annulation demandée\n".into(),
+        crate::i18n::pick(
+            "[PIPELINE] cancellation requested\n",
+            "[PIPELINE] annulation demandée\n",
+        )
+        .into(),
     ))
 }
 
@@ -240,7 +259,8 @@ pub fn core_promote(job_dir: &Path, deps: &AppDeps) -> CoreResult {
     let path = super::promote(&Job::new(job_dir), deps).map_err(failure)?;
     Ok(Outcome::ok(
         json!({"patch": path, "applied": false}),
-        format!(
+        tr!(
+            "[PIPELINE] patch promoted: {} (not applied; surgeon apply will do it on decision)\n",
             "[PIPELINE] patch promu : {} (non appliqué ; surgeon apply le fera sur décision)\n",
             path.display()
         ),

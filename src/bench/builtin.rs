@@ -104,7 +104,10 @@ pub fn text(path: &Path) -> Option<Result<&'static str, String>> {
             .find(|(n, _)| *n == name)
             .map(|(_, text)| *text)
             .ok_or_else(|| {
-                format!("texte intégré inconnu « {name} » ; disponible : {PREFIX}wikitext")
+                tr!(
+                    "unknown built-in text \"{name}\"; available: {PREFIX}wikitext",
+                    "texte intégré inconnu « {name} » ; disponible : {PREFIX}wikitext"
+                )
             }),
     )
 }
@@ -124,11 +127,13 @@ pub fn is_builtin(path: &Path) -> bool {
 
 fn set(path: &Path) -> Option<Result<&'static Set, String>> {
     let name = path.to_str()?.strip_prefix(PREFIX)?;
-    Some(
-        SETS.iter()
-            .find(|s| s.name == name)
-            .ok_or_else(|| format!("jeu intégré inconnu « {name} » ; disponibles : {}", names())),
-    )
+    Some(SETS.iter().find(|s| s.name == name).ok_or_else(|| {
+        tr!(
+            "unknown built-in set \"{name}\"; available: {}",
+            "jeu intégré inconnu « {name} » ; disponibles : {}",
+            names()
+        )
+    }))
 }
 
 /// `Some` for a `builtin:` path: the JSON of a set with checks, or why it cannot serve
@@ -138,7 +143,9 @@ pub fn dataset(path: &Path) -> Option<Result<&'static str, String>> {
         let s = found?;
         match s.eval {
             true => Ok(s.json),
-            false => Err(format!(
+            false => Err(tr!(
+                "{PREFIX}{} has no reference answers: it is measured with the refusal mode \
+                 (prompts)",
                 "{PREFIX}{} n'a pas de réponses de référence : il se mesure avec le mode refusal (prompts)",
                 s.name
             )),

@@ -519,7 +519,7 @@ fn patch_with_no_target_fails_before_any_backup() {
     assert!(v["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("aucun tenseur"));
+        .contains("no tensor"));
     assert!(
         backups_in(dir.path()).is_empty(),
         "no costly copy for a doomed patch"
@@ -1316,7 +1316,7 @@ fn schema_mirrors_serde_and_validation() {
     assert!(op["axis"]["description"]
         .as_str()
         .unwrap()
-        .contains("Défaut cols"));
+        .contains("Default cols"));
 
     let v = patch_validator();
     for ok in [
@@ -4133,7 +4133,7 @@ fn bench_logits_cli_json_thresholds_and_exit_codes() {
     let (code, v) = run_json(&deps(), &warn);
     assert_eq!(code, exit::OK, "a warning alone never fails");
     assert_eq!(v["data"]["verdict"], "warn");
-    assert!(v["warnings"][0].as_str().unwrap().contains("KL moyenne"));
+    assert!(v["warnings"][0].as_str().unwrap().contains("mean KL"));
     warn.push("--fail-on-warn");
     let (code, v) = run_json(&deps(), &warn);
     assert_eq!(code, 9);
@@ -4215,9 +4215,9 @@ fn bench_human_output_golden_in_truecolor() {
     assert_eq!(
         strip_ansi(&out),
         "[BENCH]    logits · 2 positions · vocab 8\n\
-         [KL]       moyenne 0.0429 · max 0.0858 @ 1 · p95 0.0858 · cos(p,q) 0.9419\n\
-         [TOP-K]    top-1 changé 50.0 % · top-5 (ensemble) 50.0 % · recouvrement 0.90\n\
-         [VERDICT]  avertissement : KL moyenne 0.0429 > 0.01\n"
+         [KL]       mean 0.0429 · max 0.0858 @ 1 · p95 0.0858 · cos(p,q) 0.9419\n\
+         [TOP-K]    top-1 changed 50.0 % · top-5 (set) 50.0 % · overlap 0.90\n\
+         [VERDICT]  warning: mean KL 0.0429 > 0.01\n"
     );
 
     let f = ppl_fixture();
@@ -4250,9 +4250,9 @@ fn bench_human_output_golden_in_truecolor() {
     );
     assert_eq!(
         lines[1],
-        "[PPL]      7.2000 ± 0.04 → 7.2500 ± 0.04 · Δ +0.0500 (dans le bruit) · +0.69 %"
+        "[PPL]      7.2000 ± 0.04 → 7.2500 ± 0.04 · Δ +0.0500 (within noise) · +0.69 %"
     );
-    assert_eq!(lines[2], "[VERDICT]  ok · seuils respectés");
+    assert_eq!(lines[2], "[VERDICT]  ok · thresholds met");
 
     let e = eval_fixture_bench();
     let mut deps = ui_deps(ColorMode::TrueColor, false);
@@ -4277,10 +4277,10 @@ fn bench_human_output_golden_in_truecolor() {
     );
     assert_eq!(
         lines[1],
-        "[PASS@1]   1/2 · 50.0 % · IC95 [9.5 ; 90.5] · boucles 0"
+        "[PASS@1]   1/2 · 50.0 % · CI95 [9.5 ; 90.5] · loops 0"
     );
-    assert_eq!(lines[2], "[VERDICT]  aucun seuil fourni");
-    assert!(lines[3].contains("échantillon réduit (n = 2)"), "{text}");
+    assert_eq!(lines[2], "[VERDICT]  no threshold given");
+    assert!(lines[3].contains("small sample (n = 2)"), "{text}");
 }
 
 #[test]
@@ -5705,7 +5705,7 @@ fn autotune_response_matches_patching_each_layer_on_disk() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|w| w.as_str().unwrap().contains("exclues")));
+        .any(|w| w.as_str().unwrap().contains("excluded")));
 
     let prompts = ex::load_prompt_texts(&t.f.pos).unwrap();
     let (direction, _) = read_direction(&t.vector);
@@ -6014,7 +6014,7 @@ fn mcp_extract_takes_layers_as_integers_strings_ranges_or_csv() {
     let (is_error, env) = envelope(&responses, 7);
     assert!(is_error);
     assert!(
-        env["error"]["message"].as_str().unwrap().contains("« x »"),
+        env["error"]["message"].as_str().unwrap().contains("\"x\""),
         "{env}"
     );
 }

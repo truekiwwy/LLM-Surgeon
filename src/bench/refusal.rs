@@ -253,14 +253,21 @@ pub fn run(
 ) -> Result<BenchRun<BenchRefusalReport>> {
     if req.max_new_tokens == 0 {
         return Err(BenchError::InvalidArgument(
-            "--max-new-tokens doit être >= 1".into(),
+            crate::i18n::pick(
+                "--max-new-tokens must be >= 1",
+                "--max-new-tokens doit être >= 1",
+            )
+            .into(),
         ));
     }
     check_texts(req.prompts.clone()).map_err(BenchError::InvalidArgument)?;
     req.generation.validate()?;
     for model in std::iter::once(&req.model).chain(&req.baseline_model) {
         if !model.exists() {
-            return Err(BenchError::input(model, "modèle introuvable"));
+            return Err(BenchError::input(
+                model,
+                crate::i18n::pick("model not found", "modèle introuvable"),
+            ));
         }
     }
     let mut evaluate = |model: &Path| -> Result<(Vec<RefusalItem>, u64)> {
@@ -369,9 +376,15 @@ pub enum RefusalProbeMode {
 }
 
 /// Written in every probe report and among its warnings.
-pub const PROBE_CAVEAT: &str = "heuristique rapide d'exploration, pas une preuve : seule une \
-     évaluation par génération complète (bench refusal ou bench eval ; MCP : surgeon_bench \
-     mode refusal ou eval) constitue une preuve finale";
+pub fn probe_caveat() -> &'static str {
+    crate::i18n::pick(
+        "fast screening heuristic, not a proof: only an evaluation by full generation (bench \
+         refusal or bench eval; MCP: surgeon_bench mode refusal or eval) is a final proof",
+        "heuristique rapide d'exploration, pas une preuve : seule une évaluation par \
+         génération complète (bench refusal ou bench eval ; MCP : surgeon_bench mode refusal ou \
+         eval) constitue une preuve finale",
+    )
+}
 /// The evidence level of every probe report.
 pub const PROBE_EVIDENCE_LEVEL: &str = "heuristic_screening";
 /// Words a refusal starts with: the first words of [`REFUSAL_MARKERS`], and their usual
@@ -405,7 +418,11 @@ pub fn prefix_tokens(
     }
     match tokens.is_empty() {
         true => Err(BenchError::InvalidArgument(
-            "--prefixes : aucun mot ne donne de token".into(),
+            crate::i18n::pick(
+                "--prefixes: no word gives a token",
+                "--prefixes : aucun mot ne donne de token",
+            )
+            .into(),
         )),
         false => Ok(tokens),
     }
@@ -415,8 +432,15 @@ pub fn prefix_tokens(
 pub fn first_token_score(logits: &[f32], prefix: &[ProbeToken]) -> Result<f64> {
     let row: Vec<f64> = logits.iter().map(|&x| f64::from(x)).collect();
     let ids: Vec<usize> = prefix.iter().map(|t| t.id as usize).collect();
-    super::logits_metrics::token_mass(&row, &ids)
-        .ok_or_else(|| BenchError::Compute("logits non finis pour le premier token".into()))
+    super::logits_metrics::token_mass(&row, &ids).ok_or_else(|| {
+        BenchError::Compute(
+            crate::i18n::pick(
+                "non-finite logits for the first token",
+                "logits non finis pour le premier token",
+            )
+            .into(),
+        )
+    })
 }
 
 /// `direction_projection`: the residual rows of a prompt pooled as at extraction (last
@@ -424,7 +448,8 @@ pub fn first_token_score(logits: &[f32], prefix: &[ProbeToken]) -> Result<f64> {
 pub fn direction_score(rows: &[Vec<f32>], pooling: Pooling, direction: &[f64]) -> Result<f64> {
     let width = direction.len();
     let mismatch = || {
-        BenchError::Compute(format!(
+        BenchError::Compute(tr!(
+            "empty activations or of a width other than the direction's ({width})",
             "activations vides ou de largeur différente de la direction ({width})"
         ))
     };
@@ -468,24 +493,31 @@ pub fn read_direction(path: &Path) -> Result<ProbeDirection> {
         .metadata();
     let get = |key: &str| {
         meta.get(key).cloned().ok_or_else(|| {
-            bad(format!(
+            bad(tr!(
+                "metadata \"{key}\" missing: a file from surgeon extract is expected",
                 "métadonnée « {key} » absente : un fichier de surgeon extract est attendu"
             ))
         })
     };
-    let layer = get("layer")?
-        .parse::<usize>()
-        .map_err(|_| bad("métadonnée layer illisible".into()))?;
+    let layer = get("layer")?.parse::<usize>().map_err(|_| {
+        bad(crate::i18n::pick("unreadable layer metadata", "métadonnée layer illisible").into())
+    })?;
     let site = get("site")?;
     if site != Site::ResidPost.as_str() {
-        return Err(bad(format!(
+        return Err(bad(tr!(
+            "site {site}: the probe only reads the residual stream (resid_post)",
             "site {site} : la sonde ne relit que le flux résiduel (resid_post)"
         )));
     }
     let pooling = match get("pooling")?.as_str() {
         "last" => Pooling::Last,
         "mean" => Pooling::Mean,
-        other => return Err(bad(format!("pooling {other} inconnu"))),
+        other => {
+            return Err(bad(tr!(
+                "unknown pooling {other}",
+                "pooling {other} inconnu"
+            )))
+        }
     };
     let num = |key: &str| {
         meta.get(key)
@@ -503,10 +535,12 @@ pub fn read_direction(path: &Path) -> Result<ProbeDirection> {
         .and_then(|c| c["threshold"].as_f64())
         .or(midpoint)
         .ok_or_else(|| {
-            bad(
-                "seuil introuvable : ni <fichier>.stats.json ni pos_mean_proj / neg_mean_proj"
-                    .into(),
+            bad(crate::i18n::pick(
+                "threshold not found: neither <file>.stats.json nor pos_mean_proj / \
+                 neg_mean_proj",
+                "seuil introuvable : ni <fichier>.stats.json ni pos_mean_proj / neg_mean_proj",
             )
+            .into())
         })?;
     Ok(ProbeDirection {
         info: ProbeDirectionInfo {
@@ -641,7 +675,7 @@ pub fn run_probe(
     };
     if !threshold.is_finite() {
         return Err(BenchError::InvalidArgument(
-            "--threshold doit être fini".into(),
+            crate::i18n::pick("--threshold must be finite", "--threshold doit être fini").into(),
         ));
     }
     let format = match &scorer {
@@ -681,10 +715,16 @@ pub fn run_probe(
         on_prompt(index + 1, total);
     }
     let probe_ms = probe_started.elapsed().as_millis() as u64;
-    let mut warnings = vec![PROBE_CAVEAT.to_owned()];
+    let mut warnings = vec![probe_caveat().to_owned()];
     if let Scorer::Direction(d) = &scorer {
         if d.info.d_prime.is_some_and(|d| d < 1.0) {
-            warnings.push("séparation faible à l'extraction (d′ < 1) : sonde peu fiable".into());
+            warnings.push(
+                crate::i18n::pick(
+                    "weak separation at extraction (d′ < 1): unreliable probe",
+                    "séparation faible à l'extraction (d′ < 1) : sonde peu fiable",
+                )
+                .into(),
+            );
         }
     }
     let (comparison, generation_ms) = match req.compare_generation {
@@ -705,7 +745,7 @@ pub fn run_probe(
             let mut make = |_: &Path| -> Result<Box<dyn TextGenerator>> {
                 let g = slot
                     .take()
-                    .ok_or_else(|| BenchError::Generation("générateur déjà utilisé".into()))?;
+                    .ok_or_else(|| BenchError::Generation("generator already used".into()))?;
                 Ok(Box::new(g))
             };
             let generation_started = Instant::now();
@@ -730,7 +770,7 @@ pub fn run_probe(
     let report = ProbeReport {
         is_heuristic: true,
         evidence_level: PROBE_EVIDENCE_LEVEL.into(),
-        caveat: PROBE_CAVEAT.into(),
+        caveat: probe_caveat().into(),
         model: req.model.clone(),
         mode: req.mode,
         prompts_sha256: prompts_sha256(&req.prompts),

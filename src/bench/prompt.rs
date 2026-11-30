@@ -26,7 +26,8 @@ impl Template {
     pub fn new(text: &str) -> Result<Self> {
         match text.contains(VARIABLE) {
             true => Ok(Self(text.to_owned())),
-            false => Err(BenchError::InvalidArgument(format!(
+            false => Err(BenchError::InvalidArgument(tr!(
+                "prompt template without the variable {VARIABLE}",
                 "gabarit de prompt sans la variable {VARIABLE}"
             ))),
         }

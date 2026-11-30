@@ -35,7 +35,8 @@ pub trait PatchBackend {
         _b: &[f32],
         _alpha: f32,
     ) -> Result<OpStats> {
-        Err(PatchError::Backend(format!(
+        Err(PatchError::Backend(tr!(
+            "{tensor_name}: project_out not supported by this backend",
             "{tensor_name} : project_out non supporté par ce backend"
         )))
     }
@@ -61,7 +62,8 @@ pub trait PatchBackend {
     ) -> Result<OpStats> {
         match k {
             1 => self.project_out_tensor(tensor_name, a, b, alpha),
-            _ => Err(PatchError::Backend(format!(
+            _ => Err(PatchError::Backend(tr!(
+                "{tensor_name}: rank {k} project_out not supported by this backend",
                 "{tensor_name} : project_out de rang {k} non supporté par ce backend"
             ))),
         }
@@ -152,7 +154,8 @@ fn amplifier(v: &[f32], alpha: f32) -> std::result::Result<(Vec<f32>, Subspace, 
         .sum::<f64>()
         .sqrt();
     if !(norm.is_finite() && norm > 0.0) {
-        return Err(format!(
+        return Err(tr!(
+            "add_direction: ‖v‖ = {norm}, the vector must be non-zero and finite",
             "add_direction : ‖v‖ = {norm}, le vecteur doit être non nul et fini"
         ));
     }
@@ -210,7 +213,8 @@ fn load_subspace(
     };
     let ((ka, a), (kb, b)) = (load(names.0)?, load(names.1)?);
     if b.len() != a.len() {
-        return Err(format!(
+        return Err(tr!(
+            "a and b of different sizes ({} and {})",
             "a et b de tailles différentes ({} et {})",
             a.len(),
             b.len()
@@ -218,10 +222,14 @@ fn load_subspace(
     }
     let (k, kb) = (ka.unwrap_or(1), kb.unwrap_or(1));
     if k != kb || k == 0 {
-        return Err(format!("a et b de rangs différents ou nuls ({k} et {kb})"));
+        return Err(tr!(
+            "a and b of different or zero ranks ({k} and {kb})",
+            "a et b de rangs différents ou nuls ({k} et {kb})"
+        ));
     }
     if let Some(declared) = rank.filter(|declared| *declared != k) {
-        return Err(format!(
+        return Err(tr!(
+            "rank = {declared} but the tensors a and b have {k} direction(s)",
             "rank = {declared} mais les tenseurs a et b ont {k} direction(s)"
         ));
     }
@@ -238,17 +246,24 @@ fn load_subspace(
     let ranked = ka.is_some();
     // Not `gram > tolerance`: an undefined error is not a projector either.
     if op.alpha == 1.0 && !gram.le(&PROJECTOR_TOLERANCE) {
-        let message = format!(
+        let message = tr!(
+            "‖BᵀA − I‖ = {gram:.3e} > {PROJECTOR_TOLERANCE:e}: a and b do not form a projector, \
+             alpha = 1 removes something other than the subspace read by b",
             "‖BᵀA − I‖ = {gram:.3e} > {PROJECTOR_TOLERANCE:e} : a et b ne forment pas un \
              projecteur, alpha = 1 retire autre chose que le sous-espace lu par b"
         );
         // The 1D form was always accepted: it keeps working, with the warning.
         if ranked && !allow_non_projector {
-            return Err(format!(
+            return Err(tr!(
+                "{message} (alpha < 1, or allow_non_projector: true to override)",
                 "{message} (alpha < 1, ou allow_non_projector: true pour passer outre)"
             ));
         }
-        warnings.push(format!("opération {} : {message}", op.id));
+        warnings.push(tr!(
+            "operation {}: {message}",
+            "opération {} : {message}",
+            op.id
+        ));
     }
     let subspace = Subspace {
         b,
@@ -280,9 +295,11 @@ pub fn apply_patch_with(
             .resolve_targets(&op.layers, &op.projections)
             .map_err(|e| untouched(e.to_string()))?;
         if targets.is_empty() {
-            return Err(untouched(format!(
+            return Err(untouched(tr!(
+                "no tensor matches {:?} / {:?}",
                 "aucun tenseur ne correspond à {:?} / {:?}",
-                op.layers, op.projections
+                op.layers,
+                op.projections
             )));
         }
         let tensors = op.vector_tensor.as_ref();
@@ -294,7 +311,13 @@ pub fn apply_patch_with(
                 (a, Some(subspace))
             }
             (OperationKind::ProjectOut, None) => {
-                return Err(untouched("project_out sans vecteur b".into()));
+                return Err(untouched(
+                    crate::i18n::pick(
+                        "project_out without a vector b",
+                        "project_out sans vecteur b",
+                    )
+                    .into(),
+                ));
             }
             (OperationKind::AddDirection, _) => {
                 let v = backend
@@ -302,7 +325,8 @@ pub fn apply_patch_with(
                     .map_err(|e| untouched(e.to_string()))?;
                 let (a, read, norm) = amplifier(&v, op.alpha).map_err(untouched)?;
                 if (norm - 1.0).abs() > 1e-6 {
-                    warnings.push(format!(
+                    warnings.push(tr!(
+                        "operation {}: add_direction renormalizes v (‖v‖ = {norm:.6})",
                         "opération {} : add_direction renormalise v (‖v‖ = {norm:.6})",
                         op.id
                     ));
@@ -358,7 +382,8 @@ pub fn apply_patch_with(
             }
             .and_then(|stats| match stats.nan_or_inf_produced {
                 0 => Ok(stats),
-                n => Err(PatchError::Backend(format!(
+                n => Err(PatchError::Backend(tr!(
+                    "{n} NaN/Inf values produced",
                     "{n} valeurs NaN/Inf produites"
                 ))),
             });
@@ -367,7 +392,7 @@ pub fn apply_patch_with(
                     name,
                     stats: Some(stats),
                 }),
-                Err(e) => return Err(abort(guard, &op.id, format!("{name} : {e}"))),
+                Err(e) => return Err(abort(guard, &op.id, tr!("{name}: {e}", "{name} : {e}"))),
             }
         }
         report.operations.push(OperationReport {
@@ -400,12 +425,12 @@ fn abort(guard: Option<&mut dyn RollbackHandle>, op_id: &str, cause: String) -> 
             },
             Err(e) => PatchError::RollbackFailed {
                 op_id,
-                cause: format!("{cause} ; rollback : {e}"),
+                cause: tr!("{cause}; rollback: {e}", "{cause} ; rollback : {e}"),
             },
         },
         None => PatchError::ExecutionFailed {
             op_id,
-            cause: format!("{cause} (pas de backup)"),
+            cause: tr!("{cause} (no backup)", "{cause} (pas de backup)"),
             rolled_back: false,
             left_modified: true,
         },
@@ -587,7 +612,7 @@ mod tests {
         let mut guard = BackupGuard::create(&file, None).unwrap();
         let err = apply_patch(&patch(&["a"]), &mut backend, Some(&mut guard), false).unwrap_err();
         assert!(
-            matches!(&err, PatchError::ExecutionFailed { rolled_back: true, cause, .. } if cause.contains("3 valeurs NaN/Inf")),
+            matches!(&err, PatchError::ExecutionFailed { rolled_back: true, cause, .. } if cause.contains("3 NaN/Inf values")),
             "{err:?}"
         );
         assert_eq!(fs::read(&file).unwrap(), original);
@@ -753,7 +778,7 @@ mod tests {
         let mut guard = BackupGuard::create(&file, None).unwrap();
         let err = apply_patch(&project_patch(), &mut legacy, Some(&mut guard), false).unwrap_err();
         assert!(
-            err.to_string().contains("project_out non supporté"),
+            err.to_string().contains("project_out not supported"),
             "{err}"
         );
         assert!(matches!(
@@ -866,7 +891,7 @@ mod tests {
         assert_eq!(axis.weights(), expected);
         assert_eq!(report.operations[0].vector_len, 4);
         assert_eq!(report.operations[0].rank, None);
-        assert!(report.warnings[0].contains("renormalise"), "{report:?}");
+        assert!(report.warnings[0].contains("renormalizes"), "{report:?}");
 
         for (v, alpha) in [(vec![3.0f32, -1.0, 4.0, 0.5], 0.75f32), (vec![0.5; 4], 2.0)] {
             let mut dense = Dense::new(&w, shape, &v);
@@ -888,7 +913,7 @@ mod tests {
 
         let mut zero = Dense::new(&w, shape, &[0.0; 4]);
         let err = apply_patch(&add_direction_patch(1.0), &mut zero, None, false).unwrap_err();
-        assert!(untouched_cause(err).contains("non nul"));
+        assert!(untouched_cause(err).contains("non-zero"));
         assert_eq!((zero.calls, zero.weights()), (0, w));
     }
 
@@ -1042,13 +1067,13 @@ mod tests {
         // a and b of different ranks, although they hold as many values.
         let mixed = vec![("a", Some(2), E12.to_vec()), ("b", None, E12.to_vec())];
         let cause = untouched_cause(run(&project_patch(), mixed, 64).unwrap_err());
-        assert!(cause.contains("rangs différents"), "{cause}");
+        assert!(cause.contains("different or zero ranks"), "{cause}");
         let short = vec![
             ("a", Some(2), E12.to_vec()),
             ("b", Some(1), E12[..3].to_vec()),
         ];
         let cause = untouched_cause(run(&project_patch(), short, 64).unwrap_err());
-        assert!(cause.contains("tailles différentes"), "{cause}");
+        assert!(cause.contains("different sizes"), "{cause}");
     }
 
     /// `Ranked` without its rank-k kernel: only the trait defaults.
@@ -1083,7 +1108,10 @@ mod tests {
     fn a_backend_without_a_rank_k_kernel_refuses_more_than_one_direction() {
         let mut one = OneDirection(Ranked::new(orthonormal_pair()));
         let err = apply_patch(&project_patch(), &mut one, None, false).unwrap_err();
-        assert!(err.to_string().contains("rang 2 non supporté"), "{err}");
+        assert!(
+            err.to_string().contains("rank 2 project_out not supported"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -1100,7 +1128,7 @@ mod tests {
         };
         let cause = untouched_cause(run(&subspace_patch(1.0, None, false)).unwrap_err());
         assert!(
-            cause.contains("projecteur") && cause.contains("allow_non_projector"),
+            cause.contains("projector") && cause.contains("allow_non_projector"),
             "{cause}"
         );
         assert!(cause.contains("1.414e0"), "the measured error: {cause}");
@@ -1108,7 +1136,7 @@ mod tests {
         let (report, calls) = run(&subspace_patch(1.0, None, true)).unwrap();
         assert_eq!(calls.len(), 1);
         assert_eq!(report.warnings.len(), 1);
-        assert!(report.warnings[0].contains("erase") && report.warnings[0].contains("projecteur"));
+        assert!(report.warnings[0].contains("erase") && report.warnings[0].contains("projector"));
         // Below full strength nothing claims to be a projection: no check, no warning.
         let (report, _) = run(&subspace_patch(0.5, None, false)).unwrap();
         assert!(report.warnings.is_empty());

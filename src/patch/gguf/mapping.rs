@@ -37,11 +37,11 @@ pub const OUTPUT: &str = "output.weight";
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MappingError {
     /// The machine-readable kind is `unsupported_quant_type`.
-    #[error("unsupported_quant_type : {tensor} est en {ggml_type} (patchables : F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K, Q6_K)")]
+    #[error("{}", tr!("unsupported_quant_type: {tensor} is {ggml_type} (patchable: F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K, Q6_K)", "unsupported_quant_type : {tensor} est en {ggml_type} (patchables : F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K, Q6_K)"))]
     UnsupportedQuantType { tensor: String, ggml_type: String },
-    #[error("{tensor} : tenseur 2D attendu, dimensions {ne:?}")]
+    #[error("{}", tr!("{tensor}: 2D tensor expected, dimensions {ne:?}", "{tensor} : tenseur 2D attendu, dimensions {ne:?}"))]
     NotMatrix { tensor: String, ne: Vec<u64> },
-    #[error("{tensor} : {cols} colonnes, pas un multiple du bloc de {block} éléments")]
+    #[error("{}", tr!("{tensor}: {cols} columns, not a multiple of the {block}-element block", "{tensor} : {cols} colonnes, pas un multiple du bloc de {block} éléments"))]
     PartialBlock {
         tensor: String,
         cols: u64,

@@ -39,23 +39,21 @@ pub const COLLINEAR_RATIO: f64 = 1e-6;
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ComposeError {
-    #[error("argument invalide : {0}")]
+    #[error("{}", tr!("invalid argument: {0}", "argument invalide : {0}", .0))]
     InvalidArgument(String),
-    #[error("{} : {message}", .path.display())]
+    #[error("{}", tr!("{}: {message}", "{} : {message}", .path.display()))]
     Input { path: PathBuf, message: String },
-    #[error(
-        "{} (couche {}) : quasi colinéaire {what} (‖v⊥‖/‖v‖ = {ratio:.3e} < {COLLINEAR_RATIO:e}) : \
+    #[error("{}", tr!("{} (layer {}): nearly collinear {what} (‖v⊥‖/‖v‖ = {ratio:.3e} < {COLLINEAR_RATIO:e}): what is left after the projection is only numerical noise", "{} (couche {}) : quasi colinéaire {what} (‖v⊥‖/‖v‖ = {ratio:.3e} < {COLLINEAR_RATIO:e}) : \
          ce qui reste après projection n'est que du bruit numérique",
         .path.display(),
-        .layer.map_or("inconnue".to_owned(), |l| l.to_string())
-    )]
+        .layer.map_or(crate::i18n::pick("unknown", "inconnue").to_owned(), |l| l.to_string())))]
     Collinear {
         path: PathBuf,
         layer: Option<usize>,
         what: &'static str,
         ratio: f64,
     },
-    #[error("écriture de {} : {message}", .path.display())]
+    #[error("{}", tr!("writing {}: {message}", "écriture de {} : {message}", .path.display()))]
     Io { path: PathBuf, message: String },
 }
 
@@ -76,17 +74,17 @@ pub type Result<T> = std::result::Result<T, ComposeError>;
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ComposeMode {
-    /// Somme pondérée directe des vecteurs, sans orthogonalisation.
+    /// Direct weighted sum of the vectors, without orthogonalization.
     Standard,
-    /// Vecteurs à retirer projetés hors du sous-espace des directions préservées.
+    /// Vectors to remove, projected out of the subspace of the preserved directions.
     #[default]
     #[value(name = "orthogonal-preserve", alias = "orthogonal_preserve")]
     OrthogonalPreserve,
-    /// TIES-Merging : top density des magnitudes, signe élu, moyenne des contributions
-    /// alignées.
+    /// TIES-Merging: top density of the magnitudes, elected sign, mean of the aligned
+    /// contributions.
     Ties,
-    /// DARE : coordonnées abandonnées avec la probabilité drop_rate (graine), les autres
-    /// remises à l'échelle par 1 / (1 − drop_rate), puis somme pondérée.
+    /// DARE: coordinates dropped with probability drop_rate (seeded), the others rescaled by 1 /
+    /// (1 − drop_rate), then weighted sum.
     Dare,
 }
 
@@ -120,13 +118,15 @@ impl Default for MergeParams {
 impl MergeParams {
     pub fn check(&self) -> Result<()> {
         if !(self.density > 0.0 && self.density <= 1.0) {
-            return Err(ComposeError::InvalidArgument(format!(
+            return Err(ComposeError::InvalidArgument(tr!(
+                "--density {}: in ]0, 1]",
                 "--density {} : dans ]0, 1]",
                 self.density
             )));
         }
         if !(0.0..=MAX_DROP_RATE).contains(&self.drop_rate) {
-            return Err(ComposeError::InvalidArgument(format!(
+            return Err(ComposeError::InvalidArgument(tr!(
+                "--drop-rate {}: in [0, {MAX_DROP_RATE}]",
                 "--drop-rate {} : dans [0, {MAX_DROP_RATE}]",
                 self.drop_rate
             )));
@@ -189,9 +189,9 @@ pub fn dare(v: &[f64], p: f64, seed: u64, index: u64) -> Vec<f64> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceRole {
-    /// Direction composée puis retirée.
+    /// Composed direction, then removed.
     Ablate,
-    /// Direction préservée.
+    /// Preserved direction.
     Keep,
 }
 
@@ -212,11 +212,11 @@ pub struct ComposeVector {
 pub struct SourceVector {
     pub role: SourceRole,
     pub path: PathBuf,
-    /// sha256 du fichier.
+    /// sha256 of the file.
     pub sha256: String,
-    /// Poids dans la somme (vecteurs retirés) ; 0 pour une direction préservée.
+    /// Weight in the sum (removed vectors); 0 for a preserved direction.
     pub alpha: f64,
-    /// Couche d'extraction (métadonnée layer), si connue.
+    /// Extraction layer (layer metadata), when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer: Option<usize>,
     /// ‖v‖₂.
@@ -226,12 +226,12 @@ pub struct SourceVector {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct AblateDiagnostics {
     pub path: PathBuf,
-    /// cos(v, k_j) avant projection, dans l'ordre des directions préservées.
+    /// cos(v, k_j) before projection, in the order of the preserved directions.
     pub cos_before: Vec<f64>,
-    /// cos(v', k_j), v' le vecteur tel qu'il entre dans la somme : projeté
-    /// (orthogonal_preserve, ≈ 0), tronqué (ties), masqué (dare), tel quel (standard).
+    /// cos(v', k_j), v' the vector as it enters the sum: projected (orthogonal_preserve, ≈ 0),
+    /// trimmed (ties), masked (dare), as is (standard).
     pub cos_after: Vec<f64>,
-    /// ‖v'‖ / ‖v‖ : part de la norme conservée (1 en mode standard).
+    /// ‖v'‖ / ‖v‖: share of the norm kept (1 in standard mode).
     pub norm_ratio: f64,
 }
 
@@ -240,23 +240,23 @@ pub struct AblateDiagnostics {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Composition {
     pub mode: ComposeMode,
-    /// Mode ties : part des coordonnées gardées par vecteur.
+    /// ties mode: share of the coordinates kept per vector.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub density: Option<f64>,
-    /// Mode dare : probabilité d'abandon d'une coordonnée.
+    /// dare mode: drop probability of a coordinate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drop_rate: Option<f64>,
-    /// Mode dare : graine des masques.
+    /// dare mode: seed of the masks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
     pub sources: Vec<SourceVector>,
-    /// Un bloc par vecteur retiré.
+    /// One block per removed vector.
     pub diagnostics: Vec<AblateDiagnostics>,
-    /// cos(direction composée, k_j).
+    /// cos(composed direction, k_j).
     pub result_cos_keep: Vec<f64>,
-    /// ‖direction composée‖₂, avant normalisation.
+    /// ‖composed direction‖₂, before normalization.
     pub result_norm: f64,
-    /// Fichier de la direction composée et son sha256.
+    /// File of the composed direction and its sha256.
     pub output: PathBuf,
     pub output_sha256: String,
 }
@@ -308,19 +308,27 @@ fn check(v: &ComposeVector, width: usize) -> Result<()> {
         })
     };
     if v.values.len() != width {
-        return bad(format!(
+        return bad(tr!(
+            "dimension {} instead of {width} (hidden_size of the other vectors)",
             "dimension {} au lieu de {width} (hidden_size des autres vecteurs)",
             v.values.len()
         ));
     }
     if let Some(i) = v.values.iter().position(|x| !x.is_finite()) {
-        return bad(format!("valeur non finie à l'indice {i} ({})", v.values[i]));
+        return bad(tr!(
+            "non-finite value at index {i} ({})",
+            "valeur non finie à l'indice {i} ({})",
+            v.values[i]
+        ));
     }
     if norm(&v.values) <= ZERO_NORM {
-        return bad(format!("vecteur nul (‖v‖ ≤ {ZERO_NORM:e})"));
+        return bad(tr!(
+            "zero vector (‖v‖ ≤ {ZERO_NORM:e})",
+            "vecteur nul (‖v‖ ≤ {ZERO_NORM:e})"
+        ));
     }
     if !v.alpha.is_finite() {
-        return bad(format!("poids {} non fini", v.alpha));
+        return bad(tr!("non-finite weight {}", "poids {} non fini", v.alpha));
     }
     Ok(())
 }
@@ -336,7 +344,10 @@ pub fn orthonormal_basis(keep: &[ComposeVector]) -> Result<Vec<Vec<f64>>> {
             return Err(ComposeError::Collinear {
                 path: k.path.clone(),
                 layer: k.layer,
-                what: "aux directions préservées précédentes",
+                what: crate::i18n::pick(
+                    "to the previous preserved directions",
+                    "aux directions préservées précédentes",
+                ),
                 ratio,
             });
         }
@@ -366,7 +377,13 @@ pub fn compose_with(
     merge: &MergeParams,
 ) -> Result<Composed> {
     let first = ablate.first().ok_or_else(|| {
-        ComposeError::InvalidArgument("au moins un vecteur à retirer (--ablate)".into())
+        ComposeError::InvalidArgument(
+            crate::i18n::pick(
+                "at least one vector to remove (--ablate)",
+                "au moins un vecteur à retirer (--ablate)",
+            )
+            .into(),
+        )
     })?;
     let width = first.values.len();
     for v in ablate.iter().chain(keep) {
@@ -395,7 +412,10 @@ pub fn compose_with(
             return Err(ComposeError::Collinear {
                 path: v.path.clone(),
                 layer: v.layer,
-                what: "au sous-espace des directions préservées",
+                what: crate::i18n::pick(
+                    "to the subspace of the preserved directions",
+                    "au sous-espace des directions préservées",
+                ),
                 ratio,
             });
         }
@@ -427,7 +447,10 @@ pub fn compose_with(
             return Err(ComposeError::Collinear {
                 path: first.path.clone(),
                 layer: first.layer,
-                what: "(direction fusionnée) au sous-espace des directions préservées",
+                what: crate::i18n::pick(
+                    "(merged direction) to the subspace of the preserved directions",
+                    "(direction fusionnée) au sous-espace des directions préservées",
+                ),
                 ratio,
             });
         }
@@ -435,7 +458,8 @@ pub fn compose_with(
     }
     let result_norm = norm(&direction);
     if result_norm <= ZERO_NORM {
-        return Err(ComposeError::InvalidArgument(format!(
+        return Err(ComposeError::InvalidArgument(tr!(
+            "zero composed direction (‖d‖ ≤ {ZERO_NORM:e}): the weights cancel out",
             "direction composée nulle (‖d‖ ≤ {ZERO_NORM:e}) : les poids s'annulent"
         )));
     }
@@ -444,14 +468,16 @@ pub fn compose_with(
     let layers: std::collections::BTreeSet<usize> =
         ablate.iter().chain(keep).filter_map(|v| v.layer).collect();
     if layers.len() > 1 {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "vectors extracted at different layers {layers:?}: their residual bases do not match \
+             exactly",
             "vecteurs extraits à des couches différentes {layers:?} : leurs bases résiduelles \
              ne coïncident pas exactement"
         ));
     }
     if mode == ComposeMode::Standard && !keep.is_empty() {
         warnings.push(
-            "mode standard : les directions préservées ne servent qu'aux diagnostics (cos_before)"
+            crate::i18n::pick("standard mode: the preserved directions only serve the diagnostics (cos_before)", "mode standard : les directions préservées ne servent qu'aux diagnostics (cos_before)")
                 .into(),
         );
     }
@@ -459,7 +485,8 @@ pub fn compose_with(
     let projected = mode == ComposeMode::OrthogonalPreserve;
     for d in diagnostics.iter().filter(|_| projected) {
         if d.norm_ratio < 0.5 {
-            warnings.push(format!(
+            warnings.push(tr!(
+                "{}: the projection keeps only {:.0} % of it (‖v⊥‖/‖v‖ = {:.3})",
                 "{} : la projection n'en garde que {:.0} % (‖v⊥‖/‖v‖ = {:.3})",
                 d.path.display(),
                 d.norm_ratio * 100.0,
@@ -468,9 +495,13 @@ pub fn compose_with(
         }
     }
     warnings.push(
-        "orthogonalité linéaire seulement : mesurer les capacités préservées (bench eval) et \
-         le refus (bench refusal) après application"
-            .into(),
+        crate::i18n::pick(
+            "linear orthogonality only: measure the preserved capabilities (bench eval) and the \
+         refusal (bench refusal) after applying",
+            "orthogonalité linéaire seulement : mesurer les capacités préservées (bench eval) et \
+         le refus (bench refusal) après application",
+        )
+        .into(),
     );
     let source = |v: &ComposeVector, role: SourceRole| SourceVector {
         role,
@@ -541,10 +572,13 @@ pub fn read_vector(path: &Path, alpha: f64) -> Result<ComposeVector> {
 pub fn parse_weighted(spec: &str) -> std::result::Result<(PathBuf, f64), String> {
     match spec.rsplit_once(':') {
         Some((path, alpha)) if !path.is_empty() && alpha.parse::<f64>().is_ok() => {
-            let alpha: f64 = alpha.parse().map_err(|_| format!("« {spec} »"))?;
+            let alpha: f64 = alpha.parse().map_err(|_| tr!("\"{spec}\"", "« {spec} »"))?;
             match alpha.is_finite() {
                 true => Ok((PathBuf::from(path), alpha)),
-                false => Err(format!("« {spec} » : poids non fini")),
+                false => Err(tr!(
+                    "\"{spec}\": non-finite weight",
+                    "« {spec} » : poids non fini"
+                )),
             }
         }
         _ => Ok((PathBuf::from(spec), 1.0)),
@@ -629,10 +663,17 @@ pub fn core_compose(args: &crate::cli::ComposeArgs) -> crate::app::CoreResult {
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case(ext))
         {
-            return Err(bad(format!("l'extension .{ext} est requise")));
+            return Err(bad(tr!(
+                "the .{ext} extension is required",
+                "l'extension .{ext} est requise"
+            )));
         }
         if path.exists() && !args.overwrite {
-            return Err(bad("existe déjà (--overwrite pour le remplacer)".into()));
+            return Err(bad(crate::i18n::pick(
+                "already exists (--overwrite to replace it)",
+                "existe déjà (--overwrite pour le remplacer)",
+            )
+            .into()));
         }
         crate::extract::ensure_parent(path).map_err(|e| bad(e.to_string()))
     };
@@ -643,7 +684,11 @@ pub fn core_compose(args: &crate::cli::ComposeArgs) -> crate::app::CoreResult {
         }
         if !(0.0..=1.0).contains(&args.alpha) {
             return Err(ComposeError::InvalidArgument(
-                "--alpha d'un project_out : dans [0, 1] (1 = effacement complet)".into(),
+                crate::i18n::pick(
+                    "--alpha of a project_out: in [0, 1] (1 = full erasure)",
+                    "--alpha d'un project_out : dans [0, 1] (1 = effacement complet)",
+                )
+                .into(),
             ));
         }
         let ablate = args
@@ -681,13 +726,15 @@ pub fn core_compose(args: &crate::cli::ComposeArgs) -> crate::app::CoreResult {
                 .map(|p| serde_json::from_value(serde_json::Value::String(p.clone())))
                 .collect::<std::result::Result<Vec<crate::patch::Projection>, _>>()
                 .map_err(|e| {
-                    outcome_error(ComposeError::InvalidArgument(format!(
+                    outcome_error(ComposeError::InvalidArgument(tr!(
+                        "--projections: {e}",
                         "--projections : {e}"
                     )))
                 })?;
             Some(crate::patch::PatchFile {
                 schema_version: 1,
-                description: Some(format!(
+                description: Some(tr!(
+                    "surgeon compose ({:?}): {} vector(s) removed, {} direction(s) preserved",
                     "surgeon compose ({:?}) : {} vecteur(s) retiré(s), {} direction(s) préservée(s)",
                     composed.composition.mode,
                     ablate.len(),
@@ -724,7 +771,8 @@ pub fn core_compose(args: &crate::cli::ComposeArgs) -> crate::app::CoreResult {
         let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
         crate::patch::validate_patch(patch, &base, &crate::patch::ValidationOptions::default())
             .map_err(|e| {
-                outcome_error(ComposeError::InvalidArgument(format!(
+                outcome_error(ComposeError::InvalidArgument(tr!(
+                    "invalid patch produced: {e}",
                     "patch produit invalide : {e}"
                 )))
             })?;
@@ -734,7 +782,8 @@ pub fn core_compose(args: &crate::cli::ComposeArgs) -> crate::app::CoreResult {
         crate::extract::write_atomic(path, &json, args.overwrite).map_err(|e| io(path, e))?;
     }
     let c = &composed.composition;
-    let mut human = vec![format!(
+    let mut human = vec![tr!(
+        "[COMPOSE] {:?} · {} vector(s) removed · {} direction(s) preserved · ‖d‖ {:.4}",
         "[COMPOSE] {:?} · {} vecteur(s) retiré(s) · {} direction(s) préservée(s) · ‖d‖ {:.4}",
         c.mode,
         ablate.len(),
@@ -743,7 +792,8 @@ pub fn core_compose(args: &crate::cli::ComposeArgs) -> crate::app::CoreResult {
     )];
     for d in &c.diagnostics {
         let worst = d.cos_after.iter().fold(0.0f64, |m, x| m.max(x.abs()));
-        human.push(format!(
+        human.push(tr!(
+            "  {}: norm kept {:.1} %, max |cos| after {:.2e}",
             "  {} : norme gardée {:.1} %, |cos| max après {:.2e}",
             d.path.display(),
             d.norm_ratio * 100.0,
@@ -900,11 +950,11 @@ mod tests {
         };
         let err = refuse(vector("zero.safetensors", &[0.0, 0.0, 0.0], 1.0), &[]);
         assert!(
-            err.contains("zero.safetensors") && err.contains("nul"),
+            err.contains("zero.safetensors") && err.contains("zero vector"),
             "{err}"
         );
         let err = refuse(vector("nan.safetensors", &[1.0, f64::NAN, 0.0], 1.0), &[]);
-        assert!(err.contains("non finie à l'indice 1"), "{err}");
+        assert!(err.contains("non-finite value at index 1"), "{err}");
         let err = refuse(vector("inf.json", &[f64::INFINITY, 0.0, 0.0], 1.0), &[]);
         assert!(err.contains("inf.json"), "{err}");
         let err = refuse(
@@ -927,7 +977,7 @@ mod tests {
         assert!(matches!(e, ComposeError::Collinear { ratio, .. } if ratio < COLLINEAR_RATIO));
         let text = e.to_string();
         assert!(
-            text.contains("refusal_L14.safetensors") && text.contains("couche 13"),
+            text.contains("refusal_L14.safetensors") && text.contains("layer 13"),
             "{text}"
         );
         assert_eq!(e.kind(), "collinear_vectors");
@@ -939,7 +989,7 @@ mod tests {
         let v = vector("v", &[0.0, 1.0, 0.0], 1.0);
         let w = vector("w", &[0.0, 1.0, 0.0], -1.0);
         let e = compose(&[v, w], &[], ComposeMode::Standard).unwrap_err();
-        assert!(e.to_string().contains("s'annulent"), "{e}");
+        assert!(e.to_string().contains("cancel out"), "{e}");
         assert!(compose(&[], &[k], ComposeMode::Standard).is_err());
     }
 
@@ -1143,7 +1193,7 @@ mod tests {
             vector("b", &[1.0, 2.0], -1.0),
         ];
         let e = compose(&cancelling, &[], ComposeMode::Standard).unwrap_err();
-        assert!(e.to_string().contains("direction composée nulle"), "{e}");
+        assert!(e.to_string().contains("zero composed direction"), "{e}");
     }
 
     #[test]

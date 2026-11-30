@@ -93,13 +93,17 @@ pub fn validate_llama_args(raw: &[String]) -> Result<Vec<String>> {
         ) {
             (true, _, Some(v)) => {
                 let n: u32 = v.trim().parse().map_err(|_| {
-                    BenchError::InvalidArgument(format!("--llama-arg {arg} : entier attendu"))
+                    BenchError::InvalidArgument(tr!(
+                        "--llama-arg {arg}: integer expected",
+                        "--llama-arg {arg} : entier attendu"
+                    ))
                 })?;
                 out.extend([flag.to_owned(), n.to_string()]);
             }
             (false, true, None) => out.push(flag.to_owned()),
             _ => {
-                return Err(BenchError::InvalidArgument(format!(
+                return Err(BenchError::InvalidArgument(tr!(
+                    "--llama-arg {arg} refused: allowed {}=N, {}",
                     "--llama-arg {arg} refusé : autorisés {}=N, {}",
                     NUMERIC_FLAGS.join("=N, "),
                     SWITCH_FLAGS.join(", ")
@@ -112,9 +116,12 @@ pub fn validate_llama_args(raw: &[String]) -> Result<Vec<String>> {
 
 fn absolute_utf8(path: &Path) -> Result<String> {
     let abs = std::path::absolute(path).map_err(|e| BenchError::input(path, e))?;
-    abs.to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| BenchError::input(path, "chemin non UTF-8"))
+    abs.to_str().map(str::to_owned).ok_or_else(|| {
+        BenchError::input(
+            path,
+            crate::i18n::pick("non UTF-8 path", "chemin non UTF-8"),
+        )
+    })
 }
 
 /// The exact argument vector of one run.
@@ -143,27 +150,43 @@ pub fn build_args(model: &Path, req: &PplRequest) -> Result<Vec<String>> {
 fn validate(req: &PplRequest) -> Result<()> {
     let bad = |m: &str| Err(BenchError::InvalidArgument(m.to_owned()));
     if req.ctx == 0 {
-        return bad("--ctx doit être >= 1");
+        return bad(crate::i18n::pick(
+            "--ctx must be >= 1",
+            "--ctx doit être >= 1",
+        ));
     }
     if req.chunks == Some(0) || req.threads == Some(0) {
-        return bad("--chunks et --threads doivent être >= 1");
+        return bad(crate::i18n::pick(
+            "--chunks and --threads must be >= 1",
+            "--chunks et --threads doivent être >= 1",
+        ));
     }
     if !(req.warn_delta.is_finite() && req.warn_delta >= 0.0) {
-        return bad("--warn-delta doit être un nombre positif");
+        return bad(crate::i18n::pick(
+            "--warn-delta must be a positive number",
+            "--warn-delta doit être un nombre positif",
+        ));
     }
     if let Some(PplBaseline::Value { ppl, err }) = &req.baseline {
         if !(ppl.is_finite() && *ppl > 0.0) {
-            return bad("--baseline-ppl doit être un nombre > 0");
+            return bad(crate::i18n::pick(
+                "--baseline-ppl must be a number > 0",
+                "--baseline-ppl doit être un nombre > 0",
+            ));
         }
         if err.is_some_and(|e| !(e.is_finite() && e >= 0.0)) {
-            return bad("--baseline-ppl-err doit être un nombre positif");
+            return bad(crate::i18n::pick(
+                "--baseline-ppl-err must be a positive number",
+                "--baseline-ppl-err doit être un nombre positif",
+            ));
         }
     }
     let native = match req.backend {
         Backend::Llama => false,
         Backend::Native => true,
         other => {
-            return Err(BenchError::InvalidArgument(format!(
+            return Err(BenchError::InvalidArgument(tr!(
+                "--backend {}: ppl measures with llama or native",
                 "--backend {} : ppl mesure avec llama ou native",
                 other.label()
             )))
@@ -171,23 +194,37 @@ fn validate(req: &PplRequest) -> Result<()> {
     };
     if native {
         if req.ctx < 2 {
-            return bad("--ctx doit être >= 2 en native");
+            return bad(crate::i18n::pick(
+                "--ctx must be >= 2 with native",
+                "--ctx doit être >= 2 en native",
+            ));
         }
         if req.stride.is_some_and(|s| s == 0 || s > req.ctx) {
-            return bad("--stride doit être entre 1 et --ctx");
+            return bad(crate::i18n::pick(
+                "--stride must be between 1 and --ctx",
+                "--stride doit être entre 1 et --ctx",
+            ));
         }
         if req.n_gpu_layers > 0 || req.threads.is_some() || !req.llama_args.is_empty() {
-            return bad(
+            return bad(crate::i18n::pick(
+                "--n-gpu-layers, --threads and --llama-arg drive llama-perplexity: unused with \
+                 native (RAYON_NUM_THREADS sets the threads)",
                 "--n-gpu-layers, --threads et --llama-arg pilotent llama-perplexity : \
                  inutilisés en native (RAYON_NUM_THREADS fixe les threads)",
-            );
+            ));
         }
     } else {
         if req.stride.is_some() {
-            return bad("--stride : backend native seulement (llama : --llama-arg --ppl-stride=N)");
+            return bad(crate::i18n::pick(
+                "--stride: native backend only (llama: --llama-arg --ppl-stride=N)",
+                "--stride : backend native seulement (llama : --llama-arg --ppl-stride=N)",
+            ));
         }
         if builtin::is_builtin(&req.text) {
-            return bad("texte intégré (builtin:) : backend native seulement");
+            return bad(crate::i18n::pick(
+                "built-in text (builtin:): native backend only",
+                "texte intégré (builtin:) : backend native seulement",
+            ));
         }
     }
     for model in std::iter::once(&req.model).chain(match &req.baseline {
@@ -195,19 +232,28 @@ fn validate(req: &PplRequest) -> Result<()> {
         _ => None,
     }) {
         if !model.exists() {
-            return Err(BenchError::input(model, "modèle introuvable"));
+            return Err(BenchError::input(
+                model,
+                crate::i18n::pick("model not found", "modèle introuvable"),
+            ));
         }
         if native && is_gguf(model) {
             return Err(BenchError::input(
                 model,
-                "le backend native lit un dossier SafeTensors, pas un .gguf",
+                crate::i18n::pick(
+                    "the native backend reads a SafeTensors folder, not a .gguf",
+                    "le backend native lit un dossier SafeTensors, pas un .gguf",
+                ),
             ));
         }
     }
     match builtin::text(&req.text) {
         Some(found) => found.map(drop).map_err(BenchError::InvalidArgument),
         None if req.text.is_file() => Ok(()),
-        None => Err(BenchError::input(&req.text, "fichier texte introuvable")),
+        None => Err(BenchError::input(
+            &req.text,
+            crate::i18n::pick("text file not found", "fichier texte introuvable"),
+        )),
     }
 }
 
@@ -373,7 +419,7 @@ pub fn run(
     warnings.dedup();
     if req.n_gpu_layers > 0 {
         warnings.push(
-            "-ngl > 0 : le calcul GPU peut faire varier les derniers chiffres d'un run à l'autre"
+            crate::i18n::pick("-ngl > 0: GPU computation can change the last digits from one run to the next", "-ngl > 0 : le calcul GPU peut faire varier les derniers chiffres d'un run à l'autre")
                 .into(),
         );
     }

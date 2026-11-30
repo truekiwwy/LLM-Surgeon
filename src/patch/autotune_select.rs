@@ -238,12 +238,14 @@ pub fn select_scale(
                 );
                 candidates[i].rejected = Some(match () {
                     _ if r > target => {
-                        format!("taux de refus sondé {r:.3} > cible {target:.3}")
+                        tr!("probed refusal rate {r:.3} > target {target:.3}", "taux de refus sondé {r:.3} > cible {target:.3}")
                     }
-                    _ if p >= base_prob => format!(
+                    _ if p >= base_prob => tr!(
+                        "probed refusal probability {p:.3}, no drop against the base \
+                         ({base_prob:.3})",
                         "probabilité de refus sondée {p:.3}, sans baisse face à la base ({base_prob:.3})"
                     ),
-                    _ => format!("hors des {k} meilleures (plus petite échelle d'abord)"),
+                    _ => tr!("outside the {k} best (smallest scale first)", "hors des {k} meilleures (plus petite échelle d'abord)"),
                 });
             }
             let mut kept = order[..k].to_vec();
@@ -387,7 +389,7 @@ mod tests {
         assert_eq!(model.probes, [0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5]);
         for c in &s.candidates[..3] {
             let reason = c.rejected.as_deref().unwrap();
-            assert!(reason.contains("> cible"), "{reason}");
+            assert!(reason.contains("> target"), "{reason}");
             assert!(c.generated_refusal_rate.is_none());
         }
         // (b) Only the base and the top_k finalists are generated.
@@ -404,7 +406,7 @@ mod tests {
             .rejected
             .as_deref()
             .unwrap()
-            .contains("hors des 2"));
+            .contains("outside the 2"));
         // (c) The smallest scale whose generated refusals reach the target.
         assert_eq!(s.selected_scale, Some(1.0));
         let finalist = &s.candidates[3];

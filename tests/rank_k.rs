@@ -300,7 +300,7 @@ fn leace_with_labels_writes_a_projector_that_project_out_takes_as_is() {
     );
     assert_eq!(code, 0, "{applied}");
     assert_eq!(applied["data"]["report"]["operations"][0]["rank"], 2);
-    assert!(!applied["warnings"].to_string().contains("projecteur"));
+    assert!(!applied["warnings"].to_string().contains("projector"));
     let (_, b) = tensor(&file, "b");
     let (shape, down) = tensor(&model.join("model.safetensors"), DOWN);
     assert!(max_read(&b, &shape, &down, true) < 1e-4, "bᵀ W' = 0");
@@ -393,7 +393,7 @@ fn the_rank_and_the_projector_are_checked_before_any_write() {
     refused(
         &patch("twice.safetensors", 1.0, json!({})),
         &[],
-        "projecteur",
+        "projector",
     );
     let allowed = patch(
         "twice.safetensors",
@@ -403,7 +403,7 @@ fn the_rank_and_the_projector_are_checked_before_any_write() {
     let (code, envelope) = apply(dir, &allowed, &["--dry-run"]);
     assert_eq!(code, 0, "{envelope}");
     assert!(
-        envelope["warnings"].to_string().contains("projecteur"),
+        envelope["warnings"].to_string().contains("projector"),
         "{envelope}"
     );
     // Below full strength nothing claims to be a projection.
@@ -413,7 +413,7 @@ fn the_rank_and_the_projector_are_checked_before_any_write() {
         &["--dry-run"],
     );
     assert_eq!(code, 0, "{envelope}");
-    assert!(!envelope["warnings"].to_string().contains("projecteur"));
+    assert!(!envelope["warnings"].to_string().contains("projector"));
     assert_eq!(snapshot(&model), before);
 }
 

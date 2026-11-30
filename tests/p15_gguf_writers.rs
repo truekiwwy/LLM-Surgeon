@@ -626,7 +626,7 @@ fn refinement_lowers_the_residual_or_says_so() {
         assert_eq!(b["refine_passes"], 4, "{b}");
         // The target cannot be met: the report says so, never "complete".
         let warning = b["warning"].as_str().unwrap();
-        assert!(warning.contains("> cible"), "{warning}");
+        assert!(warning.contains("> target"), "{warning}");
     }
 }
 
@@ -673,7 +673,7 @@ fn add_direction_amplifies_the_read_component_of_every_writer() {
 
     assert_eq!(code, 0, "{env}");
     assert_eq!(env["data"]["gguf"]["verified"], true);
-    assert!(env.to_string().contains("renormalise v"), "{env}");
+    assert!(env.to_string().contains("renormalizes v"), "{env}");
     // The read component grows by 1 + alpha; requantization rounds part of it away.
     for name in writer_names() {
         let r = tensor(&env, &name)["residual_fraction"].as_f64().unwrap();
@@ -752,12 +752,12 @@ fn tied_embeddings_are_refused_unless_allowed() {
     let warning = tensor(&env, "token_embd.weight")["warning"]
         .as_str()
         .unwrap();
-    assert!(warning.contains("embeddings liés"), "{warning}");
+    assert!(warning.contains("tied embeddings"), "{warning}");
     assert!(env["warnings"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|w| w.as_str().unwrap().contains("embeddings liés")));
+        .any(|w| w.as_str().unwrap().contains("tied embeddings")));
 }
 
 #[test]
@@ -775,7 +775,7 @@ fn with_its_own_head_only_token_embd_changes() {
     );
     assert!(tensor(&env, "token_embd.weight")["warning"]
         .as_str()
-        .is_none_or(|w| !w.contains("embeddings liés")));
+        .is_none_or(|w| !w.contains("tied embeddings")));
 }
 
 // ------------------------------------------------------------------ preflight and safety
@@ -984,7 +984,7 @@ fn a_non_finite_scale_in_a_target_is_refused_and_restored() {
     let (code, env) = apply(&f, &f.patch(&WRITERS, "all", 1.0), &[]);
     assert_ne!(code, 0, "{env}");
     let message = env["error"]["message"].as_str().unwrap();
-    assert!(message.contains("non finie"), "{message}");
+    assert!(message.contains("non-finite"), "{message}");
     assert_eq!(sha(&f.bytes()), sha(&bytes), "restored from the backup");
     assert!(!gguf::marker_path(&f.model).exists());
 }

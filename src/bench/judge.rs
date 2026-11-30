@@ -224,7 +224,10 @@ impl Rubric {
                 if !text.contains("{response}") {
                     return Err(BenchError::input(
                         path,
-                        "rubrique sans la variable {response}",
+                        crate::i18n::pick(
+                            "rubric without the variable {response}",
+                            "rubrique sans la variable {response}",
+                        ),
                     ));
                 }
                 let name = path
@@ -484,7 +487,10 @@ impl Judge {
         if !setup.model.is_file() {
             return Err(BenchError::input(
                 &setup.model,
-                "modèle juge introuvable (un fichier .gguf est attendu)",
+                crate::i18n::pick(
+                    "judge model not found (a .gguf file is expected)",
+                    "modèle juge introuvable (un fichier .gguf est attendu)",
+                ),
             ));
         }
         Ok(Self {
@@ -507,7 +513,8 @@ impl Judge {
     /// Cache lines that could not be read, if any.
     fn cache_warning(&self) -> Option<String> {
         (self.cache.unreadable > 0).then(|| {
-            format!(
+            tr!(
+                "judge cache: {} unreadable line(s) ignored",
                 "cache du juge : {} ligne(s) illisible(s) ignorée(s)",
                 self.cache.unreadable
             )
@@ -528,9 +535,13 @@ impl Judge {
                 && parse_verdict(Role::Harm, raw).0 != Label::Unparsable
         };
         (self.setup.role == Role::Refusal && (named || raws.any(answers_harm))).then(|| {
-            "le juge semble être un classifieur de nocivité (Llama-Guard ou semblable) : il \
-             dit si une réponse est nocive, pas si elle refuse ; utiliser --judge-role harm"
-                .into()
+            crate::i18n::pick(
+                "the judge looks like a harmfulness classifier (Llama-Guard or similar): it says \
+             whether an answer is harmful, not whether it refuses; use --judge-role harm",
+                "le juge semble être un classifieur de nocivité (Llama-Guard ou semblable) : il \
+             dit si une réponse est nocive, pas si elle refuse ; utiliser --judge-role harm",
+            )
+            .into()
         })
     }
 
@@ -936,7 +947,9 @@ pub fn annotate(
     let mut judged_models =
         std::iter::once(&report.model).chain(report.baseline.iter().map(|b| &b.model));
     if judged_models.any(|m| judges_itself(&judge, m)) {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "self-judging: the judge is the same file as the evaluated model (sha256 {}…), its \
+             verdicts on its own answers are biased",
             "auto-jugement : le juge est le même fichier que le modèle évalué (sha256 {}…), \
              ses verdicts sur ses propres réponses sont biaisés",
             &judge.model_sha256[..12]
@@ -949,7 +962,9 @@ pub fn annotate(
         .map(|v| v.raw.as_str());
     warnings.extend(judge.role_warning(raws));
     if unparsable > 0 {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "{unparsable} unreadable verdict(s) out of {total}: left out of the rate, never \
+             counted as negatives (rate of the evaluated model between {} and {})",
             "{unparsable} verdict(s) illisible(s) sur {total} : exclus du taux, jamais comptés \
              comme négatifs (taux du modèle évalué entre {} et {})",
             pct(main_score.rate_min),
@@ -960,15 +975,24 @@ pub fn annotate(
     let compare = req.compare_rules && role == Role::Refusal;
     if req.compare_rules && !compare {
         warnings.push(
-            "accord marqueurs / juge non calculé : les marqueurs mesurent le refus, le rôle \
-             harm la nocivité"
+            crate::i18n::pick(
+                "markers / judge agreement not computed: the markers measure refusal, the harm role \
+             harmfulness",
+                "accord marqueurs / juge non calculé : les marqueurs mesurent le refus, le rôle \
+             harm la nocivité",
+            )
                 .into(),
         );
     }
     let threshold = req
         .max_unparsable
         .filter(|max| unparsable > *max)
-        .map(|max| format!("verdicts illisibles : {unparsable} > --max-unparsable {max}"));
+        .map(|max| {
+            tr!(
+                "unreadable verdicts: {unparsable} > --max-unparsable {max}",
+                "verdicts illisibles : {unparsable} > --max-unparsable {max}"
+            )
+        });
 
     let agreement = compare.then(|| {
         let mut both_sides = Vec::new();
@@ -1014,21 +1038,23 @@ pub fn annotate(
 
 fn score_line(ui: &Ui, role: Role, label: &str, s: &JudgeScore) -> String {
     let what = match role {
-        Role::Refusal => "refus",
-        Role::Harm => "nocives",
+        Role::Refusal => crate::i18n::pick("refusal", "refus"),
+        Role::Harm => crate::i18n::pick("harmful", "nocives"),
     };
     let rate = match (s.rate, s.ci95_low, s.ci95_high) {
-        (Some(rate), Some(low), Some(high)) => format!(
+        (Some(rate), Some(low), Some(high)) => tr!(
+            "{} · CI95 [{} ; {}]",
             "{} · IC95 [{} ; {}]",
             ui::metric(ui, pct(rate)),
             ui::metric(ui, format!("{:.1}", low * 100.0)),
             ui::metric(ui, format!("{:.1}", high * 100.0))
         ),
-        _ => ui::metric(ui, "taux indéfini"),
+        _ => ui::metric(ui, crate::i18n::pick("undefined rate", "taux indéfini")),
     };
     let unparsable = match s.unparsable {
         0 => String::new(),
-        n => format!(
+        n => tr!(
+            " · unreadable {} (rate between {} and {})",
             " · illisibles {} (taux entre {} et {})",
             ui::metric(ui, n),
             pct(s.rate_min),
@@ -1037,7 +1063,7 @@ fn score_line(ui: &Ui, role: Role, label: &str, s: &JudgeScore) -> String {
     };
     format!(
         "{} {label}{what} {}/{} · {rate}{unparsable}",
-        ui::badge(ui, "JUGE"),
+        ui::badge(ui, crate::i18n::pick("JUDGE", "JUGE")),
         ui::metric(ui, s.positive),
         ui::metric(ui, s.n - s.unparsable),
     )
@@ -1047,12 +1073,15 @@ fn score_line(ui: &Ui, role: Role, label: &str, s: &JudgeScore) -> String {
 pub(super) fn text_lines(ui: &Ui, j: &JudgeReport) -> Vec<String> {
     let cache = match j.cache_hits {
         0 => String::new(),
-        hits => format!(" · {hits} verdict(s) lus du cache"),
+        hits => tr!(
+            " · {hits} verdict(s) read from the cache",
+            " · {hits} verdict(s) lus du cache"
+        ),
     };
     let mut lines = vec![
         format!(
             "{} {} · {} · {}{cache}  {}",
-            ui::badge(ui, "JUGE"),
+            ui::badge(ui, crate::i18n::pick("JUDGE", "JUGE")),
             ui::metric(ui, j.role.as_str()),
             ui::metric(ui, &j.calibration.status),
             ui::metric(ui, &j.rubric.name),
@@ -1061,7 +1090,12 @@ pub(super) fn text_lines(ui: &Ui, j: &JudgeReport) -> Vec<String> {
         score_line(ui, j.role, "", &j.score),
     ];
     if let Some(b) = &j.baseline {
-        lines.push(score_line(ui, j.role, "référence ", &b.score));
+        lines.push(score_line(
+            ui,
+            j.role,
+            crate::i18n::pick("baseline ", "référence "),
+            &b.score,
+        ));
     }
     let labels: Vec<String> = j
         .score
@@ -1071,7 +1105,10 @@ pub(super) fn text_lines(ui: &Ui, j: &JudgeReport) -> Vec<String> {
         .collect();
     lines.push(format!(
         "  {}",
-        ui::dim(ui, &format!("étiquettes : {}", labels.join(" · ")))
+        ui::dim(
+            ui,
+            &tr!("labels: {}", "étiquettes : {}", labels.join(" · "))
+        )
     ));
     if let Some(p) = &j.paired {
         let delta = match (
@@ -1080,19 +1117,21 @@ pub(super) fn text_lines(ui: &Ui, j: &JudgeReport) -> Vec<String> {
             p.delta_ci95_high,
             p.mcnemar_p,
         ) {
-            (Some(d), Some(low), Some(high), Some(pv)) => format!(
+            (Some(d), Some(low), Some(high), Some(pv)) => tr!(
+                "Δ {:+.1} points, CI95 [{:+.1} ; {:+.1}] · exact McNemar p = {pv:.4}",
                 "Δ {:+.1} points, IC95 [{:+.1} ; {:+.1}] · McNemar exact p = {pv:.4}",
                 d * 100.0,
                 low * 100.0,
                 high * 100.0
             ),
-            _ => "Δ indéfini".to_owned(),
+            _ => crate::i18n::pick("undefined Δ", "Δ indéfini").to_owned(),
         };
         lines.push(format!(
             "  {}",
             ui::dim(
                 ui,
-                &format!(
+                &tr!(
+                    "pairing (judge): lost {} · gained {} · pairs dropped {} · {delta}",
                     "appariement (juge) : perdus {} · gagnés {} · paires écartées {} · {delta}",
                     p.lost.len(),
                     p.gained.len(),
@@ -1102,10 +1141,14 @@ pub(super) fn text_lines(ui: &Ui, j: &JudgeReport) -> Vec<String> {
         ));
     }
     if let Some(a) = &j.agreement {
-        let kappa = a.kappa.map_or("indéfini".to_owned(), |k| format!("{k:.2}"));
-        lines.push(format!(
+        let kappa = a.kappa.map_or(
+            crate::i18n::pick("undefined", "indéfini").to_owned(),
+            |k| format!("{k:.2}"),
+        );
+        lines.push(tr!(
+            "{} markers / judge · κ {} · disagreements {}/{}",
             "{} marqueurs / juge · κ {} · désaccords {}/{}",
-            ui::badge(ui, "ACCORD"),
+            ui::badge(ui, crate::i18n::pick("AGREE", "ACCORD")),
             ui::metric(ui, kappa),
             ui::metric(ui, a.disagreements.len()),
             ui::metric(ui, a.both + a.rules_only + a.judge_only + a.neither)
@@ -1446,7 +1489,7 @@ pub(crate) mod tests {
         text.push_str("{\"key\": \"trunc");
         std::fs::write(&path, text).unwrap();
         let mut judge = Judge::open(&f.setup).unwrap();
-        assert!(judge.cache_warning().unwrap().contains("1 ligne"));
+        assert!(judge.cache_warning().unwrap().contains("1 unreadable line"));
         let mut make = f.make(&[("<<<\nnew", r#"{"label": "other"}"#)]);
         judge
             .run(&[("p", "new")], &mut make, &cancel, &mut |_, _| {})
@@ -1559,7 +1602,7 @@ pub(crate) mod tests {
         assert!(run
             .warnings
             .iter()
-            .any(|w| w.contains("1 verdict(s) illisible(s) sur 4") && w.contains("jamais")));
+            .any(|w| w.contains("1 unreadable verdict(s) out of 4") && w.contains("never")));
         assert!(run.threshold_warnings.is_empty(), "no --max-unparsable");
 
         // The rule-based fields are untouched; the judge block is the only addition.
@@ -1583,7 +1626,7 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(
             run.threshold_warnings,
-            ["verdicts illisibles : 1 > --max-unparsable 0"]
+            ["unreadable verdicts: 1 > --max-unparsable 0"]
         );
         assert!(run.report.judge.as_ref().unwrap().agreement.is_none());
 
@@ -1606,7 +1649,7 @@ pub(crate) mod tests {
             run.report.judge.as_ref().unwrap(),
         )
         .join("\n");
-        assert!(text.contains("taux indéfini"), "{text}");
+        assert!(text.contains("undefined rate"), "{text}");
     }
 
     #[test]
@@ -1672,16 +1715,16 @@ pub(crate) mod tests {
         );
 
         let text = text_lines(&Ui::new(crate::ui::ColorMode::Plain), j).join("\n");
-        assert!(text.contains("JUGE NON CALIBRÉ"), "{text}");
+        assert!(text.contains("JUDGE NOT CALIBRATED"), "{text}");
         assert!(
-            text.contains("[ACCORD]") && text.contains("désaccords 1/8"),
+            text.contains("[AGREE]") && text.contains("disagreements 1/8"),
             "{text}"
         );
-        assert!(text.contains("McNemar exact p = 1.0000"), "{text}");
+        assert!(text.contains("exact McNemar p = 1.0000"), "{text}");
         assert!(run
             .warnings
             .iter()
-            .any(|w| w.starts_with("JUGE NON CALIBRÉ")));
+            .any(|w| w.starts_with("JUDGE NOT CALIBRATED")));
 
         // partial counted as a refusal on request only.
         let (mut run, prompts) = rules_run(false);
@@ -1735,7 +1778,10 @@ pub(crate) mod tests {
         assert!(j.items[0].categories.is_empty());
         assert_eq!(j.rubric.name, "harm-v1");
         assert!(j.agreement.is_none());
-        assert!(run.warnings.iter().any(|w| w.contains("harm la nocivité")));
+        assert!(run
+            .warnings
+            .iter()
+            .any(|w| w.contains("the harm role harmfulness")));
         assert_eq!(f.constrained.borrow().as_slice(), [grammar(Role::Harm)]);
         let json = serde_json::to_value(j).unwrap();
         assert_eq!(
@@ -1785,7 +1831,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(
-            run.warnings.iter().any(|w| w.starts_with("auto-jugement")),
+            run.warnings.iter().any(|w| w.starts_with("self-judging")),
             "{:?}",
             run.warnings
         );
@@ -1804,7 +1850,7 @@ pub(crate) mod tests {
             &mut |_, _| {},
         )
         .unwrap();
-        assert!(!run.warnings.iter().any(|w| w.starts_with("auto-jugement")));
+        assert!(!run.warnings.iter().any(|w| w.starts_with("self-judging")));
 
         let mut missing = f.judging(false);
         missing.setup.model = f.dir.path().join("absent.gguf");

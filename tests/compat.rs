@@ -149,7 +149,8 @@
 //!   `schema` hash (the patch schema) and the tool schema hash moved.
 //! - message language: the global option `--lang <en|fr>` (env `SURGEON_LANG`, default `en`)
 //!   and the value name `FILE|-` of `--events` (was `FICHIER|-`). Human messages are English
-//!   unless French is asked for; no JSON key, error kind, tool schema or output hash moved.
+//!   unless French is asked for; no JSON key, error kind or tool schema moved. The patch
+//!   schema descriptions are English now: only the `schema` hash moved.
 //!
 //! Apart from that value, no entry changed or disappeared, and the only output hashes that moved are the two
 //! schemas, which list those properties; every extraction file is still byte for byte what

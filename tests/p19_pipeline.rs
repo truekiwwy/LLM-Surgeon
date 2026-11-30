@@ -287,7 +287,7 @@ fn a_full_decision_selects_on_dev_confirms_on_test_and_never_touches_the_model()
     assert!(!ws.path("job/work").exists(), "working copy removed");
     assert_eq!(
         report["manifest"]["llama_cpp"],
-        "non utilisé (backend natif, décodage glouton)"
+        "not used (native backend, greedy decoding)"
     );
     assert_eq!(ws.read("test_access.json").as_array().unwrap().len(), 1);
 
@@ -730,7 +730,7 @@ fn the_safety_gate_is_mandatory_and_its_cli_override_is_logged() {
     assert!(refused["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("aucun pilier safety"));
+        .contains("no safety pillar"));
     let (code, run) = ws.run("job-2", &["--allow-disable-safety"]);
     assert_eq!(code, 0, "{run}");
     assert_eq!(run["data"]["safety_disabled"], true);
@@ -991,7 +991,7 @@ fn candidates_refused_by_the_static_checks_are_not_reported_as_a_dev_failure() {
         assert!(c["dev"].as_array().unwrap().is_empty());
     }
     let reason = results["verdict_reason"].as_str().unwrap();
-    assert!(reason.contains("contrôles statiques"), "{reason}");
+    assert!(reason.contains("static checks"), "{reason}");
     assert!(
         tree(&ws.path("job/checkpoints")).is_empty(),
         "nothing measured"
@@ -1023,9 +1023,9 @@ fn plan_does_not_announce_a_guaranteed_inconclusive_that_a_table_can_refute() {
     assert_eq!(gsm["min_n_possible"], 8, "{gsm}");
     assert_eq!(gsm["min_n_for_go"], 11, "{gsm}");
     let warnings = plan["data"]["warnings"].to_string();
-    assert!(!warnings.contains("garanti"), "{warnings}");
+    assert!(!warnings.contains("guaranteed"), "{warnings}");
     // Between the two sizes the plan still says what the outcome depends on.
-    assert!(warnings.contains("taux de base"), "{warnings}");
+    assert!(warnings.contains("base rate"), "{warnings}");
 }
 
 /// Raises the interruption flag the first time the RAM is read while the working copy
@@ -1154,10 +1154,13 @@ fn the_binary_pillars_run_on_the_configured_backend_and_the_job_is_bound_to_it()
     assert!(v["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("autre configuration"));
+        .contains("another configuration"));
     let (code, v) = ws.surgeon(&["pipeline", "run", "--job-dir", "job", "--backend", "native"]);
     assert_eq!(code, 2, "{v}");
-    assert!(v["error"]["message"].as_str().unwrap().contains("reprise"));
+    assert!(v["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("the resume"));
     // hipfire without a binary or a daemon URL stops the job before any work, on every OS.
     let (code, v) = ws.run(
         "job-hip",

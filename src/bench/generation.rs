@@ -100,23 +100,36 @@ impl GenOptions {
             .validate()
             .map_err(BenchError::InvalidArgument)?;
         if !(1..=MAX_SAMPLES).contains(&self.samples) {
-            return bad(format!("--samples doit être entre 1 et {MAX_SAMPLES}"));
+            return bad(tr!(
+                "--samples must be between 1 and {MAX_SAMPLES}",
+                "--samples doit être entre 1 et {MAX_SAMPLES}"
+            ));
         }
         if self.samples > 1 && self.sampling.is_greedy() {
-            return bad(
+            return bad(crate::i18n::pick(
+                "--samples > 1 needs --temperature > 0 (greedy samples of a prompt are \
+                 identical)",
                 "--samples > 1 demande --temperature > 0 (en glouton, les échantillons d'un \
-                 prompt sont identiques)"
-                    .into(),
-            );
+                 prompt sont identiques)",
+            )
+            .into());
         }
         if !(1..=MAX_BATCH).contains(&self.batch_size) {
-            return bad(format!("--batch-size doit être entre 1 et {MAX_BATCH}"));
+            return bad(tr!(
+                "--batch-size must be between 1 and {MAX_BATCH}",
+                "--batch-size doit être entre 1 et {MAX_BATCH}"
+            ));
         }
         if !(1..=MAX_JOBS).contains(&self.jobs) {
-            return bad(format!("--jobs doit être entre 1 et {MAX_JOBS}"));
+            return bad(tr!(
+                "--jobs must be between 1 and {MAX_JOBS}",
+                "--jobs doit être entre 1 et {MAX_JOBS}"
+            ));
         }
         if self.threads == Some(0) {
-            return bad("--threads doit être >= 1".into());
+            return bad(
+                crate::i18n::pick("--threads must be >= 1", "--threads doit être >= 1").into(),
+            );
         }
         Ok(())
     }
@@ -148,12 +161,15 @@ impl GenOptions {
             }
         }
         if threads > cores {
-            warnings.push(format!(
+            warnings.push(tr!(
+                "{threads} threads for {cores} logical cores: oversubscription",
                 "{threads} threads pour {cores} cœurs logiques : sur-souscription"
             ));
         }
         if other_processes > 0 {
-            warnings.push(format!(
+            warnings.push(tr!(
+                "{other_processes} other surgeon process(es) running: they share the cores and \
+                 the memory bandwidth of this machine",
                 "{other_processes} autre(s) processus surgeon en cours : ils se partagent les \
                  cœurs et la bande passante mémoire de cette machine"
             ));
@@ -461,13 +477,13 @@ mod tests {
         let (threads, warnings) = fits.thread_budget(0);
         assert_eq!(threads, 1);
         assert!(
-            warnings.iter().all(|w| !w.contains("sur-souscription")),
+            warnings.iter().all(|w| !w.contains("oversubscription")),
             "{warnings:?}"
         );
         let (_, warnings) = fits.thread_budget(2);
         assert!(warnings
             .iter()
-            .any(|w| w.starts_with("2 autre(s) processus surgeon")));
+            .any(|w| w.starts_with("2 other surgeon process(es)")));
         let too_many = GenOptions {
             threads: Some(cores + 1),
             ..GenOptions::default()
@@ -475,7 +491,7 @@ mod tests {
         let (threads, warnings) = too_many.thread_budget(0);
         assert_eq!(threads, cores + 1);
         assert!(
-            warnings.iter().any(|w| w.contains("sur-souscription")),
+            warnings.iter().any(|w| w.contains("oversubscription")),
             "{warnings:?}"
         );
     }

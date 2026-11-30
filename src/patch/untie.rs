@@ -60,7 +60,10 @@ fn read_header(path: &Path) -> Result<(u64, Map<String, Value>)> {
         .map_err(|e| PatchError::io(path, &e))?;
     let header_len = u64::from_le_bytes(prefix);
     if header_len > MAX_HEADER_BYTES || header_len + 8 > file_len {
-        return Err(invalid(path, "en-tête safetensors invalide"));
+        return Err(invalid(
+            path,
+            crate::i18n::pick("invalid safetensors header", "en-tête safetensors invalide"),
+        ));
     }
     let mut raw = vec![0u8; header_len as usize];
     file.read_exact(&mut raw)
@@ -88,7 +91,8 @@ pub fn plan(shards: &[PathBuf], embed_tensor: &str) -> Result<Option<UntiePlan>>
         }
     }
     let shard = holder.ok_or_else(|| {
-        PatchError::Backend(format!(
+        PatchError::Backend(tr!(
+            "{embed_tensor}: tensor not found in the model",
             "{embed_tensor} : tenseur introuvable dans le modèle"
         ))
     })?;
@@ -97,7 +101,9 @@ pub fn plan(shards: &[PathBuf], embed_tensor: &str) -> Result<Option<UntiePlan>>
     if !config.is_file() {
         return match head_present {
             true => Ok(None),
-            false => Err(PatchError::Backend(format!(
+            false => Err(PatchError::Backend(tr!(
+                "{embed_tensor} is shared with lm_head (no {LM_HEAD}) and {} is not found: \
+                 cannot untie, embed_tokens cannot be patched on this model",
                 "{embed_tensor} est partagé avec lm_head (aucun {LM_HEAD}) et {} est introuvable : \
                  détachement impossible, embed_tokens n'est pas patchable sur ce modèle",
                 config.display()
@@ -189,14 +195,24 @@ fn append_copy(shard: &Path, src: &str, dst: &str) -> Result<()> {
         .map_err(|e| PatchError::io(shard, &e))?
         .len();
     let data_len = file_len - data_start;
-    let entry = header
-        .get(src)
-        .cloned()
-        .ok_or_else(|| invalid(shard, format!("{src} absent de l'en-tête")))?;
+    let entry = header.get(src).cloned().ok_or_else(|| {
+        invalid(
+            shard,
+            tr!("{src} missing from the header", "{src} absent de l'en-tête"),
+        )
+    })?;
     let offset = |i: usize| entry["data_offsets"][i].as_u64();
     let (start, end) = match (offset(0), offset(1)) {
         (Some(start), Some(end)) if start <= end && end <= data_len => (start, end),
-        _ => return Err(invalid(shard, format!("{src} : data_offsets invalides"))),
+        _ => {
+            return Err(invalid(
+                shard,
+                tr!(
+                    "{src}: invalid data_offsets",
+                    "{src} : data_offsets invalides"
+                ),
+            ))
+        }
     };
     let mut copy = entry;
     copy["data_offsets"] = json!([data_len, data_len + (end - start)]);
@@ -218,7 +234,10 @@ fn append_copy(shard: &Path, src: &str, dst: &str) -> Result<()> {
         // Checked before the rename: a short copy must never replace the shard.
         match out.metadata()?.len() == expected_len {
             true => Ok(()),
-            false => Err(io::Error::other("copie incomplète du shard")),
+            false => Err(io::Error::other(crate::i18n::pick(
+                "incomplete copy of the shard",
+                "copie incomplète du shard",
+            ))),
         }
     })
 }
@@ -372,7 +391,7 @@ mod tests {
         let bytes = fs::read(&shard).unwrap();
         fs::remove_file(dir.path().join(CONFIG_FILE)).unwrap();
         let err = plan(std::slice::from_ref(&shard), EMBED).unwrap_err();
-        assert!(err.to_string().contains("détachement impossible"), "{err}");
+        assert!(err.to_string().contains("cannot untie"), "{err}");
         assert!(plan(std::slice::from_ref(&shard), "absent.weight").is_err());
         assert_eq!(fs::read(&shard).unwrap(), bytes);
 

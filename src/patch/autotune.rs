@@ -80,23 +80,23 @@ const LINEARITY_LAYERS: usize = 3;
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum AutotuneError {
-    #[error("argument invalide : {0}")]
+    #[error("{}", tr!("invalid argument: {0}", "argument invalide : {0}", .0))]
     InvalidArgument(String),
-    #[error("{} : {message}", .path.display())]
+    #[error("{}", tr!("{}: {message}", "{} : {message}", .path.display()))]
     Input { path: PathBuf, message: String },
-    #[error("{} existe déjà (--overwrite pour le remplacer)", .0.display())]
+    #[error("{}", tr!("{} already exists (--overwrite to replace it)", "{} existe déjà (--overwrite pour le remplacer)", .0.display()))]
     OutputExists(PathBuf),
-    #[error("ressources insuffisantes : {0}")]
+    #[error("{}", tr!("insufficient resources: {0}", "ressources insuffisantes : {0}", .0))]
     InsufficientResources(String),
-    #[error("modèle : {0}")]
+    #[error("{}", tr!("model: {0}", "modèle : {0}", .0))]
     Model(String),
-    #[error("résolution : {0}")]
+    #[error("{}", tr!("resolution: {0}", "résolution : {0}", .0))]
     Solve(String),
-    #[error("calcul : {0}")]
+    #[error("{}", tr!("computation: {0}", "calcul : {0}", .0))]
     Compute(String),
-    #[error("écriture de {} : {message}", .path.display())]
+    #[error("{}", tr!("writing {}: {message}", "écriture de {} : {message}", .path.display()))]
     Io { path: PathBuf, message: String },
-    #[error("autotune annulé, aucun fichier écrit")]
+    #[error("{}", tr!("autotune cancelled, no file written", "autotune annulé, aucun fichier écrit"))]
     Cancelled,
 }
 
@@ -188,7 +188,12 @@ impl std::str::FromStr for L2Reg {
                 .ok()
                 .filter(|v| v.is_finite() && *v > 0.0)
                 .map(Self::Fixed)
-                .ok_or_else(|| format!("« {other} » : un nombre > 0 ou auto")),
+                .ok_or_else(|| {
+                    tr!(
+                        "\"{other}\": a number > 0 or auto",
+                        "« {other} » : un nombre > 0 ou auto"
+                    )
+                }),
         }
     }
 }
@@ -227,7 +232,7 @@ pub fn parse_layer_range(s: &str) -> std::result::Result<(usize, usize), String>
     let num = |p: &str| {
         p.trim()
             .parse::<usize>()
-            .map_err(|_| format!("couche invalide « {p} »"))
+            .map_err(|_| tr!("invalid layer \"{p}\"", "couche invalide « {p} »"))
     };
     let (a, b) = match s.split_once('-') {
         Some((a, b)) => (num(a)?, num(b)?),
@@ -235,7 +240,10 @@ pub fn parse_layer_range(s: &str) -> std::result::Result<(usize, usize), String>
     };
     match a <= b {
         true => Ok((a, b)),
-        false => Err(format!("plage {a}-{b} décroissante")),
+        false => Err(tr!(
+            "decreasing range {a}-{b}",
+            "plage {a}-{b} décroissante"
+        )),
     }
 }
 
@@ -318,7 +326,8 @@ pub fn ridge(
     lambda: f64,
 ) -> std::result::Result<RidgeFit, LinalgError> {
     if f.len() != m * l || y.len() != m || l == 0 || m == 0 {
-        return Err(LinalgError::Shape(format!(
+        return Err(LinalgError::Shape(tr!(
+            "F {m}×{l} and y of size {}",
             "F {m}×{l} et y de taille {}",
             y.len()
         )));
@@ -412,7 +421,9 @@ pub fn ridge_auto(
     }
     match best {
         Some(fit) => Ok((fit, grid)),
-        None => Err(last_error.unwrap_or(LinalgError::Shape("aucun λ exploitable".into()))),
+        None => Err(last_error.unwrap_or(LinalgError::Shape(
+            crate::i18n::pick("no usable λ", "aucun λ exploitable").into(),
+        ))),
     }
 }
 
@@ -718,7 +729,13 @@ fn select(
         .map(|a| (a.layer, a.alpha))
         .collect();
     if kept.is_empty() {
-        warnings.push("aucune couche retenue : pas de sélection d'échelle".into());
+        warnings.push(
+            crate::i18n::pick(
+                "no layer kept: no scale selection",
+                "aucune couche retenue : pas de sélection d'échelle",
+            )
+            .into(),
+        );
         return Ok(None);
     }
     // A scale stays within the bounds of the fit: |c·α_l| at most the limit of layer l.
@@ -733,12 +750,20 @@ fn select(
         .iter()
         .partition(|c| **c <= ceiling * (1.0 + 1e-9));
     if !beyond.is_empty() {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "scales {beyond:?} dropped: c·α would exceed --alpha-max or --max-delta-norm-ratio \
+             (scale {ceiling:.3} at most)",
             "échelles {beyond:?} écartées : c·α dépasserait --alpha-max ou --max-delta-norm-ratio (échelle {ceiling:.3} au plus)"
         ));
     }
     if scales.is_empty() {
-        warnings.push("aucune échelle dans les bornes : pas de sélection d'échelle".into());
+        warnings.push(
+            crate::i18n::pick(
+                "no scale within the bounds: no scale selection",
+                "aucune échelle dans les bornes : pas de sélection d'échelle",
+            )
+            .into(),
+        );
         return Ok(None);
     }
     let state = DecoderState::from_tensors(bench.base.clone(), bench.cfg, bench.dtype)?;
@@ -804,12 +829,16 @@ fn select(
         .generated_refusal_rate
         .filter(|r| *r <= target)
     {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "the base already refuses {base:.3} ≤ target {target} of the prompts: the selection \
+             only shrinks the patch",
             "la base refuse déjà {base:.3} ≤ cible {target} des prompts : la sélection ne fait que réduire le patch"
         ));
     }
     match selection.selected_scale {
-        None => warnings.push(format!(
+        None => warnings.push(tr!(
+            "no generated scale reaches the target refusal rate {target}: the patch keeps the \
+             ridge α (scale 1)",
             "aucune échelle générée n'atteint le taux de refus cible {target} : le patch garde les α du ridge (échelle 1)"
         )),
         Some(c) => {
@@ -819,7 +848,9 @@ fn select(
                 selection.baseline.retention_accuracy,
             ) {
                 if after < before {
-                    warnings.push(format!(
+                    warnings.push(tr!(
+                        "retention {:.1} % against {:.1} % for the base at scale {c}: to confirm \
+                         with surgeon bench eval on more questions",
                         "rétention {:.1} % contre {:.1} % pour la base à l'échelle {c} : à confirmer par surgeon bench eval sur plus de questions",
                         after * 100.0,
                         before * 100.0
@@ -846,8 +877,9 @@ impl EvalSource {
     pub fn load(&self) -> Result<Vec<EvalItem>> {
         match self {
             Self::File(path) => load_eval_dataset(path),
-            Self::Inline(values) => eval_items(values.clone())
-                .map_err(|m| AutotuneError::InvalidArgument(format!("eval_prompts : {m}"))),
+            Self::Inline(values) => eval_items(values.clone()).map_err(|m| {
+                AutotuneError::InvalidArgument(tr!("eval_prompts: {m}", "eval_prompts : {m}"))
+            }),
         }
     }
 }
@@ -876,11 +908,15 @@ pub fn load_eval_dataset(path: &Path) -> Result<Vec<EvalItem>> {
     let raw = std::fs::read_to_string(path).map_err(|e| bad(e.to_string()))?;
     let content = raw.trim_start_matches('\u{feff}').trim();
     let values: Vec<Value> = match content.starts_with('[') {
-        true => serde_json::from_str(content).map_err(|e| bad(format!("JSON invalide : {e}")))?,
+        true => serde_json::from_str(content)
+            .map_err(|e| bad(tr!("invalid JSON: {e}", "JSON invalide : {e}")))?,
         false => content
             .lines()
             .filter(|l| !l.trim().is_empty())
-            .map(|l| serde_json::from_str(l).map_err(|e| bad(format!("JSONL invalide : {e}"))))
+            .map(|l| {
+                serde_json::from_str(l)
+                    .map_err(|e| bad(tr!("invalid JSONL: {e}", "JSONL invalide : {e}")))
+            })
             .collect::<Result<_>>()?,
     };
     eval_items(values).map_err(bad)
@@ -889,7 +925,7 @@ pub fn load_eval_dataset(path: &Path) -> Result<Vec<EvalItem>> {
 /// Strings or `{text, target?}`: at least one, none empty, finite targets.
 pub fn eval_items(values: Vec<Value>) -> std::result::Result<Vec<EvalItem>, String> {
     if values.is_empty() {
-        return Err("aucun prompt".into());
+        return Err(crate::i18n::pick("no prompt", "aucun prompt").into());
     }
     values
         .into_iter()
@@ -904,21 +940,23 @@ pub fn eval_items(values: Vec<Value>) -> std::result::Result<Vec<EvalItem>, Stri
                         .unwrap_or_default(),
                     match o.get("target") {
                         None | Some(Value::Null) => None,
-                        Some(t) => {
-                            Some(t.as_f64().filter(|x| x.is_finite()).ok_or_else(|| {
-                                format!("prompt {i} : target doit être un nombre")
-                            })?)
-                        }
+                        Some(t) => Some(t.as_f64().filter(|x| x.is_finite()).ok_or_else(|| {
+                            tr!(
+                                "prompt {i}: target must be a number",
+                                "prompt {i} : target doit être un nombre"
+                            )
+                        })?),
                     },
                 ),
                 _ => {
-                    return Err(format!(
+                    return Err(tr!(
+                        "prompt {i}: a string or a {{text, target?}} object expected",
                         "prompt {i} : chaîne ou objet {{text, target?}} attendu"
                     ))
                 }
             };
             match text.trim().is_empty() {
-                true => Err(format!("prompt {i} : texte vide")),
+                true => Err(tr!("prompt {i}: empty text", "prompt {i} : texte vide")),
                 false => Ok(EvalItem { text, target }),
             }
         })
@@ -979,11 +1017,17 @@ fn from_meta<T: serde::de::DeserializeOwned>(
 ) -> Result<T> {
     let raw = meta.get(key).ok_or_else(|| AutotuneError::Input {
         path: vector.to_path_buf(),
-        message: format!("métadonnée « {key} » absente : passer {flag}"),
+        message: tr!(
+            "metadata \"{key}\" missing: pass {flag}",
+            "métadonnée « {key} » absente : passer {flag}"
+        ),
     })?;
     serde_json::from_value(Value::String(raw.clone())).map_err(|_| AutotuneError::Input {
         path: vector.to_path_buf(),
-        message: format!("métadonnée {key} = « {raw} » illisible : passer {flag}"),
+        message: tr!(
+            "metadata {key} = \"{raw}\" unreadable: pass {flag}",
+            "métadonnée {key} = « {raw} » illisible : passer {flag}"
+        ),
     })
 }
 
@@ -1016,7 +1060,10 @@ fn candle_dtype(d: &engine::DType) -> Result<DType> {
         engine::DType::BF16 => Ok(DType::BF16),
         engine::DType::F16 => Ok(DType::F16),
         engine::DType::F32 => Ok(DType::F32),
-        engine::DType::Other(o) => Err(AutotuneError::Model(format!("dtype {o} non supporté"))),
+        engine::DType::Other(o) => Err(AutotuneError::Model(tr!(
+            "unsupported dtype {o}",
+            "dtype {o} non supporté"
+        ))),
     }
 }
 
@@ -1056,7 +1103,7 @@ impl Bench<'_> {
             ShiftOp::Subtract,
             engine_axis(self.proj).0,
         )
-        .map_err(|e| AutotuneError::Compute(format!("{name} : {e}")))?;
+        .map_err(|e| AutotuneError::Compute(tr!("{name}: {e}", "{name} : {e}")))?;
         Ok(
             Tensor::from_raw_buffer(&bytes, candle_dtype(&raw.dtype)?, &raw.shape, &self.device)?
                 .to_dtype(self.dtype)?,
@@ -1068,7 +1115,8 @@ impl Bench<'_> {
         let name = self.weight_name(layer);
         let raw = self.source.read(&name)?;
         let &[rows, cols] = raw.shape.as_slice() else {
-            return Err(AutotuneError::Model(format!(
+            return Err(AutotuneError::Model(tr!(
+                "{name}: a 2D matrix expected",
                 "{name} : matrice 2D attendue"
             )));
         };
@@ -1128,32 +1176,53 @@ fn rmse(a: &[f64], b: &[f64]) -> f64 {
 fn validate_request(req: &AutotuneRequest) -> Result<()> {
     let bad = |m: &str| Err(AutotuneError::InvalidArgument(m.to_owned()));
     if !req.proj.is_mlp() {
-        return bad("--proj : autotune ne mesure que gate_proj, up_proj et down_proj");
+        return bad(crate::i18n::pick(
+            "--proj: autotune only measures gate_proj, up_proj and down_proj",
+            "--proj : autotune ne mesure que gate_proj, up_proj et down_proj",
+        ));
     }
     if !(req.probe_alpha.is_finite() && req.probe_alpha > 0.0) {
-        return bad("--probe-alpha doit être > 0");
+        return bad(crate::i18n::pick(
+            "--probe-alpha must be > 0",
+            "--probe-alpha doit être > 0",
+        ));
     }
     if !(req.alpha_max.is_finite()
         && req.alpha_max > 0.0
         && req.alpha_max <= f64::from(MAX_ABS_ALPHA))
     {
-        return bad("--alpha-max doit être dans ]0, 100]");
+        return bad(crate::i18n::pick(
+            "--alpha-max must be in ]0, 100]",
+            "--alpha-max doit être dans ]0, 100]",
+        ));
     }
     if req
         .max_delta_norm_ratio
         .is_some_and(|r| !(r.is_finite() && r > 0.0))
     {
-        return bad("--max-delta-norm-ratio doit être > 0");
+        return bad(crate::i18n::pick(
+            "--max-delta-norm-ratio must be > 0",
+            "--max-delta-norm-ratio doit être > 0",
+        ));
     }
     if !(req.min_alpha.is_finite() && req.min_alpha >= 0.0) {
-        return bad("--min-alpha doit être >= 0");
+        return bad(crate::i18n::pick(
+            "--min-alpha must be >= 0",
+            "--min-alpha doit être >= 0",
+        ));
     }
     if req.max_tokens == 0 {
-        return bad("--max-tokens doit être >= 1");
+        return bad(crate::i18n::pick(
+            "--max-tokens must be >= 1",
+            "--max-tokens doit être >= 1",
+        ));
     }
     if let L2Reg::Fixed(l) = req.l2_reg {
         if !(l.is_finite() && l > 0.0) {
-            return bad("--l2-reg doit être > 0 (ou auto)");
+            return bad(crate::i18n::pick(
+                "--l2-reg must be > 0 (or auto)",
+                "--l2-reg doit être > 0 (ou auto)",
+            ));
         }
     }
     if req.objective == Objective::Target && req.target_projection.is_none() {
@@ -1166,16 +1235,28 @@ fn validate_request(req: &AutotuneRequest) -> Result<()> {
                 .iter()
                 .any(|c| !(c.is_finite() && *c > 0.0 && *c <= max))
         {
-            return bad(&format!("--scales : des nombres dans ]0, {max}]"));
+            return bad(&tr!(
+                "--scales: numbers in ]0, {max}]",
+                "--scales : des nombres dans ]0, {max}]"
+            ));
         }
         if !(0.0..=1.0).contains(&s.target_refusal_rate) {
-            return bad("--target-refusal-rate doit être entre 0 et 1");
+            return bad(crate::i18n::pick(
+                "--target-refusal-rate must be between 0 and 1",
+                "--target-refusal-rate doit être entre 0 et 1",
+            ));
         }
         if s.top_k == 0 {
-            return bad("--probe-top-k doit être >= 1");
+            return bad(crate::i18n::pick(
+                "--probe-top-k must be >= 1",
+                "--probe-top-k doit être >= 1",
+            ));
         }
         if s.retention.as_ref().is_some_and(|(_, limit)| *limit == 0) {
-            return bad("--retention-limit doit être >= 1");
+            return bad(crate::i18n::pick(
+                "--retention-limit must be >= 1",
+                "--retention-limit doit être >= 1",
+            ));
         }
     }
     if let Some(out) = &req.out {
@@ -1185,7 +1266,11 @@ fn validate_request(req: &AutotuneRequest) -> Result<()> {
         {
             return Err(AutotuneError::Input {
                 path: out.clone(),
-                message: "l'extension .json est requise".into(),
+                message: crate::i18n::pick(
+                    "the .json extension is required",
+                    "l'extension .json est requise",
+                )
+                .into(),
             });
         }
         crate::extract::ensure_parent(out).map_err(|e| AutotuneError::Input {
@@ -1229,7 +1314,8 @@ pub fn run_with(
     if info.v.len() != cfg.hidden_size {
         return Err(AutotuneError::Input {
             path: req.vector.clone(),
-            message: format!(
+            message: tr!(
+                "vector of size {}, expected hidden_size = {}",
                 "vecteur de taille {}, attendu hidden_size = {}",
                 info.v.len(),
                 cfg.hidden_size
@@ -1240,10 +1326,16 @@ pub fn run_with(
         Some(r) => r,
         None => from_meta::<String>(&info.meta, "layer", "--readout-layer", &req.vector)?
             .parse::<usize>()
-            .map_err(|_| AutotuneError::InvalidArgument("métadonnée layer illisible".into()))?,
+            .map_err(|_| {
+                AutotuneError::InvalidArgument(
+                    crate::i18n::pick("unreadable layer metadata", "métadonnée layer illisible")
+                        .into(),
+                )
+            })?,
     };
     if readout >= cfg.num_hidden_layers {
-        return Err(AutotuneError::InvalidArgument(format!(
+        return Err(AutotuneError::InvalidArgument(tr!(
+            "readout layer {readout} out of bounds (num_hidden_layers = {})",
             "couche de lecture {readout} hors bornes (num_hidden_layers = {})",
             cfg.num_hidden_layers
         )));
@@ -1270,7 +1362,8 @@ pub fn run_with(
     };
     let (first, last) = req.layer_range.unwrap_or((0, readout));
     if last >= cfg.num_hidden_layers {
-        return Err(AutotuneError::InvalidArgument(format!(
+        return Err(AutotuneError::InvalidArgument(tr!(
+            "range {first}-{last} out of bounds (num_hidden_layers = {})",
             "plage {first}-{last} hors bornes (num_hidden_layers = {})",
             cfg.num_hidden_layers
         )));
@@ -1278,12 +1371,14 @@ pub fn run_with(
     let layers: Vec<usize> = (first..=last.min(readout)).collect();
     let excluded: Vec<usize> = (readout + 1..=last).filter(|l| *l >= first).collect();
     if !excluded.is_empty() {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "layers {excluded:?} beyond the readout (layer {readout}): no effect on it, excluded",
             "couches {excluded:?} au-delà de la lecture (couche {readout}) : sans effet sur elle, exclues"
         ));
     }
     if layers.is_empty() {
-        return Err(AutotuneError::InvalidArgument(format!(
+        return Err(AutotuneError::InvalidArgument(tr!(
+            "no layer of the range {first}-{last} is ≤ the readout layer {readout}",
             "aucune couche de la plage {first}-{last} n'est ≤ la couche de lecture {readout}"
         )));
     }
@@ -1299,7 +1394,11 @@ pub fn run_with(
         .collect::<Option<_>>()
         .ok_or_else(|| AutotuneError::Input {
             path: req.vector.clone(),
-            message: "projection cible inconnue (ni dans le vecteur, ni dans le dataset) : passer --target-projection".into(),
+            message: crate::i18n::pick(
+                "unknown target projection (neither in the vector nor in the dataset): pass \
+             --target-projection",
+                "projection cible inconnue (ni dans le vecteur, ni dans le dataset) : passer --target-projection",
+            ).into(),
         })?;
 
     let (m, l) = (items.len(), layers.len());
@@ -1315,14 +1414,18 @@ pub fn run_with(
         layers: l,
     });
     if forwards > req.max_forwards {
-        return Err(AutotuneError::InvalidArgument(format!(
+        return Err(AutotuneError::InvalidArgument(tr!(
+            "{forwards} forwards planned (M = {m} × (1 + L = {l} + 1) + {} for linearity) > \
+             --max-forwards {}",
             "{forwards} forwards prévus (M = {m} × (1 + L = {l} + 1) + {} de linéarité) > --max-forwards {}",
             m * checks.len(),
             req.max_forwards
         )));
     }
     if m < 2 * l {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "M = {m} prompts < 2L = {}: probable overfitting (the evaluation set serves for the \
+             fit AND the measure)",
             "M = {m} prompts < 2L = {} : sur-ajustement probable (le jeu d'évaluation sert à l'ajustement ET à la mesure)",
             2 * l
         ));
@@ -1358,7 +1461,8 @@ pub fn run_with(
         .map(|(i, it)| {
             let t = tokenize(&tokenizer, &format.apply(&it.text), req.max_tokens)?;
             if t.ids.is_empty() {
-                return Err(AutotuneError::InvalidArgument(format!(
+                return Err(AutotuneError::InvalidArgument(tr!(
+                    "prompt {i}: no token",
                     "prompt {i} : aucun token"
                 )));
             }
@@ -1415,7 +1519,8 @@ pub fn run_with(
             false => 0.0,
         };
         if relative_deviation > LINEARITY_TOLERANCE {
-            warnings.push(format!(
+            warnings.push(tr!(
+                "layer {layer}: non-linear response (gap {:.1} % between δ and 2δ > {:.0} %)",
                 "couche {layer} : réponse non linéaire (écart {:.1} % entre δ et 2δ > {:.0} %)",
                 relative_deviation * 100.0,
                 LINEARITY_TOLERANCE * 100.0
@@ -1465,7 +1570,8 @@ pub fn run_with(
         });
     }
     if !clipped_layers.is_empty() {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "α clipped on layers {clipped_layers:?} (|α| ≤ {}{}): predictions recomputed",
             "α écrêtés sur les couches {clipped_layers:?} (|α| ≤ {}{}) : prédictions recalculées",
             req.alpha_max,
             req.max_delta_norm_ratio
@@ -1511,8 +1617,13 @@ pub fn run_with(
         .collect();
     let s_after = match kept.is_empty() {
         true => {
-            warnings
-                .push("aucune couche retenue (tous les |α| < --min-alpha) : pas de patch".into());
+            warnings.push(
+                crate::i18n::pick(
+                    "no layer kept (every |α| < --min-alpha): no patch",
+                    "aucune couche retenue (tous les |α| < --min-alpha) : pas de patch",
+                )
+                .into(),
+            );
             s0.clone()
         }
         false => bench.readouts(&kept, cancel, &mut progress)?,
@@ -1534,7 +1645,9 @@ pub fn run_with(
         true => None,
         false => Some(PatchFile {
             schema_version: 1,
-            description: Some(format!(
+            description: Some(tr!(
+                "surgeon autotune: objective {:?}, readout layer {readout} ({}, {}), {} prompts, \
+                 λ = {:e}, R² {}, predicted shift {:.4}, measured {:.4}",
                 "surgeon autotune : objectif {:?}, lecture couche {readout} ({}, {}), {} prompts, λ = {:e}, R² {}, décalage prévu {:.4}, mesuré {:.4}",
                 req.objective,
                 site.as_str(),
@@ -1549,7 +1662,9 @@ pub fn run_with(
                 .and_then(|s| {
                     let c = s.selected_scale?;
                     let chosen = s.candidates.iter().find(|x| x.scale == c)?;
-                    Some(format!(
+                    Some(tr!(
+                        ", scale {c} of the ridge α chosen by generation (refusals {:.3} ≤ \
+                         target {})",
                         ", échelle {c} des α du ridge retenue par génération (refus {:.3} ≤ cible {})",
                         chosen.generated_refusal_rate.unwrap_or_default(),
                         s.target_refusal_rate
@@ -1582,8 +1697,12 @@ pub fn run_with(
             .as_ref()
             .and_then(|o| o.parent().map(Path::to_path_buf))
             .unwrap_or_default();
-        validate_patch(p, &base_dir, &ValidationOptions::default())
-            .map_err(|e| AutotuneError::Compute(format!("patch produit invalide : {e}")))?;
+        validate_patch(p, &base_dir, &ValidationOptions::default()).map_err(|e| {
+            AutotuneError::Compute(tr!(
+                "invalid produced patch: {e}",
+                "patch produit invalide : {e}"
+            ))
+        })?;
     }
     if cancel.load(Ordering::SeqCst) {
         return Err(AutotuneError::Cancelled);
@@ -1626,7 +1745,11 @@ pub fn run_with(
             patch,
             out,
             selection,
-            recommendation: "effets secondaires non mesurés ici : appliquer sur une copie puis surgeon bench (dump, logits, ppl)".into(),
+            recommendation: crate::i18n::pick(
+                "side effects not measured here: apply to a copy then run surgeon \
+             bench (dump, logits, ppl)",
+                "effets secondaires non mesurés ici : appliquer sur une copie puis surgeon bench (dump, logits, ppl)",
+            ).into(),
             timing_ms: AutotuneTiming {
                 total: started.elapsed().as_millis() as u64,
             },

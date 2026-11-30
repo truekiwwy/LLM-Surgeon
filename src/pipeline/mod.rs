@@ -41,7 +41,7 @@ use stats::Verdict;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PipelineError {
-    #[error("configuration invalide : {}", .0.join(" ; "))]
+    #[error("{}", tr!("invalid configuration: {}", "configuration invalide : {}", .0.join(crate::i18n::pick("; ", " ; "))))]
     Config(Vec<String>),
     #[error("{0}")]
     Io(String),
@@ -49,13 +49,13 @@ pub enum PipelineError {
     Busy(String),
     #[error("{0}")]
     Bench(String),
-    #[error("application du patch : {0}")]
+    #[error("{}", tr!("applying the patch: {0}", "application du patch : {0}", .0))]
     Apply(String),
     #[error("{0}")]
     TestSet(String),
     #[error("{0}")]
     Refused(String),
-    #[error("annulé")]
+    #[error("{}", tr!("cancelled", "annulé"))]
     Cancelled,
 }
 
@@ -144,7 +144,8 @@ pub fn promote(job: &Job, deps: &AppDeps) -> job::Result<PathBuf> {
     let index = match (results.verdict, results.selected) {
         (Verdict::Go, Some(index)) => index,
         (verdict, _) => {
-            return Err(PipelineError::Refused(format!(
+            return Err(PipelineError::Refused(tr!(
+                "verdict {verdict:?}: only a GO confirmed on the Test is promoted ({})",
                 "verdict {verdict:?} : seul un GO confirmé sur le Test se promeut ({})",
                 results.verdict_reason
             )))
@@ -155,7 +156,8 @@ pub fn promote(job: &Job, deps: &AppDeps) -> job::Result<PathBuf> {
     let (template, _, _) = run::template(job, config)?;
     let mut patch = config.candidates.patch(&template, value);
     patch.backup = true;
-    patch.description = Some(format!(
+    patch.description = Some(tr!(
+        "pipeline {}: candidate {index} (value {value}), verdict GO",
         "pipeline {} : candidat {index} (valeur {value}), verdict GO",
         file.job_id
     ));

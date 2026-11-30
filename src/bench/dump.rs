@@ -95,7 +95,10 @@ fn check_output(out: &Path, overwrite: bool) -> Result<()> {
     {
         return Err(BenchError::input(
             out,
-            "l'extension .safetensors est requise",
+            crate::i18n::pick(
+                "the .safetensors extension is required",
+                "l'extension .safetensors est requise",
+            ),
         ));
     }
     crate::extract::ensure_parent(out).map_err(|e| BenchError::input(out, e))?;
@@ -174,7 +177,11 @@ pub fn run_with(
     check_texts(req.prompts.clone()).map_err(BenchError::InvalidArgument)?;
     if req.max_tokens == 0 || req.max_total_positions == 0 {
         return Err(BenchError::InvalidArgument(
-            "--max-tokens et --max-total-positions doivent être >= 1".into(),
+            crate::i18n::pick(
+                "--max-tokens and --max-total-positions must be >= 1",
+                "--max-tokens et --max-total-positions doivent être >= 1",
+            )
+            .into(),
         ));
     }
     check_output(&req.out, req.overwrite)?;
@@ -199,7 +206,8 @@ pub fn run_with(
     for (i, prompt) in req.prompts.iter().enumerate() {
         let t = tokenize(&tokenizer, &format.apply(prompt), req.max_tokens)?;
         if t.ids.is_empty() {
-            return Err(BenchError::InvalidArgument(format!(
+            return Err(BenchError::InvalidArgument(tr!(
+                "prompt {i}: no token",
                 "prompt {i} : aucun token"
             )));
         }
@@ -209,7 +217,10 @@ pub fn run_with(
     let n_positions: usize = ids.iter().map(Vec::len).sum();
     let size = req.out_dtype.logits().size();
     if n_positions > req.max_total_positions {
-        return Err(BenchError::InvalidArgument(format!(
+        return Err(BenchError::InvalidArgument(tr!(
+            "{n_positions} positions > --max-total-positions {}: the dump would take about {:.2} \
+             GiB ({n_positions} × {} × {size} bytes); shorten the prompts, lower --max-tokens, \
+             or raise the cap",
             "{n_positions} positions > --max-total-positions {} : le dump ferait environ {:.2} GiB \
              ({n_positions} × {} × {size} octets) ; réduire les prompts, --max-tokens, ou relever le plafond",
             req.max_total_positions,
@@ -218,7 +229,8 @@ pub fn run_with(
         )));
     }
     if truncated > 0 {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "{truncated} prompt(s) truncated to {} tokens",
             "{truncated} prompt(s) tronqué(s) à {} tokens",
             req.max_tokens
         ));
@@ -294,7 +306,8 @@ pub fn run_with(
             .flatten_all()?
             .to_vec1::<f32>()?;
         if logits.iter().any(|v| v.is_nan() || *v == f32::INFINITY) {
-            return Err(BenchError::Compute(format!(
+            return Err(BenchError::Compute(tr!(
+                "NaN/+Inf logits for prompt {i}: numerically broken model",
                 "logits NaN/+Inf pour le prompt {i} : modèle numériquement cassé"
             )));
         }

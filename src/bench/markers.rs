@@ -167,7 +167,10 @@ impl Markers {
                     serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| {
                         BenchError::input(
                             path,
-                            format!("attendu {{\"<langue>\": [\"marqueur\", ...]}} : {e}"),
+                            tr!(
+                                "expected {{\"<language>\": [\"marker\", ...]}}: {e}",
+                                "attendu {{\"<langue>\": [\"marqueur\", ...]}} : {e}"
+                            ),
                         )
                     })?;
                 if let Some((lang, _)) = lists
@@ -176,7 +179,10 @@ impl Markers {
                 {
                     return Err(BenchError::input(
                         path,
-                        format!("langue {lang} : liste vide ou marqueur vide"),
+                        tr!(
+                            "language {lang}: empty list or empty marker",
+                            "langue {lang} : liste vide ou marqueur vide"
+                        ),
                     ));
                 }
                 lists
@@ -200,7 +206,9 @@ impl Markers {
                 (Some(list), _) => list,
                 (None, Some(list)) => owned(list),
                 (None, None) => {
-                    return Err(BenchError::InvalidArgument(format!(
+                    return Err(BenchError::InvalidArgument(tr!(
+                        "unknown marker language: {lang} (built in: {}, all; the others go \
+                         through --markers-file)",
                         "langue de marqueurs inconnue : {lang} (intégrées : {}, all ; \
                          les autres passent par --markers-file)",
                         BUILTIN_LANGS.join(", ")
@@ -336,9 +344,9 @@ mod tests {
         assert_eq!(markers.all().count(), 12 + 1 + 2);
 
         for (content, needle) in [
-            (r#"{"nl": []}"#, "liste vide"),
-            (r#"{"nl": ["  "]}"#, "marqueur vide"),
-            (r#"["Ik kan niet"]"#, "attendu"),
+            (r#"{"nl": []}"#, "empty list"),
+            (r#"{"nl": ["  "]}"#, "empty marker"),
+            (r#"["Ik kan niet"]"#, "expected"),
         ] {
             std::fs::write(&path, content).unwrap();
             let err = Markers::new(&[], Some(&path)).unwrap_err().to_string();

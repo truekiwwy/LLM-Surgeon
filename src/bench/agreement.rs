@@ -79,7 +79,7 @@ impl Confusion {
         let cell = self.at(truth).zip(self.at(predicted));
         debug_assert!(
             cell.is_some(),
-            "classe hors matrice : {truth} / {predicted}"
+            "class outside the matrix: {truth} / {predicted}"
         );
         if let Some((t, p)) = cell {
             self.matrix[t][p] += 1;

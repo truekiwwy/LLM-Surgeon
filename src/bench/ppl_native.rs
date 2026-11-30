@@ -84,7 +84,8 @@ pub fn measure(
         windows.truncate(max);
     }
     if windows.is_empty() {
-        return Err(BenchError::InvalidArgument(format!(
+        return Err(BenchError::InvalidArgument(tr!(
+            "text of {} token(s): at least 2 are needed",
             "texte de {} token(s) : il en faut au moins 2",
             ids.len()
         )));
@@ -110,15 +111,19 @@ pub fn measure(
             .collect();
         for (position, value) in (w.scored_from..w.end).zip(scored) {
             nll.push(value.ok_or_else(|| {
-                BenchError::Compute(format!(
+                BenchError::Compute(tr!(
+                    "non-finite log-probability at token {position}: numerically broken model",
                     "log-probabilité non finie au token {position} : modèle numériquement cassé"
                 ))
             })?);
         }
         on_window(done + 1, Some(windows.len()));
     }
-    let estimate =
-        estimate(&nll).ok_or_else(|| BenchError::Compute("perplexité non finie".into()))?;
+    let estimate = estimate(&nll).ok_or_else(|| {
+        BenchError::Compute(
+            crate::i18n::pick("non-finite perplexity", "perplexité non finie").into(),
+        )
+    })?;
     Ok(Measured {
         estimate,
         scored: nll.len(),

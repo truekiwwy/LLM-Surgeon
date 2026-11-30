@@ -103,8 +103,12 @@ impl NativeGenerator {
         if !model_dir.is_dir() {
             return Err(BenchError::input(
                 model_dir,
-                "la génération native attend un dossier de modèle Qwen2 (config.json, \
+                crate::i18n::pick(
+                    "native generation expects a Qwen2 model folder (config.json, tokenizer.json, \
+                 *.safetensors), not a file",
+                    "la génération native attend un dossier de modèle Qwen2 (config.json, \
                  tokenizer.json, *.safetensors), pas un fichier",
+                ),
             ));
         }
         let state = Qwen2State::load(model_dir, dtype, probe, PLANNED_CONTEXT)?;
@@ -171,7 +175,9 @@ impl NativeGenerator {
             .map_or_else(rayon::current_num_threads, |p| p.current_num_threads());
         self.set_batching(batch, jobs, pool);
         let mib = |b: u64| b as f64 / (1u64 << 20) as f64;
-        format!(
+        tr!(
+            "native generation: batches of {batch} sequences at most, {used} threads (free RAM \
+             {:.0} MiB, KV cache {:.0} MiB per sequence; --batch-size and --threads set them)",
             "génération native : lots de {batch} séquences au plus, {used} threads (RAM libre \
              {:.0} Mio, cache KV {:.0} Mio par séquence ; --batch-size et --threads les fixent)",
             mib(free),

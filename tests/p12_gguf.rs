@@ -276,7 +276,7 @@ fn layout_errors_name_the_tensor_and_its_type() {
     );
     assert!(text.contains("blk.0.ffn_gate.weight"), "{text}");
     let err = gguf::mapping::layout(file.tensor("blk.0.ffn_up.weight").unwrap()).unwrap_err();
-    assert!(err.to_string().contains("multiple du bloc"), "{err}");
+    assert!(err.to_string().contains("not a multiple of the"), "{err}");
 }
 
 #[test]
@@ -686,7 +686,10 @@ fn a_shift_far_below_the_step_is_reported_lost_with_a_warning() {
     assert_eq!(code, 0, "{env}");
     let t = &env["data"]["gguf"]["tensors"][0];
     assert!(t["realized_over_intended"].as_f64().unwrap() < 0.5, "{t}");
-    assert!(t["warning"].as_str().unwrap().contains("demi-pas"), "{t}");
+    assert!(
+        t["warning"].as_str().unwrap().contains("half a step"),
+        "{t}"
+    );
     let warnings = env["warnings"].as_array().unwrap();
     assert!(warnings
         .iter()
@@ -888,7 +891,7 @@ fn an_existing_crash_marker_blocks_the_apply() {
     assert!(env["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("Restaurez le backup"));
+        .contains("Restore the backup"));
     assert!(std::fs::read(&f.model).unwrap() == f.original);
 }
 
@@ -935,7 +938,7 @@ fn a_non_finite_scale_in_the_original_is_refused_before_writing() {
         env["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("non finie"),
+            .contains("non-finite"),
         "{env}"
     );
     assert!(std::fs::read(&f.model).unwrap() == f.original);
@@ -1029,7 +1032,7 @@ fn human_output_shows_fidelity_and_verification() {
     for needle in [
         "[GGUF]",
         "[VERIFY]",
-        "relecture OK",
+        "read-back OK",
         "blk.0.ffn_down.weight",
         "Q6_K",
     ] {

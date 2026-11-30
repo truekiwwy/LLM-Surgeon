@@ -14,24 +14,37 @@ use crate::kernel::RowDeltas;
 
 pub const WARN_RATIO: f64 = 0.5;
 pub const WARN_CORRELATION: f64 = 0.8;
-pub const WEAK_PATCH_WARNING: &str = "le pas de quantification est trop grand pour ce patch \
-    (un décalage inférieur au demi-pas disparaît ou devient bruit) : augmentez alpha ou \
-    patchez en SafeTensors puis re-quantifiez avec llama.cpp";
+pub fn weak_patch_warning() -> &'static str {
+    crate::i18n::pick(
+        "the quantization step is too large for this patch (a shift below half a step \
+         vanishes or becomes noise): raise alpha or patch the SafeTensors then requantize \
+         with llama.cpp",
+        "le pas de quantification est trop grand pour ce patch \
+         (un décalage inférieur au demi-pas disparaît ou devient bruit) : augmentez alpha ou \
+         patchez en SafeTensors puis re-quantifiez avec llama.cpp",
+    )
+}
 /// Saturated share above which the clipping is reported (keep-scales keeps the original
 /// grid, so a shift past a block's range is clipped; Q8_0 has no headroom at all).
 pub const WARN_SATURATED_FRACTION: f64 = 1e-3;
-pub const SATURATION_WARNING: &str = "valeurs écrêtées aux bornes de la grille d'origine \
-    (keep-scales ne change aucune échelle) : --requant recompute recalcule les échelles des \
-    blocs touchés";
+pub fn saturation_warning() -> &'static str {
+    crate::i18n::pick(
+        "values clipped at the bounds of the original grid (keep-scales changes no scale): \
+         --requant recompute recomputes the scales of the touched blocks",
+        "valeurs écrêtées aux bornes de la grille d'origine \
+         (keep-scales ne change aucune échelle) : --requant recompute recalcule les échelles des \
+         blocs touchés",
+    )
+}
 
 /// Why a row cannot be patched. Raised before the row (and its chunk) is written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RowError {
-    #[error("échelle f16 non finie (NaN/Inf) dans le tenseur d'origine")]
+    #[error("{}", tr!("non-finite f16 scale (NaN/Inf) in the original tensor", "échelle f16 non finie (NaN/Inf) dans le tenseur d'origine"))]
     OriginalScale,
-    #[error("valeur non finie (NaN/Inf) dans le tenseur d'origine")]
+    #[error("{}", tr!("non-finite value (NaN/Inf) in the original tensor", "valeur non finie (NaN/Inf) dans le tenseur d'origine"))]
     OriginalValue,
-    #[error("échelle recalculée hors du domaine f16 (Inf) : patch trop fort pour ce format")]
+    #[error("{}", tr!("recomputed scale outside the f16 range (Inf): patch too strong for this format", "échelle recalculée hors du domaine f16 (Inf) : patch trop fort pour ce format"))]
     RecomputedScale,
 }
 
@@ -119,8 +132,8 @@ impl TensorFidelity {
         let clipped =
             f.elements > 0 && f.saturated as f64 > WARN_SATURATED_FRACTION * f.elements as f64;
         let warnings: Vec<String> = [
-            weak.then(|| WEAK_PATCH_WARNING.to_owned()),
-            clipped.then(|| format!("{} {SATURATION_WARNING}", f.saturated)),
+            weak.then(|| weak_patch_warning().to_owned()),
+            clipped.then(|| format!("{} {}", f.saturated, saturation_warning())),
         ]
         .into_iter()
         .flatten()
@@ -142,7 +155,7 @@ impl TensorFidelity {
             saturated_elements: f.saturated,
             nmse_vs_exact: (f.exact_sq > 0.0).then(|| f.err_sq / f.exact_sq),
             nan_or_inf_produced: f.nan_or_inf,
-            warning: (!warnings.is_empty()).then(|| warnings.join(" ; ")),
+            warning: (!warnings.is_empty()).then(|| warnings.join(crate::i18n::pick("; ", " ; "))),
             residual_fraction: None,
             requant_residual_fraction: None,
             refine_passes: None,
@@ -151,7 +164,7 @@ impl TensorFidelity {
 
     pub fn push_warning(&mut self, warning: String) {
         self.warning = Some(match self.warning.take() {
-            Some(w) => format!("{w} ; {warning}"),
+            Some(w) => tr!("{w}; {warning}", "{w} ; {warning}"),
             None => warning,
         });
     }
@@ -281,18 +294,27 @@ pub fn verify_file(
     header_sha256: &[u8; 32],
     written: &[Written],
 ) -> Result<(), String> {
-    let header = bytes
-        .get(..data_start)
-        .ok_or_else(|| "fichier plus court que son en-tête".to_owned())?;
+    let header = bytes.get(..data_start).ok_or_else(|| {
+        crate::i18n::pick(
+            "file shorter than its header",
+            "fichier plus court que son en-tête",
+        )
+        .to_owned()
+    })?;
     if &sha256(header) != header_sha256 {
-        return Err("en-tête (métadonnées, table des tenseurs) modifié".into());
+        return Err(crate::i18n::pick(
+            "header (metadata, tensor table) modified",
+            "en-tête (métadonnées, table des tenseurs) modifié",
+        )
+        .into());
     }
     for w in written {
         let data = bytes
             .get(w.range.clone())
-            .ok_or_else(|| format!("{} : hors du fichier", w.name))?;
+            .ok_or_else(|| tr!("{}: outside the file", "{} : hors du fichier", w.name))?;
         if sha256(data) != w.sha256 {
-            return Err(format!(
+            return Err(tr!(
+                "{}: bytes read back differ from the ones written",
                 "{} : octets relus différents de ceux écrits",
                 w.name
             ));
@@ -301,7 +323,11 @@ pub fn verify_file(
         for row in data.chunks_exact(w.layout.row_bytes().max(1)) {
             dequantize_row(w.layout.codec, row, &mut values);
             if !scales_finite(w.layout.codec, row) || values.iter().any(|v| !v.is_finite()) {
-                return Err(format!("{} : NaN/Inf après écriture", w.name));
+                return Err(tr!(
+                    "{}: NaN/Inf after writing",
+                    "{} : NaN/Inf après écriture",
+                    w.name
+                ));
             }
         }
     }

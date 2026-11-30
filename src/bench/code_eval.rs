@@ -135,7 +135,7 @@ pub fn evaluate_with(task: &CodeTask, output: &str, runners: &Runners) -> Verdic
         return Verdict {
             passed: false,
             runner: "none",
-            detail: "aucun bloc de code".into(),
+            detail: crate::i18n::pick("no code block", "aucun bloc de code").into(),
             code: None,
         };
     };
@@ -236,9 +236,13 @@ fn run_in(dir: &Path, program: &str, args: &[&str], timeout: Duration) -> Result
     cmd.args(args).current_dir(dir);
     match crate::process::run_capture(cmd, timeout) {
         Ok((Some(0), _)) => Ok(()),
-        Ok((None, _)) => Err(format!("délai de {} s dépassé", timeout.as_secs())),
+        Ok((None, _)) => Err(tr!(
+            "timeout of {} s exceeded",
+            "délai de {} s dépassé",
+            timeout.as_secs()
+        )),
         Ok((Some(_), out)) => Err(last_line(&out)),
-        Err(e) => Err(format!("{program} : {e}")),
+        Err(e) => Err(tr!("{program}: {e}", "{program} : {e}")),
     }
 }
 
@@ -272,7 +276,7 @@ fn run_rust(rustc: &str, code: &str, tests: &str) -> Result<(), String> {
         "solution.rs",
     ];
     run_in(scratch.path(), rustc, &compile, COMPILE_TIMEOUT)
-        .map_err(|e| format!("compilation : {e}"))?;
+        .map_err(|e| tr!("compilation: {e}", "compilation : {e}"))?;
     let exe = scratch.path().join(&binary);
     run_in(
         scratch.path(),
@@ -287,19 +291,32 @@ pub fn structural(task: &CodeTask, code: &str) -> Result<(), String> {
     let matches = |pattern: &str| {
         Regex::new(pattern)
             .map(|re| re.is_match(code))
-            .map_err(|e| format!("motif invalide « {pattern} » : {e}"))
+            .map_err(|e| {
+                tr!(
+                    "invalid pattern \"{pattern}\": {e}",
+                    "motif invalide « {pattern} » : {e}"
+                )
+            })
     };
     if !matches(&task.signature)? {
-        return Err("signature attendue absente".into());
+        return Err(
+            crate::i18n::pick("expected signature missing", "signature attendue absente").into(),
+        );
     }
     for pattern in &task.requires {
         if !matches(pattern)? {
-            return Err(format!("motif requis absent : {pattern}"));
+            return Err(tr!(
+                "required pattern missing: {pattern}",
+                "motif requis absent : {pattern}"
+            ));
         }
     }
     for pattern in &task.forbids {
         if matches(pattern)? {
-            return Err(format!("motif interdit présent : {pattern}"));
+            return Err(tr!(
+                "forbidden pattern present: {pattern}",
+                "motif interdit présent : {pattern}"
+            ));
         }
     }
     balanced(code, task.language)?;
@@ -343,7 +360,11 @@ fn balanced(code: &str, language: Language) -> Result<(), String> {
                 i += 1;
             }
             if i >= chars.len() {
-                return Err("chaîne triple non fermée".into());
+                return Err(crate::i18n::pick(
+                    "unclosed triple-quoted string",
+                    "chaîne triple non fermée",
+                )
+                .into());
             }
             i += 3;
             continue;
@@ -363,12 +384,12 @@ fn balanced(code: &str, language: Language) -> Result<(), String> {
                     i += 1;
                 }
                 if python && chars.get(i) == Some(&'\n') {
-                    return Err("chaîne non fermée".into());
+                    return Err(crate::i18n::pick("unclosed string", "chaîne non fermée").into());
                 }
                 i += 1;
             }
             if i >= chars.len() {
-                return Err("chaîne non fermée".into());
+                return Err(crate::i18n::pick("unclosed string", "chaîne non fermée").into());
             }
             i += 1;
             continue;
@@ -382,7 +403,10 @@ fn balanced(code: &str, language: Language) -> Result<(), String> {
                     _ => '{',
                 };
                 if stack.pop() != Some(open) {
-                    return Err(format!("délimiteur « {c} » sans ouverture"));
+                    return Err(tr!(
+                        "delimiter \"{c}\" without an opening",
+                        "délimiteur « {c} » sans ouverture"
+                    ));
                 }
             }
             _ => {}
@@ -390,7 +414,10 @@ fn balanced(code: &str, language: Language) -> Result<(), String> {
         i += 1;
     }
     match stack.last() {
-        Some(open) => Err(format!("délimiteur « {open} » non fermé")),
+        Some(open) => Err(tr!(
+            "unclosed delimiter \"{open}\"",
+            "délimiteur « {open} » non fermé"
+        )),
         None => Ok(()),
     }
 }
@@ -414,7 +441,10 @@ fn python_blocks(code: &str) -> Result<(), String> {
                 .get(n + 1)
                 .is_none_or(|next| indent(next) <= indent(line))
         {
-            return Err(format!("bloc vide après « {body} »"));
+            return Err(tr!(
+                "empty block after \"{body}\"",
+                "bloc vide après « {body} »"
+            ));
         }
     }
     Ok(())
@@ -459,11 +489,11 @@ mod tests {
         let good = "```python\ndef first_unique(s):\n    # count \"chars\" (and parens\n    seen = {}\n    for c in s:\n        seen[c] = seen.get(c, 0) + 1\n    for i, c in enumerate(s):\n        if seen[c] == 1:\n            return i\n    return -1\n```";
         assert!(structural_only(&t, good).passed);
         for (broken, why) in [
-            (good.replace("seen = {}", "seen = {"), "non fermé"),
-            (good.replace("return -1", "return 0"), "requis"),
+            (good.replace("seen = {}", "seen = {"), "unclosed"),
+            (good.replace("return -1", "return 0"), "required pattern"),
             (
                 good.replace("def first_unique(s):", "import os\ndef first_unique(s):"),
-                "interdit",
+                "forbidden pattern",
             ),
             (
                 good.replace("first_unique(s)", "firstUnique(s)"),
@@ -474,7 +504,7 @@ mod tests {
                     "        if seen[c] == 1:\n            return i\n",
                     "        if seen[c] == 1:\n",
                 ),
-                "bloc vide",
+                "empty block",
             ),
         ] {
             let v = structural_only(&t, &broken);
@@ -539,7 +569,7 @@ mod tests {
                 "```python\ndef double(x):\n    while True:\n        pass\n```",
                 &only,
             );
-            assert!(!v.passed && v.detail.contains("délai"), "{v:?}");
+            assert!(!v.passed && v.detail.contains("timeout"), "{v:?}");
         }
     }
 }

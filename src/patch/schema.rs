@@ -17,30 +17,35 @@ use super::error::{PatchError, Result};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Patch de chirurgie de poids (patch.json, version 1) : liste d'opérations qui modifient des matrices d'un modèle SafeTensors (MLP, o_proj, embed_tokens ; W ∓= alpha·v, project_out ou add_direction)."
+    description = "Weight surgery patch (patch.json, version 1): a list of operations that edit \
+     matrices of a SafeTensors model (MLP, o_proj, embed_tokens; W ∓= alpha·v, project_out or \
+     add_direction)."
 )]
 pub struct PatchFile {
     #[schemars(schema_with = "schema_version_schema")]
     pub schema_version: u32,
     #[serde(default)]
-    #[schemars(description = "Description libre du patch, destinée à l'humain qui le relit.")]
+    #[schemars(description = "Free description of the patch, for the person who reads it.")]
     pub description: Option<String>,
     /// Defaults to `true`: backing up is the safe choice when the agent forgets the field.
     #[serde(default = "default_true")]
     #[schemars(
-        description = "Sauvegarde vérifiée (SHA-256) des fichiers touchés avant écriture. Défaut true ; le serveur MCP l'impose sauf --allow-no-backup."
+        description = "Verified backup (SHA-256) of the touched files before writing. Default \
+         true; the MCP server enforces it unless --allow-no-backup."
     )]
     pub backup: bool,
     #[schemars(
         length(min = 1),
-        description = "Opérations appliquées dans l'ordre ; au moins une. Toute erreur annule l'ensemble (rollback)."
+        description = "Operations applied in order; at least one. Any error cancels them all \
+         (rollback)."
     )]
     pub operations: Vec<Operation>,
     /// `surgeon compose`: what the vector of this patch was made of. Absent from older
     /// patches and from any other patch: reading one gives `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Recette de surgeon compose (vecteurs sources, sha256, alpha, mode, cosinus avant/après, ratio de norme conservée) ; informative, sans effet sur l'application."
+        description = "Recipe of surgeon compose (source vectors, sha256, alpha, mode, cosines \
+         before/after, kept norm ratio); informative, no effect on the application."
     )]
     pub composition: Option<super::compose::Composition>,
 }
@@ -55,19 +60,20 @@ fn schema_version_schema(_: &mut SchemaGenerator) -> Schema {
         const_value: Some(1.into()),
         ..Default::default()
     };
-    schema.metadata().description = Some("Version du format de patch : toujours 1.".into());
+    schema.metadata().description = Some("Patch format version: always 1.".into());
     schema.into()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Une opération : un vecteur direction appliqué à des matrices du modèle (projections MLP, o_proj, embed_tokens)."
+    description = "One operation: a direction vector applied to matrices of the model (MLP \
+     projections, o_proj, embed_tokens)."
 )]
 pub struct Operation {
     #[schemars(
         length(min = 1),
-        description = "Identifiant unique de l'opération, repris dans le rapport."
+        description = "Unique identifier of the operation, repeated in the report."
     )]
     pub id: String,
     pub layers: LayersField,
@@ -76,41 +82,52 @@ pub struct Operation {
     pub operation: OperationKind,
     /// Relative paths are resolved against the directory of the patch file.
     #[schemars(
-        description = "Fichier du vecteur direction (.safetensors ou .json). Chemin relatif au dossier du patch (CLI) ou à base_dir (MCP)."
+        description = "File of the direction vector (.safetensors or .json). Path relative to \
+         the patch folder (CLI) or to base_dir (MCP)."
     )]
     pub vector_file: PathBuf,
     #[serde(default)]
     #[schemars(
-        description = "Nom du tenseur à lire dans un .safetensors qui en contient plusieurs ; interdit avec un .json."
+        description = "Name of the tensor to read in a .safetensors that holds several; not \
+         allowed with a .json."
     )]
     pub vector_tensor: Option<String>,
     /// `project_out` only: the read direction `b` (`vector_tensor` is then `a`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "project_out uniquement (obligatoire) : tenseur b du fichier .leace.safetensors (vector_tensor désigne alors a)."
+        description = "project_out only (required): tensor b of the .leace.safetensors file \
+         (vector_tensor then names a)."
     )]
     pub vector_tensor_b: Option<String>,
     /// `project_out` only: the rank the tensors must have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
         range(min = 1),
-        description = "project_out uniquement : rang attendu du sous-espace, c'est-à-dire le nombre de lignes des tenseurs a et b de forme [rank, hidden] (1 pour la forme 1D [hidden]). L'opération est refusée si les tenseurs ont un autre rang. Absent : le rang est celui des tenseurs."
+        description = "project_out only: expected rank of the subspace, i.e. the number of rows \
+         of the tensors a and b of shape [rank, hidden] (1 for the 1D shape [hidden]). The \
+         operation is refused if the tensors have another rank. Absent: the rank of the \
+         tensors."
     )]
     pub rank: Option<usize>,
     /// `project_out` only: accept `alpha = 1` when `a` and `b` are not a projector.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[schemars(
-        description = "project_out uniquement : accepte alpha = 1 quand ‖BᵀA − I‖ > 1e-3 (a et b ne forment pas un projecteur), avec un avertissement. Défaut false : l'opération est refusée."
+        description = "project_out only: accepts alpha = 1 when ‖BᵀA − I‖ > 1e-3 (a and b do not \
+         form a projector), with a warning. Default false: the operation is refused."
     )]
     pub allow_non_projector: bool,
     #[schemars(
         range(min = -100.0, max = 100.0),
-        description = "Intensité du décalage W ∓= alpha·v, dans [-100, 100] ; |alpha| > 5 déclenche un avertissement. project_out : force dans [0, 1] (1 = effacement complet). add_direction : amplification dans [0, 100]."
+        description = "Strength of the shift W ∓= alpha·v, in [-100, 100]; |alpha| > 5 triggers \
+         a warning. project_out: strength in [0, 1] (1 = full erasure). add_direction: \
+         amplification in [0, 100]."
     )]
     pub alpha: f32,
     #[serde(default)]
     #[schemars(
-        description = "Axe de diffusion du vecteur. Pour des poids [out, in] (Llama) et une direction du flux résiduel : rows pour gate_proj/up_proj/embed_tokens, cols pour down_proj/o_proj. Défaut cols."
+        description = "Broadcast axis of the vector. For [out, in] weights (Llama) and a \
+         residual-stream direction: rows for gate_proj/up_proj/embed_tokens, cols for \
+         down_proj/o_proj. Default cols."
     )]
     pub axis: Axis,
 }
@@ -125,14 +142,19 @@ fn projections_schema(gen: &mut SchemaGenerator) -> Schema {
     array.min_items = Some(1);
     array.unique_items = Some(true);
     schema.metadata().description =
-        Some("Matrices visées, sans doublon (un doublon décalerait deux fois).".into());
+        Some("Target matrices, no duplicates (a duplicate would shift twice).".into());
     schema.into()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 #[schemars(
-    description = "subtract retire alpha·v des poids, add l'ajoute ; project_out retire la direction lue par b des écrivains du flux résiduel : W ← W − alpha·a(bᵀW) pour down_proj et o_proj, W ← W − alpha·(W b)aᵀ pour embed_tokens (a = b = v unitaire : ablation directionnelle ; a et b d'un .leace.safetensors : effaceur LEACE) ; add_direction amplifie la direction unitaire u = v/‖v‖ sur les mêmes écrivains : W ← W + alpha·u(uᵀW) pour down_proj et o_proj, W ← W + alpha·(W u)uᵀ pour embed_tokens."
+    description = "subtract removes alpha·v from the weights, add adds it; project_out removes \
+     the direction read by b from the residual-stream writers: W ← W − alpha·a(bᵀW) for \
+     down_proj and o_proj, W ← W − alpha·(W b)aᵀ for embed_tokens (a = b = unit v: directional \
+     ablation; a and b of a .leace.safetensors: LEACE eraser); add_direction amplifies the \
+     unit direction u = v/‖v‖ on the same writers: W ← W + alpha·u(uᵀW) for down_proj and \
+     o_proj, W ← W + alpha·(W u)uᵀ for embed_tokens."
 )]
 pub enum OperationKind {
     Subtract,
@@ -157,7 +179,9 @@ impl OperationKind {
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[schemars(
-    description = "Matrice visée : gate_proj, up_proj, down_proj (MLP de chaque couche), o_proj (sortie de l'attention de chaque couche) ou embed_tokens (plongements d'entrée, hors couches : sélectionné quel que soit layers)."
+    description = "Target matrix: gate_proj, up_proj, down_proj (MLP of each layer), o_proj \
+     (attention output of each layer) or embed_tokens (input embeddings, outside the layers: \
+     selected whatever layers says)."
 )]
 pub enum Projection {
     #[serde(rename = "gate_proj")]
@@ -200,7 +224,8 @@ impl FromStr for Projection {
             "down" | "down_proj" => Ok(Self::Down),
             "o" | "o_proj" => Ok(Self::AttnOut),
             "embed" | "embed_tokens" => Ok(Self::EmbedTokens),
-            other => Err(format!(
+            other => Err(tr!(
+                "unknown projection \"{other}\" (gate, up, down, o_proj or embed_tokens)",
                 "projection inconnue « {other} » (gate, up, down, o_proj ou embed_tokens)"
             )),
         }
@@ -213,7 +238,7 @@ impl FromStr for Projection {
 // comment: a variant doc comment would turn the schema enum into a oneOf.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-#[schemars(description = "rows : v de longueur = colonnes ; cols : v de longueur = lignes.")]
+#[schemars(description = "rows: v of length = columns; cols: v of length = rows.")]
 pub enum Axis {
     Rows,
     #[default]
@@ -258,12 +283,14 @@ impl JsonSchema for LayersField {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         let index = serde_json::json!({ "type": "integer", "minimum": 0 });
         serde_json::from_value(serde_json::json!({
-            "description": "Couches visées : \"all\", une plage \"10-20\", une liste \"3,5,7\" ou un mélange \"0,1,18-35\" (chaîne), un tableau d'indices [10, 11, 12] ou de chaînes [\"0\", \"18-35\"], ou un objet {\"start\": 10, \"end\": 20} (bornes incluses).",
+            "description": "Target layers: \"all\", a range \"10-20\", a list \"3,5,7\" or a mix \
+             \"0,1,18-35\" (string), an array of indices [10, 11, 12] or of strings [\"0\", \
+             \"18-35\"], or an object {\"start\": 10, \"end\": 20} (bounds included).",
             "anyOf": [
                 {
                     "type": "string",
                     "pattern": LAYER_SPEC_PATTERN,
-                    "description": "\"all\", \"10-20\", \"3,5,7\" ou \"0,1,18-35\"."
+                    "description": "\"all\", \"10-20\", \"3,5,7\" or \"0,1,18-35\"."
                 },
                 {
                     "type": "array",
@@ -275,7 +302,7 @@ impl JsonSchema for LayersField {
                     },
                     "minItems": 1,
                     "uniqueItems": true,
-                    "description": "Indices de couches ou plages \"A-B\", sans doublon."
+                    "description": "Layer indices or \"A-B\" ranges, no duplicates."
                 },
                 {
                     "type": "object",
@@ -320,18 +347,27 @@ impl FromStr for LayerSelection {
         let s = unquoted.trim();
         let num = |part: &str| {
             let part = part.trim();
-            part.parse::<usize>()
-                .map_err(|_| format!("numéro de couche invalide « {part} »"))
+            part.parse::<usize>().map_err(|_| {
+                tr!(
+                    "invalid layer number \"{part}\"",
+                    "numéro de couche invalide « {part} »"
+                )
+            })
         };
         let range = |start: &str, end: &str| {
             let (start, end) = (num(start)?, num(end)?);
             match start <= end {
                 true => Ok((start, end)),
-                false => Err(format!("plage inversée {start}-{end}")),
+                false => Err(tr!(
+                    "reversed range {start}-{end}",
+                    "plage inversée {start}-{end}"
+                )),
             }
         };
         if s.is_empty() {
-            return Err("sélection de couches vide".to_owned());
+            return Err(
+                crate::i18n::pick("empty layer selection", "sélection de couches vide").to_owned(),
+            );
         }
         if s.eq_ignore_ascii_case("all") {
             return Ok(Self::All);
@@ -352,14 +388,20 @@ impl FromStr for LayerSelection {
                 Some((start, end)) => {
                     let (start, end) = range(start, end)?;
                     if end - start >= MAX_LISTED_LAYERS {
-                        return Err(format!("plage {start}-{end} trop grande"));
+                        return Err(tr!(
+                            "range {start}-{end} too large",
+                            "plage {start}-{end} trop grande"
+                        ));
                     }
                     list.extend(start..=end);
                 }
                 None => list.push(num(part)?),
             }
             if list.len() > MAX_LISTED_LAYERS {
-                return Err(format!("plus de {MAX_LISTED_LAYERS} couches listées"));
+                return Err(tr!(
+                    "more than {MAX_LISTED_LAYERS} layers listed",
+                    "plus de {MAX_LISTED_LAYERS} couches listées"
+                ));
             }
         }
         Ok(Self::List(list))
@@ -372,9 +414,10 @@ impl LayersField {
         match self {
             LayersField::Spec(spec) => spec.parse(),
             LayersField::List(list) => Ok(LayerSelection::List(list.clone())),
-            LayersField::Range(LayerRange { start, end }) if start > end => {
-                Err(format!("plage inversée {start}-{end}"))
-            }
+            LayersField::Range(LayerRange { start, end }) if start > end => Err(tr!(
+                "reversed range {start}-{end}",
+                "plage inversée {start}-{end}"
+            )),
             LayersField::Range(LayerRange { start, end }) => Ok(LayerSelection::Range {
                 start: *start,
                 end_inclusive: *end,
@@ -388,7 +431,10 @@ impl LayersField {
                     })
                     .collect();
                 match parts.iter().any(|p| p.contains(',') || p.is_empty()) {
-                    true => Err(format!("élément de couches invalide dans {parts:?}")),
+                    true => Err(tr!(
+                        "invalid layer item in {parts:?}",
+                        "élément de couches invalide dans {parts:?}"
+                    )),
                     false => parts.join(",").parse(),
                 }
             }
@@ -535,7 +581,7 @@ mod tests {
         assert!("20-10"
             .parse::<LayerSelection>()
             .unwrap_err()
-            .contains("inversée"));
+            .contains("reversed"));
     }
 
     #[test]

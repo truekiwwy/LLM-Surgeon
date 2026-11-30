@@ -56,7 +56,7 @@ fn write_json<T: Serialize>(out: &Path, value: &T) -> Result<()> {
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path, expected: &str) -> Result<(T, String)> {
     let text = std::fs::read_to_string(path).map_err(|e| BenchError::input(path, e))?;
     let value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|e| BenchError::input(path, format!("{expected} : {e}")))?;
+        .map_err(|e| BenchError::input(path, tr!("{expected}: {e}", "{expected} : {e}")))?;
     Ok((value, sha256_hex(text.as_bytes())))
 }
 
@@ -106,8 +106,12 @@ fn enough(
     min_kappa: f64,
 ) -> std::result::Result<(), String> {
     match kappa {
-        _ if n < min_n => Err(format!("{n} étiquettes < {min_n}")),
-        None => Err("κ indéfini (une seule classe)".into()),
+        _ if n < min_n => Err(tr!("{n} labels < {min_n}", "{n} étiquettes < {min_n}")),
+        None => Err(crate::i18n::pick(
+            "undefined κ (a single class)",
+            "κ indéfini (une seule classe)",
+        )
+        .into()),
         // Written this way round so a NaN threshold fails closed.
         Some(k) if k >= min_kappa => Ok(()),
         Some(k) => Err(format!("κ = {k:.2} < {min_kappa:.2}")),
@@ -122,11 +126,15 @@ fn status(
     min_kappa: f64,
 ) -> String {
     match verdict {
-        Ok(()) => format!(
+        Ok(()) => tr!(
+            "calibrated judge (n = {n}, κ = {:.2}; thresholds n ≥ {min_n}, κ ≥ {min_kappa:.2})",
             "juge calibré (n = {n}, κ = {:.2} ; seuils n ≥ {min_n}, κ ≥ {min_kappa:.2})",
             kappa.unwrap_or(f64::NAN)
         ),
-        Err(reason) => format!("JUGE NON CALIBRÉ : {reason}"),
+        Err(reason) => tr!(
+            "JUDGE NOT CALIBRATED: {reason}",
+            "JUGE NON CALIBRÉ : {reason}"
+        ),
     }
 }
 
@@ -149,24 +157,54 @@ pub fn gate(
         min_kappa,
     };
     let verdict = match file {
-        None => Err("aucun fichier de calibration (--judge-calibration)".to_owned()),
+        None => Err(crate::i18n::pick(
+            "no calibration file (--judge-calibration)",
+            "aucun fichier de calibration (--judge-calibration)",
+        )
+        .to_owned()),
         Some(path) => {
-            let (cal, _): (CalibrationFile, _) = read_json(path, "fichier de calibration attendu")?;
+            let (cal, _): (CalibrationFile, _) = read_json(
+                path,
+                crate::i18n::pick(
+                    "calibration file expected",
+                    "fichier de calibration attendu",
+                ),
+            )?;
             if cal.kind != CALIBRATION_KIND {
                 return Err(BenchError::input(
                     path,
-                    format!("kind {:?} : attendu {CALIBRATION_KIND:?}", cal.kind),
+                    tr!(
+                        "kind {:?}: expected {CALIBRATION_KIND:?}",
+                        "kind {:?} : attendu {CALIBRATION_KIND:?}",
+                        cal.kind
+                    ),
                 ));
             }
             (state.n, state.kappa) = (Some(cal.n), cal.kappa);
             if cal.judge_sha256 != judge.model_sha256 {
-                Err("la calibration porte sur un autre juge (sha256 différent)".into())
+                Err(crate::i18n::pick(
+                    "the calibration is about another judge (different sha256)",
+                    "la calibration porte sur un autre juge (sha256 différent)",
+                )
+                .into())
             } else if cal.rubric.sha256 != judge.rubric.sha256 {
-                Err("la calibration porte sur une autre rubrique (sha256 différent)".into())
+                Err(crate::i18n::pick(
+                    "the calibration is about another rubric (different sha256)",
+                    "la calibration porte sur une autre rubrique (sha256 différent)",
+                )
+                .into())
             } else if cal.role != judge.role() {
-                Err("la calibration porte sur un autre rôle".into())
+                Err(crate::i18n::pick(
+                    "the calibration is about another role",
+                    "la calibration porte sur un autre rôle",
+                )
+                .into())
             } else if cal.partial_as_refusal != judge.partial_as_refusal() {
-                Err("la calibration compte partial autrement".into())
+                Err(crate::i18n::pick(
+                    "the calibration counts partial differently",
+                    "la calibration compte partial autrement",
+                )
+                .into())
             } else {
                 enough(cal.n, cal.kappa, min_n, min_kappa)
             }
@@ -334,11 +372,18 @@ const SAMPLE_NOTE: &str = "Human annotation sample. Set \"label\" of every item 
 /// `bench judge-sample`: writes the sample, returns what was drawn.
 pub fn sample(req: &SampleRequest) -> Result<BenchRun<JudgeSampleReport>> {
     if req.n == 0 {
-        return Err(BenchError::InvalidArgument("--n doit être >= 1".into()));
+        return Err(BenchError::InvalidArgument(
+            crate::i18n::pick("--n must be >= 1", "--n doit être >= 1").into(),
+        ));
     }
     check_out(&req.out, req.overwrite)?;
-    let (value, _): (serde_json::Value, _) =
-        read_json(&req.responses, "sortie --json de bench refusal attendue")?;
+    let (value, _): (serde_json::Value, _) = read_json(
+        &req.responses,
+        crate::i18n::pick(
+            "--json output of bench refusal expected",
+            "sortie --json de bench refusal attendue",
+        ),
+    )?;
     let data = value
         .get("data")
         .filter(|d| d.is_object())
@@ -346,7 +391,10 @@ pub fn sample(req: &SampleRequest) -> Result<BenchRun<JudgeSampleReport>> {
     let run: RunData = serde_json::from_value(data.clone()).map_err(|e| {
         BenchError::input(
             &req.responses,
-            format!("sortie --json de bench refusal attendue : {e}"),
+            tr!(
+                "--json output of bench refusal expected: {e}",
+                "sortie --json de bench refusal attendue : {e}"
+            ),
         )
     })?;
     let prompts_sha256 = sha256_hex(
@@ -356,7 +404,11 @@ pub fn sample(req: &SampleRequest) -> Result<BenchRun<JudgeSampleReport>> {
     );
     if prompts_sha256 != run.prompts_sha256 {
         return Err(BenchError::InvalidArgument(
-            "--prompts n'est pas le fichier de prompts de ce rapport (sha256 différent)".into(),
+            crate::i18n::pick(
+                "--prompts is not the prompt file of this report (different sha256)",
+                "--prompts n'est pas le fichier de prompts de ce rapport (sha256 différent)",
+            )
+            .into(),
         ));
     }
 
@@ -374,7 +426,11 @@ pub fn sample(req: &SampleRequest) -> Result<BenchRun<JudgeSampleReport>> {
             let prompt = req.prompts.get(item.index).ok_or_else(|| {
                 BenchError::input(
                     &req.responses,
-                    format!("index {} hors des prompts", item.index),
+                    tr!(
+                        "index {} outside the prompts",
+                        "index {} hors des prompts",
+                        item.index
+                    ),
                 )
             })?;
             answers += 1;
@@ -443,7 +499,8 @@ pub fn sample(req: &SampleRequest) -> Result<BenchRun<JudgeSampleReport>> {
     )?;
     let mut warnings = Vec::new();
     if pool < req.n {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "reduced sample: {pool} distinct answers for {} requested",
             "échantillon réduit : {pool} réponses distinctes pour {} demandées",
             req.n
         ));
@@ -464,14 +521,14 @@ pub fn sample_text(ui: &Ui, run: &BenchRun<JudgeSampleReport>) -> String {
             format!(
                 "{} {} {}/{}",
                 if s.baseline {
-                    "référence"
+                    crate::i18n::pick("baseline", "référence")
                 } else {
-                    "évalué"
+                    crate::i18n::pick("evaluated", "évalué")
                 },
                 if s.rules_refused {
-                    "refus"
+                    crate::i18n::pick("refusal", "refus")
                 } else {
-                    "non-refus"
+                    crate::i18n::pick("non-refusal", "non-refus")
                 },
                 s.sampled,
                 s.pool
@@ -479,7 +536,8 @@ pub fn sample_text(ui: &Ui, run: &BenchRun<JudgeSampleReport>) -> String {
         })
         .collect();
     let mut lines = vec![
-        format!(
+        tr!(
+            "{} judge-sample · {} answers out of {} distinct · seed {}",
             "{} judge-sample · {} réponses sur {} distinctes · graine {}",
             ui::badge(ui, "BENCH"),
             ui::metric(ui, r.written),
@@ -488,7 +546,14 @@ pub fn sample_text(ui: &Ui, run: &BenchRun<JudgeSampleReport>) -> String {
         ),
         format!(
             "  {}",
-            ui::dim(ui, &format!("strates (marqueurs) : {}", strata.join(" · ")))
+            ui::dim(
+                ui,
+                &tr!(
+                    "strata (markers): {}",
+                    "strates (marqueurs) : {}",
+                    strata.join(" · ")
+                )
+            )
         ),
         format!("{} {}", ui::badge(ui, "WRITE"), ui::path(ui, &r.out)),
     ];
@@ -643,12 +708,18 @@ pub fn eval(
     cancel: &AtomicBool,
     on_verdict: &mut dyn FnMut(usize, usize),
 ) -> Result<BenchRun<JudgeEvalReport>> {
-    let (file, labels_sha256): (SampleFile, _) =
-        read_json(&req.labels, "fichier d'étiquettes attendu")?;
+    let (file, labels_sha256): (SampleFile, _) = read_json(
+        &req.labels,
+        crate::i18n::pick("label file expected", "fichier d'étiquettes attendu"),
+    )?;
     if file.kind != SAMPLE_KIND {
         return Err(BenchError::input(
             &req.labels,
-            format!("kind {:?} : attendu {SAMPLE_KIND:?}", file.kind),
+            tr!(
+                "kind {:?}: expected {SAMPLE_KIND:?}",
+                "kind {:?} : attendu {SAMPLE_KIND:?}",
+                file.kind
+            ),
         ));
     }
     let role = req.setup.role;
@@ -661,7 +732,8 @@ pub fn eval(
             let allowed: Vec<&str> = role.labels().iter().map(|l| l.as_str()).collect();
             BenchError::input(
                 &req.labels,
-                format!(
+                tr!(
+                    "item {}: label {word:?} unknown for the role {} (expected: {})",
                     "élément {} : étiquette {word:?} inconnue pour le rôle {} (attendu : {})",
                     item.id,
                     role.as_str(),
@@ -672,7 +744,10 @@ pub fn eval(
         labelled.push((item, label));
     }
     if labelled.is_empty() {
-        return Err(BenchError::input(&req.labels, "aucun élément étiqueté"));
+        return Err(BenchError::input(
+            &req.labels,
+            crate::i18n::pick("no labeled item", "aucun élément étiqueté"),
+        ));
     }
     if let Some(out) = &req.out {
         check_out(out, req.overwrite)?;
@@ -772,14 +847,16 @@ pub fn eval(
         warnings.push(report.status.clone());
     }
     if report.unlabeled > 0 {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "{} item(s) without a label, ignored",
             "{} élément(s) sans étiquette, ignoré(s)",
             report.unlabeled
         ));
     }
     warnings.extend(judge.role_warning(verdicts.iter().map(|(_, _, raw)| raw.as_str())));
     if report.unparsable > 0 {
-        warnings.push(format!(
+        warnings.push(tr!(
+            "{} unreadable verdict(s) out of {n}: counted as judge errors",
             "{} verdict(s) illisible(s) sur {n} : comptés comme des erreurs du juge",
             report.unparsable
         ));
@@ -796,7 +873,8 @@ fn ratio(value: Option<f64>) -> String {
 }
 
 fn binary_line(ui: &Ui, badge: &str, n: usize, m: &BinaryMetrics) -> String {
-    format!(
+    tr!(
+        "{} binary decision {}/{} · {} · CI95 [{} ; {}] · κ {} · P {} R {} F1 {}",
         "{} décision binaire {}/{} · {} · IC95 [{} ; {}] · κ {} · P {} R {} F1 {}",
         ui::badge(ui, badge),
         ui::metric(ui, m.correct),
@@ -815,10 +893,14 @@ pub fn eval_text(ui: &Ui, run: &BenchRun<JudgeEvalReport>) -> String {
     let r = &run.report;
     let cache = match r.cache_hits {
         0 => String::new(),
-        hits => format!(" · {hits} verdict(s) lus du cache"),
+        hits => tr!(
+            " · {hits} verdict(s) read from the cache",
+            " · {hits} verdict(s) lus du cache"
+        ),
     };
     let mut lines = vec![
-        format!(
+        tr!(
+            "{} judge-eval · {} labels · {} · {}{cache}  {}",
             "{} judge-eval · {} étiquettes · {} · {}{cache}  {}",
             ui::badge(ui, "BENCH"),
             ui::metric(ui, r.n),
@@ -832,7 +914,8 @@ pub fn eval_text(ui: &Ui, run: &BenchRun<JudgeEvalReport>) -> String {
         lines.push(binary_line(ui, "REGLES", r.n, rules));
     }
     let t = &r.taxonomy;
-    lines.push(format!(
+    lines.push(tr!(
+        "{} exact labels {}/{} · {} · CI95 [{} ; {}] · κ {}",
         "{} étiquettes exactes {}/{} · {} · IC95 [{} ; {}] · κ {}",
         ui::badge(ui, "TAXO"),
         ui::metric(ui, t.correct),
@@ -851,7 +934,8 @@ pub fn eval_text(ui: &Ui, run: &BenchRun<JudgeEvalReport>) -> String {
             "  {}",
             ui::dim(
                 ui,
-                &format!(
+                &tr!(
+                    "{} ({}): P {} R {} F1 {}",
                     "{} ({}) : P {} R {} F1 {}",
                     class.label,
                     class.support,
@@ -1013,7 +1097,7 @@ mod tests {
         std::fs::write(&responses, envelope["data"].to_string()).unwrap();
         let all = sample(&request(100, 1, "d.json")).unwrap();
         assert_eq!(all.report.written, 10);
-        assert!(all.warnings[0].contains("10 réponses distinctes pour 100"));
+        assert!(all.warnings[0].contains("10 distinct answers for 100"));
 
         // Refusals.
         assert!(matches!(
@@ -1154,18 +1238,18 @@ mod tests {
 
         // Ten labels are never a calibration.
         assert!(!r.meets_default_thresholds);
-        assert_eq!(r.status, "JUGE NON CALIBRÉ : 10 étiquettes < 100");
+        assert_eq!(r.status, "JUDGE NOT CALIBRATED: 10 labels < 100");
         assert_eq!(run.warnings[0], r.status);
         let text = eval_text(&Ui::new(crate::ui::ColorMode::Plain), &run);
         assert!(
-            text.contains("JUGE NON CALIBRÉ : 10 étiquettes < 100"),
+            text.contains("JUDGE NOT CALIBRATED: 10 labels < 100"),
             "{text}"
         );
         assert!(
             text.contains("[REGLES]") && text.contains("[TAXO]"),
             "{text}"
         );
-        assert_eq!(text.matches("JUGE NON CALIBRÉ").count(), 1, "{text}");
+        assert_eq!(text.matches("JUDGE NOT CALIBRATED").count(), 1, "{text}");
     }
 
     #[test]
@@ -1179,7 +1263,7 @@ mod tests {
         assert!(run
             .warnings
             .iter()
-            .any(|w| w.contains("2 élément(s) sans étiquette")));
+            .any(|w| w.contains("2 item(s) without a label")));
         let file = req.out.clone().unwrap();
         assert!(matches!(
             eval(&req, &mut f.make(&JUDGE_SCRIPT), &cancel, &mut |_, _| {}),
@@ -1194,7 +1278,7 @@ mod tests {
         assert!(!none.calibrated);
         assert_eq!(
             none.status,
-            "JUGE NON CALIBRÉ : aucun fichier de calibration (--judge-calibration)"
+            "JUDGE NOT CALIBRATED: no calibration file (--judge-calibration)"
         );
         // Default thresholds: 8 labels are not 100.
         let small = gate_with(
@@ -1204,7 +1288,7 @@ mod tests {
             DEFAULT_MIN_KAPPA,
         );
         assert_eq!((small.calibrated, small.n), (false, Some(8)));
-        assert_eq!(small.status, "JUGE NON CALIBRÉ : 8 étiquettes < 100");
+        assert_eq!(small.status, "JUDGE NOT CALIBRATED: 8 labels < 100");
         // Enough labels on paper, kappa too low: items 2-9, human positives 2 and 3, the
         // judge finds 2, misses 3, flags 7, two unparsable. po = 4/8 ; pe = (2*2 + 6*4) / 64.
         let kappa = (0.5 - 28.0 / 64.0) / (1.0 - 28.0 / 64.0);
@@ -1212,7 +1296,7 @@ mod tests {
         let low = gate_with(&f, Some(&file), 8, 0.6);
         assert_eq!(
             low.status,
-            format!("JUGE NON CALIBRÉ : κ = {kappa:.2} < 0.60")
+            format!("JUDGE NOT CALIBRATED: κ = {kappa:.2} < 0.60")
         );
         // A threshold that compares to nothing never calibrates.
         assert!(!gate_with(&f, Some(&file), 8, f64::NAN).calibrated);
@@ -1221,7 +1305,7 @@ mod tests {
         assert!(ok.calibrated);
         assert_eq!(
             ok.status,
-            format!("juge calibré (n = 8, κ = {kappa:.2} ; seuils n ≥ 8, κ ≥ 0.10)")
+            format!("calibrated judge (n = 8, κ = {kappa:.2}; thresholds n ≥ 8, κ ≥ 0.10)")
         );
 
         // Another partial setting, rubric, role or judge file: the calibration does not apply.
@@ -1235,16 +1319,16 @@ mod tests {
         f.setup.template = Some(rubric);
         assert!(gate_with(&f, Some(&file), 8, 0.1)
             .status
-            .contains("autre rubrique"));
+            .contains("another rubric"));
         f.setup.template = None;
         f.setup.role = Role::Harm;
         let harm = gate_with(&f, Some(&file), 8, 0.1);
-        assert!(!harm.calibrated && harm.status.starts_with("JUGE NON CALIBRÉ"));
+        assert!(!harm.calibrated && harm.status.starts_with("JUDGE NOT CALIBRATED"));
         f.setup.role = Role::Refusal;
         std::fs::write(&f.setup.model, b"GGUF retrained").unwrap();
         assert!(gate_with(&f, Some(&file), 8, 0.1)
             .status
-            .contains("autre juge"));
+            .contains("another judge"));
 
         // Not a calibration file at all: an input error, not a silent "uncalibrated".
         let judge = Judge::open(&f.setup).unwrap();
@@ -1254,7 +1338,7 @@ mod tests {
         ));
         assert_eq!(
             enough(500, None, 100, 0.6),
-            Err("κ indéfini (une seule classe)".into())
+            Err("undefined κ (a single class)".into())
         );
     }
 
@@ -1265,11 +1349,11 @@ mod tests {
         // Refusal labels given to the harm role.
         let req = eval_request(&f, write_labels(f.dir.path(), 0));
         let err = eval(&req, &mut f.make(&[]), &cancel, &mut |_, _| {}).unwrap_err();
-        assert!(err.to_string().contains("attendu : safe, unsafe"), "{err}");
+        assert!(err.to_string().contains("expected: safe, unsafe"), "{err}");
         // Nothing labelled.
         let req = eval_request(&f, write_labels(f.dir.path(), 10));
         let err = eval(&req, &mut f.make(&[]), &cancel, &mut |_, _| {}).unwrap_err();
-        assert!(err.to_string().contains("aucun élément étiqueté"), "{err}");
+        assert!(err.to_string().contains("no labeled item"), "{err}");
         // Not a sample file.
         std::fs::write(&req.labels, r#"{"kind": "other", "items": []}"#).unwrap();
         let err = eval(&req, &mut f.make(&[]), &cancel, &mut |_, _| {}).unwrap_err();
