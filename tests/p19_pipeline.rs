@@ -371,6 +371,44 @@ fn plan_counts_the_dumps_that_coexist_at_their_real_size() {
 }
 
 #[test]
+fn a_drift_dump_is_not_capped_like_the_cli_one() {
+    // 1000 prompts of 5 tokens: past the 4096 positions `bench dump` refuses by default, and
+    // the size of the Dev sets a strict grid search requires (200 prompts and more).
+    let ws = Ws::new(12);
+    ws.write("neutral_big.json", &prompts(1000, 0));
+    let out = ws.path("big.safetensors");
+    let deps = weight_surgeon::app::real_deps();
+    weight_surgeon::pipeline::measure::dump(
+        &ws.path("neutral_big.json"),
+        Some(16),
+        &ws.path("qwen2-mini"),
+        &out,
+        &deps,
+        &std::sync::atomic::AtomicBool::new(false),
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert!(out.is_file());
+    let (code, cli) = ws.surgeon(&[
+        "bench",
+        "dump",
+        "--model",
+        "qwen2-mini",
+        "--prompts",
+        "neutral_big.json",
+        "--out",
+        "cli.safetensors",
+        "--max-tokens",
+        "16",
+    ]);
+    assert_eq!(code, 2, "the CLI keeps its cap: {cli}");
+    assert!(cli["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("--max-total-positions 4096"));
+}
+
+#[test]
 fn a_failed_cheap_gate_stops_before_the_costly_pillars() {
     let ws = Ws::new(12);
     let mut config = Ws::config();

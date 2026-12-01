@@ -271,7 +271,10 @@ pub fn dump(
         dtype: DTypeChoice::Auto,
         out_dtype: OutDtype::F32,
         max_tokens: max_tokens.map_or(bench::DEFAULT_DUMP_MAX_TOKENS, |t| t as usize),
-        max_total_positions: bench::DEFAULT_MAX_TOTAL_POSITIONS,
+        // No cap of the CLI's: `plan` sizes these dumps (`disk.dumps_bytes`) and the dump is
+        // streamed prompt by prompt, while 4096 positions would refuse the 200-prompt Dev
+        // sets a strict search requires.
+        max_total_positions: usize::MAX,
         overwrite: true,
     };
     bench::dump::run(&req, deps.probe.as_ref(), cancel, on_prompt).map_err(bench_error)?;
