@@ -33,6 +33,10 @@ pub enum HttpError {
     /// The peer closed or reset the connection: a server still starting, or dying.
     #[error("{}", tr!("connection reset by the server: {0}", "connexion coupée par le serveur : {0}", .0))]
     Reset(String),
+    /// The TLS session was refused (an untrusted certificate, a wrong name, an alert): a retry
+    /// gets the same answer.
+    #[error("TLS: {0}")]
+    Tls(String),
     #[error("{}", tr!("I/O: {0}", "E/S : {0}", .0))]
     Io(String),
 }
@@ -41,6 +45,10 @@ pub type Result<T> = std::result::Result<T, HttpError>;
 
 fn io(e: std::io::Error) -> HttpError {
     use std::io::ErrorKind::*;
+    // rustls reports its errors through `std::io::Error`, the `rustls::Error` inside.
+    if let Some(tls) = e.get_ref().and_then(|i| i.downcast_ref::<rustls::Error>()) {
+        return HttpError::Tls(tls.to_string());
+    }
     match e.kind() {
         WouldBlock | TimedOut => HttpError::Timeout,
         ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof => {

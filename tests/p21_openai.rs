@@ -361,6 +361,47 @@ fn a_wrong_ca_or_a_missing_key_stops_the_run() {
         "no request completed without trust"
     );
 
+    // With a reload hook the wait for /v1/models stops on the refused certificate instead of
+    // retrying until the 30 minute reload timeout.
+    let started = std::time::Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_surgeon"))
+        .current_dir(ws.dir.path())
+        .env("WEIGHT_SURGEON_CONFIG", ws.path("user").join("config.toml"))
+        .env(KEY_VAR, KEY)
+        .args([
+            "--json",
+            "bench",
+            "refusal",
+            "--prompts",
+            "pos.json",
+            "--model",
+            "patched",
+            "--chat-template",
+            "none",
+            "--max-new-tokens",
+            "4",
+            "--backend",
+            "openai",
+            "--url",
+            &url,
+            "--api-key-env",
+            KEY_VAR,
+            "--reload-hook",
+            "reload.cmd",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(60),
+        "the reload wait retried an untrusted certificate"
+    );
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let message = v["error"]["message"].as_str().unwrap();
+    assert!(message.contains("TLS") && message.contains("hook"), "{v}");
+    let calls = std::fs::read_to_string(ws.path("hook-calls.txt")).unwrap();
+    assert_eq!(calls.lines().count(), 1, "{calls}");
+    assert!(ws.log.lock().unwrap().is_empty());
+
     let out = Command::new(env!("CARGO_BIN_EXE_surgeon"))
         .current_dir(ws.dir.path())
         .env("WEIGHT_SURGEON_CONFIG", ws.path("user").join("config.toml"))

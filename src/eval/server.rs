@@ -851,17 +851,16 @@ pub fn serves_at(
     }
 }
 
-/// The ids `GET /v1/models` lists, in its order.
+/// The ids `GET /v1/models` lists, in its order. The error stays an [`HttpError`] so that a
+/// caller waiting for the server can tell a refused TLS session from one still starting.
 pub fn models(
     endpoint: &http::Endpoint,
     api_key: Option<&str>,
     timeout: Duration,
-) -> Result<Vec<String>> {
-    let failed = |e: String| EvalError::Generator(tr!("/v1/models: {e}", "/v1/models : {e}"));
-    let (_, body) = http::send(endpoint, "GET", "/v1/models", api_key, None, timeout)
-        .map_err(|e| failed(e.to_string()))?;
-    let list: Value = serde_json::from_str(&body.text().map_err(|e| failed(e.to_string()))?)
-        .map_err(|e| failed(e.to_string()))?;
+) -> http::Result<Vec<String>> {
+    let (_, body) = http::send(endpoint, "GET", "/v1/models", api_key, None, timeout)?;
+    let list: Value =
+        serde_json::from_str(&body.text()?).map_err(|e| HttpError::Protocol(e.to_string()))?;
     Ok(list["data"]
         .as_array()
         .map(|models| {

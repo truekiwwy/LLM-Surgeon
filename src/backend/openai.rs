@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::config::BackendConfig;
-use crate::eval::http::Endpoint;
+use crate::eval::http::{Endpoint, HttpError};
 use crate::eval::server::{self, Dialect, ServerGenerator};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -145,6 +145,14 @@ fn reload(hook: &Path, remote: &Remote, model: &Path) -> Result<(), String> {
     loop {
         match server::models(&remote.endpoint, remote.api_key(), PROBE_TIMEOUT) {
             Ok(_) => return Ok(()),
+            // Fail closed: waiting does not make a refused certificate trusted.
+            Err(e @ HttpError::Tls(_)) => {
+                return Err(tr!(
+                    "openai {}: /v1/models after the reload hook: {e}",
+                    "openai {} : /v1/models après le hook de rechargement : {e}",
+                    remote.endpoint.display()
+                ))
+            }
             Err(e) if started.elapsed() > RELOAD_TIMEOUT => {
                 return Err(tr!(
                     "openai: the server did not come back after the reload hook: {e}",
@@ -160,8 +168,8 @@ fn reload(hook: &Path, remote: &Remote, model: &Path) -> Result<(), String> {
 fn served_id(remote: &Remote, model: Option<&Path>) -> Result<String, String> {
     let ids = server::models(&remote.endpoint, remote.api_key(), PROBE_TIMEOUT).map_err(|e| {
         tr!(
-            "openai {}: {e}",
-            "openai {} : {e}",
+            "openai {}: /v1/models: {e}",
+            "openai {} : /v1/models : {e}",
             remote.endpoint.display()
         )
     })?;
