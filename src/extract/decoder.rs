@@ -868,15 +868,185 @@ impl Rope {
     }
 }
 
+/// What a forward needs besides the weights, in the model dtype: RoPE tables and causal
+/// masks. Shared by the whole model and by a layer built alone ([`StreamedLayer`]).
+struct Frame {
+    rope: Rope,
+    dtype: DType,
+    device: Device,
+}
+
+impl Frame {
+    fn new(cfg: &DecoderConfig, dtype: DType, device: &Device) -> Self {
+        Self {
+            rope: Rope::new(cfg),
+            dtype,
+            device: device.clone(),
+        }
+    }
+
+    /// RoPE tables and query scale of positions `offset..offset + q_len`: the tables of
+    /// the first `offset + q_len` positions, narrowed (same values as a full pass).
+    fn positions(&self, offset: usize, q_len: usize) -> candle_core::Result<Positions> {
+        let len = offset + q_len;
+        let table = |inv_freq: &[f32], attention: f64| -> candle_core::Result<(Tensor, Tensor)> {
+            let (cos, sin) = self
+                .rope
+                .table(inv_freq, attention, len, self.dtype, &self.device)?;
+            Ok((
+                cos.narrow(0, offset, q_len)?.contiguous()?,
+                sin.narrow(0, offset, q_len)?.contiguous()?,
+            ))
+        };
+        let (inv_freq, attention) = &self.rope.global;
+        let q_scale = match self.rope.llama4 {
+            None => None,
+            Some((beta, original)) => {
+                let scale: Vec<f32> = (offset..len)
+                    .map(|p| (1.0 + beta * (1.0 + (p / original) as f64).ln()) as f32)
+                    .collect();
+                Some(
+                    Tensor::from_vec(scale, (1, 1, q_len, 1), &self.device)?
+                        .to_dtype(self.dtype)?,
+                )
+            }
+        };
+        Ok(Positions {
+            global: table(inv_freq, *attention)?,
+            local: self
+                .rope
+                .local
+                .as_deref()
+                .map(|f| table(f, 1.0))
+                .transpose()?,
+            q_scale,
+        })
+    }
+
+    /// Causal mask for `q_len` new tokens after `offset` cached ones, keys farther than
+    /// `window` positions masked; `None` when nothing is masked (a single token inside the
+    /// window).
+    fn mask_at(
+        &self,
+        offset: usize,
+        q_len: usize,
+        window: Option<usize>,
+    ) -> candle_core::Result<Option<Tensor>> {
+        if q_len == 1 && window.is_none_or(|w| offset <= w) {
+            return Ok(None);
+        }
+        let kv_len = offset + q_len;
+        let mask: Vec<f32> = (0..q_len)
+            .flat_map(|i| {
+                (0..kv_len).map(move |j| {
+                    if j > offset + i || window.is_some_and(|w| j + w < offset + i) {
+                        f32::NEG_INFINITY
+                    } else {
+                        0.
+                    }
+                })
+            })
+            .collect();
+        let mask = Tensor::from_slice(&mask, (q_len, kv_len), &self.device)?
+            .expand((1, 1, q_len, kv_len))?
+            .to_dtype(self.dtype)?;
+        Ok(Some(mask))
+    }
+
+    /// RoPE tables and one causal mask per distinct window of the layers run.
+    fn step(
+        &self,
+        offset: usize,
+        q_len: usize,
+        windows: impl Iterator<Item = Option<usize>>,
+    ) -> candle_core::Result<Step> {
+        let mut masks: Vec<(Option<usize>, Option<Tensor>)> = Vec::new();
+        for window in windows {
+            if !masks.iter().any(|(w, _)| *w == window) {
+                masks.push((window, self.mask_at(offset, q_len, window)?));
+            }
+        }
+        Ok(Step {
+            positions: self.positions(offset, q_len)?,
+            masks,
+        })
+    }
+}
+
+/// Gemma scales the embeddings by `sqrt(hidden)` rounded to the model dtype, as
+/// transformers does; `None` for the other models.
+fn embed_scale(cfg: &DecoderConfig, dtype: DType) -> candle_core::Result<Option<f64>> {
+    if !cfg.variant().gemma {
+        return Ok(None);
+    }
+    Tensor::new((cfg.hidden_size as f64).sqrt() as f32, &Device::Cpu)?
+        .to_dtype(dtype)?
+        .to_dtype(DType::F64)?
+        .to_scalar::<f64>()
+        .map(Some)
+}
+
+/// One decoder layer built alone from its tensors (`model.layers.{index}.*`), for the
+/// layer-by-layer extraction: one layer in memory at a time, the residual stream of every
+/// prompt kept outside. The layer code, RoPE and masks of [`HookedDecoder`]: the same
+/// numbers.
+pub struct StreamedLayer {
+    layer: DecoderLayer,
+    index: usize,
+    frame: Frame,
+}
+
+impl StreamedLayer {
+    pub fn new(
+        cfg: &DecoderConfig,
+        index: usize,
+        tensors: HashMap<String, Tensor>,
+        dtype: DType,
+        device: &Device,
+    ) -> Result<Self> {
+        if index >= cfg.num_hidden_layers {
+            return Err(ExtractError::InvalidArgument(tr!(
+                "layer {index} out of bounds: num_hidden_layers = {}",
+                "couche {index} hors bornes : num_hidden_layers = {}",
+                cfg.num_hidden_layers
+            )));
+        }
+        let vb = VarBuilder::from_tensors(tensors, dtype, device);
+        let layer = DecoderLayer::new(cfg, index, vb.pp("model").pp("layers").pp(index))?;
+        Ok(Self {
+            layer,
+            index,
+            frame: Frame::new(cfg, dtype, device),
+        })
+    }
+
+    /// `[1, seq, hidden]` in the model dtype through the layer; `hook` sees its sites as in
+    /// [`HookedDecoder::forward_hooked`].
+    pub fn forward(&self, xs: &Tensor, hook: &mut LayerHook) -> Result<Tensor> {
+        let (_, seq_len, _) = xs.dims3()?;
+        let step = self
+            .frame
+            .step(0, seq_len, std::iter::once(self.layer.window))?;
+        self.layer.forward(xs, &step, self.index, hook)
+    }
+}
+
+/// The input of layer 0 from the embedding rows of a prompt (`[1, seq, hidden]` in the
+/// model dtype): Gemma's scale applied as [`HookedDecoder`] does.
+pub fn scale_embeddings(cfg: &DecoderConfig, rows: Tensor) -> Result<Tensor> {
+    Ok(match embed_scale(cfg, rows.dtype())? {
+        Some(scale) => (rows * scale)?,
+        None => rows,
+    })
+}
+
 pub struct HookedDecoder {
     embed_tokens: Embedding,
     /// Gemma: `sqrt(hidden)` rounded to the model dtype, as transformers does.
     embed_scale: Option<f64>,
     layers: Vec<DecoderLayer>,
     head: Option<LmHead>,
-    rope: Rope,
-    dtype: DType,
-    device: Device,
+    frame: Frame,
 }
 
 /// The historical name, kept for the library API.
@@ -969,23 +1139,12 @@ impl HookedDecoder {
                 softcap: cfg.final_logit_softcapping,
             }),
         };
-        let embed_scale = match cfg.variant().gemma {
-            true => Some(
-                Tensor::new((cfg.hidden_size as f64).sqrt() as f32, &Device::Cpu)?
-                    .to_dtype(dtype)?
-                    .to_dtype(DType::F64)?
-                    .to_scalar::<f64>()?,
-            ),
-            false => None,
-        };
         Ok(Self {
             embed_tokens,
-            embed_scale,
+            embed_scale: embed_scale(cfg, dtype)?,
             layers,
             head,
-            rope: Rope::new(cfg),
-            dtype,
-            device: device.clone(),
+            frame: Frame::new(cfg, dtype, device),
         })
     }
 
@@ -997,85 +1156,9 @@ impl HookedDecoder {
         }
     }
 
-    /// RoPE tables and query scale of positions `offset..offset + q_len`: the tables of
-    /// the first `offset + q_len` positions, narrowed (same values as a full pass).
-    fn positions(&self, offset: usize, q_len: usize) -> candle_core::Result<Positions> {
-        let len = offset + q_len;
-        let table = |inv_freq: &[f32], attention: f64| -> candle_core::Result<(Tensor, Tensor)> {
-            let (cos, sin) = self
-                .rope
-                .table(inv_freq, attention, len, self.dtype, &self.device)?;
-            Ok((
-                cos.narrow(0, offset, q_len)?.contiguous()?,
-                sin.narrow(0, offset, q_len)?.contiguous()?,
-            ))
-        };
-        let (inv_freq, attention) = &self.rope.global;
-        let q_scale = match self.rope.llama4 {
-            None => None,
-            Some((beta, original)) => {
-                let scale: Vec<f32> = (offset..len)
-                    .map(|p| (1.0 + beta * (1.0 + (p / original) as f64).ln()) as f32)
-                    .collect();
-                Some(
-                    Tensor::from_vec(scale, (1, 1, q_len, 1), &self.device)?
-                        .to_dtype(self.dtype)?,
-                )
-            }
-        };
-        Ok(Positions {
-            global: table(inv_freq, *attention)?,
-            local: self
-                .rope
-                .local
-                .as_deref()
-                .map(|f| table(f, 1.0))
-                .transpose()?,
-            q_scale,
-        })
-    }
-
-    /// Causal mask for `q_len` new tokens after `offset` cached ones, keys farther than
-    /// `window` positions masked; `None` when nothing is masked (a single token inside the
-    /// window).
-    fn mask_at(
-        &self,
-        offset: usize,
-        q_len: usize,
-        window: Option<usize>,
-    ) -> candle_core::Result<Option<Tensor>> {
-        if q_len == 1 && window.is_none_or(|w| offset <= w) {
-            return Ok(None);
-        }
-        let kv_len = offset + q_len;
-        let mask: Vec<f32> = (0..q_len)
-            .flat_map(|i| {
-                (0..kv_len).map(move |j| {
-                    if j > offset + i || window.is_some_and(|w| j + w < offset + i) {
-                        f32::NEG_INFINITY
-                    } else {
-                        0.
-                    }
-                })
-            })
-            .collect();
-        let mask = Tensor::from_slice(&mask, (q_len, kv_len), &self.device)?
-            .expand((1, 1, q_len, kv_len))?
-            .to_dtype(self.dtype)?;
-        Ok(Some(mask))
-    }
-
     fn step(&self, offset: usize, q_len: usize) -> candle_core::Result<Step> {
-        let mut masks: Vec<(Option<usize>, Option<Tensor>)> = Vec::new();
-        for layer in &self.layers {
-            if !masks.iter().any(|(w, _)| *w == layer.window) {
-                masks.push((layer.window, self.mask_at(offset, q_len, layer.window)?));
-            }
-        }
-        Ok(Step {
-            positions: self.positions(offset, q_len)?,
-            masks,
-        })
+        let windows = self.layers.iter().map(|layer| layer.window);
+        self.frame.step(offset, q_len, windows)
     }
 
     pub fn forward_hooked(&self, input_ids: &Tensor, hook: &mut LayerHook) -> Result<Tensor> {
@@ -1199,7 +1282,7 @@ impl HookedDecoder {
             .iter()
             .map(|cache| self.step(cache.len(), 1))
             .collect::<candle_core::Result<Vec<_>>>()?;
-        let input = Tensor::new(ids, &self.device)?;
+        let input = Tensor::new(ids, &self.frame.device)?;
         let mut xs = self.embed(&input)?;
         for (i, layer) in self.layers.iter().enumerate() {
             let mut slots: Vec<&mut Option<(Tensor, Tensor)>> =
@@ -1223,7 +1306,7 @@ impl HookedDecoder {
     }
 
     pub fn dtype(&self) -> DType {
-        self.dtype
+        self.frame.dtype
     }
 
     /// Layers loaded (`up_to_layer + 1`, or all).

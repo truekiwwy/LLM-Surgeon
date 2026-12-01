@@ -26,11 +26,11 @@ surgeon mcp --allow-dir /project --allow-read /models/origin
 `surgeon_eval` and `surgeon_bench` (`ppl` and `eval` modes).
 
 **Weight cache.** `surgeon mcp` keeps in memory the tensors that the native CPU engine has
-loaded (`surgeon_extract`, `surgeon_causal_trace`, `surgeon_bench` in native mode, `surgeon_autotune`...)
+loaded (`surgeon_causal_trace`, `surgeon_bench` in native mode, `surgeon_autotune`...)
 for the last model and the last dtype, keyed by the shard files, their SHA-256 and
 the dtype. Each call checks the files (size, modification date; the SHA-256 is recomputed
 if they changed). Another model or another dtype frees the previous one before loading: only one
-model in RAM at a time. The cache is no longer flushed unconditionally after `surgeon_apply`,
+model in RAM at a time. `surgeon_extract` bypasses this cache: it reads one layer at a time and keeps none. The cache is no longer flushed unconditionally after `surgeon_apply`,
 `surgeon_restore`, `surgeon_checkpoint`, `surgeon_sweep`, `surgeon_lora`, `surgeon_pipeline` and
 `surgeon_workspace`: the cached model files are hashed again (SHA-256, the
 modification date is not trusted, because a write through a memory mapping can leave it
@@ -878,7 +878,7 @@ Server launched with `--read-only`:
   `mcp::serve` (tests, in-process integrations) keeps the old reading: everything that was
   read gets its response, then the end.
 - **Progress**: with `_meta.progressToken`, one `notifications/progress` per tensor
-  (apply), per prompt (eval), or one for the weights then one per prompt (extract); for
+  (apply), per prompt (eval), or one per prompt and per layer, layers running one at a time (extract: `total` = (L + 1) x number of prompts, monotonic, ending at `total`); for
   `surgeon_bench`, per prompt (`dump`), per block of 64 positions (`logits`), per chunk of
   llama-perplexity (`ppl`, `total` absent until it is announced; in `native`, per
   window) and per question

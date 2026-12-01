@@ -2758,12 +2758,13 @@ fn extract_dtype_auto_falls_back_to_bf16() {
     let f = extract_fixture("F32", false);
     let cfg = ex::load_config(&f.model).unwrap();
     let source = SafetensorsDir::open(&f.model).unwrap();
-    let totals = ex::check_tensors(&source, &ex::required_tensors(&cfg, 2)).unwrap();
-    let plan = ex::plan_memory(&cfg, totals, 512);
+    let req = f.request("auto.safetensors", 2);
+    let prompts = req.pos_prompts.len() + req.neg_prompts.len();
+    let plan = ex::plan_extraction(&cfg, &source, 2, prompts, req.max_tokens).unwrap();
     assert!(plan.bf16_bytes < plan.f32_bytes);
     let just_enough = ex::required_ram(plan.bf16_bytes, &BudgetPolicy::default());
     let report = ex::run_extraction(
-        &f.request("auto.safetensors", 2),
+        &req,
         &FakeProbe {
             available: just_enough,
         },
@@ -3113,14 +3114,15 @@ fn mcp_extract_tool_end_to_end() {
         .iter()
         .filter(|r| r["method"] == "notifications/progress")
         .collect();
+    // Layers 0..=2 run one at a time over the 12 prompts: one step per prompt and layer.
     assert_eq!(
         progress.len(),
-        1 + 6 + 6,
-        "weights, then one per prompt; none for the call without token"
+        3 * (6 + 6),
+        "one per forward pass; none for the call without token"
     );
     for (i, p) in progress.iter().enumerate() {
         assert_eq!(p["params"]["progress"], i + 1);
-        assert_eq!(p["params"]["total"], 13);
+        assert_eq!(p["params"]["total"], 36);
     }
     assert!(!envelope(&responses, 3).0);
     assert_eq!(

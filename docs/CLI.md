@@ -86,7 +86,7 @@ surgeon inspect [OPTIONS] --model <MODEL>
 <a id="cmd-extract"></a>
 ### `surgeon extract`
 
-Runs a Qwen2 forward pass on two prompt sets and writes a steering direction. Pure Rust, CPU, `model_type: "qwen2"` only.
+Runs a Qwen2 forward pass on two prompt sets and writes a steering direction. Pure Rust, CPU, `model_type: "qwen2"` only. The pass runs layer by layer: only the embedding rows of the prompt tokens are read, then each layer up to the deepest target one is read, applied to every prompt and dropped. Layers after the target are never read. The result is bit for bit that of a forward over the whole model.
 
 ```text
 surgeon extract [OPTIONS] --model <MODEL> --pos-prompts <POS_PROMPTS> --neg-prompts <NEG_PROMPTS> --out <OUT>
@@ -103,7 +103,7 @@ surgeon extract [OPTIONS] --model <MODEL> --pos-prompts <POS_PROMPTS> --neg-prom
 | `--site` | `resid_post` | `resid_post` (residual stream after layer L) or `mlp_out` (MLP output). |
 | `--chat-template` | `auto` | `auto` (the format the model declares in `tokenizer_config.json`, `chat_template.jinja` or its GGUF metadata, default system message included; raw text if it declares none), `none` (raw text), or `chatml`, `llama3`, `inst`, `gemma`. |
 | `--max-tokens` | 512 | Prompts are truncated on the right beyond this. |
-| `--dtype` | `auto` | `auto` (f32 if it fits in RAM, else bf16), `f32`, `bf16`. |
+| `--dtype` | `auto` | `auto` (f32 if it fits in RAM, else bf16), `f32`, `bf16`. The RAM need is the largest layer in that dtype (plus its largest tensor once more when a conversion is needed), the residual stream of all prompts in f32 and one prompt's activations; not the model size. |
 | `--overwrite` | off | Replace an existing `--out` and its companion files. |
 | `--method` | `mean_diff` | `mean_diff`, `svd` or `leace` (see `surgeon plugins list`). |
 | `--svd-center` | off | `svd`: center the paired differences (pairs in arbitrary order). |

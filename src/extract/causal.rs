@@ -288,7 +288,7 @@ fn trace(
         max_tokens: req.max_tokens,
         dtype: req.dtype,
     };
-    let mut session = open_session(input, &cfg, Depth::Full, source, probe, observer)?;
+    let mut session = open_session(input, &cfg, Depth::Full, source, probe, observer, None)?;
     let clean = session.encode("clean", &req.clean_prompts)?;
     let corrupted = session.encode("corrupted", &req.corrupted_prompts)?;
     let target = match &req.target {

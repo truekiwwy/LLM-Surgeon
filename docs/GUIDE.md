@@ -368,7 +368,7 @@ surgeon extract --model qwen2.5-0.5b-instruct --pos-prompts pos.json --neg-promp
 [WRITE]    sentiment.safetensors
 ```
 
-This took about two seconds. If `extract` stops for lack of memory (exit code 1), use `--dtype bf16` (half the memory). A `d′` this high on eight pairs is a statement about these prompts, not a proof that the direction means "sentiment" everywhere.
+This took about two seconds. `extract` reads one layer at a time, so even a large model needs little memory. If it still stops for lack of memory (exit code 1), use `--dtype bf16` (half the memory) or fewer or shorter prompts. A `d′` this high on eight pairs is a statement about these prompts, not a proof that the direction means "sentiment" everywhere.
 
 **Step 4. Patch a copy and measure.** Never patch your only copy. Save `patch.json` (layers 10 to 14, `down_proj`, `alpha` 0.5, `axis` `cols`; the vector length 896 is the number of rows of `down_proj`):
 

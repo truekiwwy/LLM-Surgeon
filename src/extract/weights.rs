@@ -218,20 +218,27 @@ fn dequantize_mxfp4(blocks: &[u8], scales: &[u8], shape: &[usize]) -> Vec<u8> {
     out
 }
 
+/// The token embeddings, as a checkpoint names them.
+pub const EMBEDDINGS: &str = "model.embed_tokens.weight";
+
 /// Names and expected shapes needed to run layers `0..=layer`: no later layer, no final
 /// norm, no `lm_head`. Biases, norms and FFN tensors as the model type has them
 /// (`Variant`, `DecoderConfig::ffn`): q/k/v biases and no o_proj bias in Qwen2, the order of
 /// the list unchanged for it.
 pub fn required_tensors(cfg: &Qwen2Config, layer: usize) -> Vec<(String, Vec<usize>)> {
+    let embeddings = (EMBEDDINGS.to_owned(), vec![cfg.vocab_size, cfg.hidden_size]);
+    let layers = (0..=layer).flat_map(|l| layer_tensors(cfg, l));
+    std::iter::once(embeddings).chain(layers).collect()
+}
+
+/// The tensors of layer `l` alone: the layer-by-layer extraction loads one layer at a time.
+pub fn layer_tensors(cfg: &Qwen2Config, l: usize) -> Vec<(String, Vec<usize>)> {
     let (h, i, d) = (cfg.hidden_size, cfg.intermediate_size, cfg.head_dim());
     let q = cfg.num_attention_heads * d;
     let kv = cfg.num_key_value_heads * d;
     let e = cfg.num_experts();
     let v = cfg.variant();
-    let mut names = vec![(
-        "model.embed_tokens.weight".to_owned(),
-        vec![cfg.vocab_size, h],
-    )];
+    let mut names = Vec::new();
     let dense = |names: &mut Vec<(String, Vec<usize>)>, p: &str, i: usize, bias: bool| {
         for (proj, shape) in [
             ("gate_proj", [i, h]),
@@ -244,56 +251,54 @@ pub fn required_tensors(cfg: &Qwen2Config, layer: usize) -> Vec<(String, Vec<usi
             }
         }
     };
-    for l in 0..=layer {
-        let p = format!("model.layers.{l}");
-        for (proj, out) in [("q_proj", q), ("k_proj", kv), ("v_proj", kv)] {
-            names.push((format!("{p}.self_attn.{proj}.weight"), vec![out, h]));
-            if v.qkv_bias {
-                names.push((format!("{p}.self_attn.{proj}.bias"), vec![out]));
+    let p = format!("model.layers.{l}");
+    for (proj, out) in [("q_proj", q), ("k_proj", kv), ("v_proj", kv)] {
+        names.push((format!("{p}.self_attn.{proj}.weight"), vec![out, h]));
+        if v.qkv_bias {
+            names.push((format!("{p}.self_attn.{proj}.bias"), vec![out]));
+        }
+    }
+    if v.qk_norm {
+        names.push((format!("{p}.self_attn.q_norm.weight"), vec![d]));
+        names.push((format!("{p}.self_attn.k_norm.weight"), vec![d]));
+    }
+    names.push((format!("{p}.self_attn.o_proj.weight"), vec![h, q]));
+    if v.o_bias {
+        names.push((format!("{p}.self_attn.o_proj.bias"), vec![h]));
+    }
+    if v.sinks {
+        names.push((
+            format!("{p}.self_attn.sinks"),
+            vec![cfg.num_attention_heads],
+        ));
+    }
+    match cfg.ffn(l) {
+        Ffn::Dense => dense(&mut names, &format!("{p}.mlp"), i, v.mlp_bias),
+        Ffn::Qwen3Moe => {
+            names.push((format!("{p}.mlp.gate.weight"), vec![e, h]));
+            let inter = cfg.moe_intermediate_size.unwrap_or(0);
+            for x in 0..e {
+                dense(&mut names, &format!("{p}.mlp.experts.{x}"), inter, false);
             }
         }
-        if v.qk_norm {
-            names.push((format!("{p}.self_attn.q_norm.weight"), vec![d]));
-            names.push((format!("{p}.self_attn.k_norm.weight"), vec![d]));
-        }
-        names.push((format!("{p}.self_attn.o_proj.weight"), vec![h, q]));
-        if v.o_bias {
-            names.push((format!("{p}.self_attn.o_proj.bias"), vec![h]));
-        }
-        if v.sinks {
-            names.push((
-                format!("{p}.self_attn.sinks"),
-                vec![cfg.num_attention_heads],
-            ));
-        }
-        match cfg.ffn(l) {
-            Ffn::Dense => dense(&mut names, &format!("{p}.mlp"), i, v.mlp_bias),
-            Ffn::Qwen3Moe => {
-                names.push((format!("{p}.mlp.gate.weight"), vec![e, h]));
-                let inter = cfg.moe_intermediate_size.unwrap_or(0);
-                for x in 0..e {
-                    dense(&mut names, &format!("{p}.mlp.experts.{x}"), inter, false);
-                }
-            }
-            Ffn::GptOss => names.extend([
-                (format!("{p}.mlp.router.weight"), vec![e, h]),
-                (format!("{p}.mlp.router.bias"), vec![e]),
-                (format!("{p}.mlp.experts.gate_up_proj"), vec![e, h, 2 * i]),
-                (format!("{p}.mlp.experts.gate_up_proj_bias"), vec![e, 2 * i]),
-                (format!("{p}.mlp.experts.down_proj"), vec![e, i, h]),
-                (format!("{p}.mlp.experts.down_proj_bias"), vec![e, h]),
-            ]),
-        }
+        Ffn::GptOss => names.extend([
+            (format!("{p}.mlp.router.weight"), vec![e, h]),
+            (format!("{p}.mlp.router.bias"), vec![e]),
+            (format!("{p}.mlp.experts.gate_up_proj"), vec![e, h, 2 * i]),
+            (format!("{p}.mlp.experts.gate_up_proj_bias"), vec![e, 2 * i]),
+            (format!("{p}.mlp.experts.down_proj"), vec![e, i, h]),
+            (format!("{p}.mlp.experts.down_proj_bias"), vec![e, h]),
+        ]),
+    }
+    names.extend([
+        (format!("{p}.input_layernorm.weight"), vec![h]),
+        (format!("{p}.post_attention_layernorm.weight"), vec![h]),
+    ]);
+    if v.gemma {
         names.extend([
-            (format!("{p}.input_layernorm.weight"), vec![h]),
-            (format!("{p}.post_attention_layernorm.weight"), vec![h]),
+            (format!("{p}.pre_feedforward_layernorm.weight"), vec![h]),
+            (format!("{p}.post_feedforward_layernorm.weight"), vec![h]),
         ]);
-        if v.gemma {
-            names.extend([
-                (format!("{p}.pre_feedforward_layernorm.weight"), vec![h]),
-                (format!("{p}.post_feedforward_layernorm.weight"), vec![h]),
-            ]);
-        }
     }
     names
 }
@@ -312,7 +317,7 @@ pub fn required_tensors_full(cfg: &Qwen2Config) -> Vec<(String, Vec<usize>)> {
     names
 }
 
-fn candle_dtype(name: &str, dtype: &engine::DType) -> Result<DType> {
+pub(super) fn candle_dtype(name: &str, dtype: &engine::DType) -> Result<DType> {
     match dtype {
         engine::DType::BF16 => Ok(DType::BF16),
         engine::DType::F16 => Ok(DType::F16),

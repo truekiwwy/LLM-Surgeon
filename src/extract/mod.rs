@@ -23,10 +23,12 @@
 //! consumers: patch::autotune (forward::build, weights, prompts), bench::dump (forward_logits)
 //! ```
 //!
-//! Tensors read for target layer L (nothing else, never `lm_head` nor `model.norm`):
+//! Tensors read for target layer L (nothing else, never `lm_head` nor `model.norm`), one
+//! layer at a time (`stream`: the RAM of one layer and of the residual stream, not of the
+//! model, so a 70B model extracts on 16 GiB):
 //!
 //! ```text
-//! model.embed_tokens.weight
+//! model.embed_tokens.weight                 the rows of the prompts' tokens only
 //! model.layers.{0..=L}.self_attn.{q,k,v}_proj.{weight,bias}, self_attn.o_proj.weight
 //! model.layers.{0..=L}.mlp.{gate,up,down}_proj.weight
 //! model.layers.{0..=L}.{input_layernorm,post_attention_layernorm}.weight
@@ -42,9 +44,9 @@
 //!                                     deps.interrupted)
 //!      -> output::check_output -> validate_method (params, pairing, declared sidecars)
 //!      -> config::load_config -> SafetensorsDir::open (engine maps)
-//!      -> weights::check_tensors -> plan_memory -> choose_dtype (BudgetPolicy, HardwareProbe)
-//!      -> prompts::load_tokenizer -> tokenize -> weights::load_tensors (candle)
-//!      -> forward::build (ResidualForward) -> forward_capture per prompt -> capture::pool
+//!      -> weights::check_tensors -> stream::plan (largest layer) -> dtype_decision
+//!      -> prompts::load_tokenizer -> tokenize -> stream::capture: embedding rows, then per
+//!         layer read_tensors -> StreamedLayer -> every prompt -> capture::pool
 //!      -> method.extract(ctx, ActivationSet) -> check_direction -> stats::separation_along
 //!      -> output::encode (+ encode_tensors per sidecar) -> write_pair_atomic | write_files_atomic
 //! autotune (patch::autotune) -> required_tensors, load_tensors, forward::build
@@ -80,6 +82,7 @@ mod method;
 mod output;
 mod prompts;
 mod stats;
+mod stream;
 mod subspace;
 mod svd;
 mod sweep;
@@ -92,7 +95,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use candle_core::{DType, Device, Tensor};
+use candle_core::{DType, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -304,6 +307,20 @@ pub fn plan_memory(cfg: &Qwen2Config, totals: TensorTotals, max_tokens: usize) -
     }
 }
 
+/// RAM of an extraction at `layer` over `prompts` prompts of up to `max_tokens` tokens: the
+/// layers run one at a time ([`stream::plan`]). Checks the tensors of layers `0..=layer`.
+pub fn plan_extraction(
+    cfg: &Qwen2Config,
+    source: &dyn TensorSource,
+    layer: usize,
+    prompts: usize,
+    max_tokens: usize,
+) -> Result<MemoryPlan> {
+    let largest = stream::largest_layer(source, cfg, layer)?;
+    let stored = stream::stored_dtype(source)?;
+    Ok(stream::plan(cfg, largest, stored, prompts, max_tokens))
+}
+
 /// `hardware`'s RAM rule (`evaluate_with_size` is crate-internal to `hardware` and not
 /// re-exported): bytes x overhead factor (at least 1), plus the safety margin.
 pub fn required_ram(bytes: u64, policy: &BudgetPolicy) -> u64 {
@@ -470,6 +487,8 @@ struct Session {
     truncated: usize,
 }
 
+/// `streamed`: the number of prompts when the layers are run one at a time
+/// ([`stream::capture`]): the RAM needed is then one layer's, not the model's.
 fn open_session(
     input: ModelInput,
     cfg: &Qwen2Config,
@@ -477,6 +496,7 @@ fn open_session(
     source: &dyn TensorSource,
     probe: &dyn HardwareProbe,
     observer: &mut dyn ExtractObserver,
+    streamed: Option<usize>,
 ) -> Result<Session> {
     let (layer, required) = match depth {
         forward::Depth::UpTo(layer) => {
@@ -486,11 +506,11 @@ fn open_session(
         forward::Depth::Full => (cfg.num_hidden_layers - 1, required_tensors_full(cfg)),
     };
     let totals = check_tensors(source, &required)?;
-    let decision = dtype_decision(
-        input.dtype,
-        plan_memory(cfg, totals, input.max_tokens),
-        probe,
-    )?;
+    let plan = match streamed {
+        None => plan_memory(cfg, totals, input.max_tokens),
+        Some(prompts) => plan_extraction(cfg, source, layer, prompts, input.max_tokens)?,
+    };
+    let decision = dtype_decision(input.dtype, plan, probe)?;
     let dtype_used = dtype_name(decision.dtype).to_owned();
     let planned = ExtractEvent::Planned {
         dtype_used: dtype_used.clone(),
@@ -574,70 +594,14 @@ fn capture_sets(
 ) -> Result<Captured> {
     let deepest = layers.iter().copied().max().unwrap_or(req.layer);
     let depth = forward::Depth::UpTo(deepest);
-    let mut session = open_session(req.model_input(), cfg, depth, source, probe, observer)?;
+    let prompts = req.pos_prompts.len() + req.neg_prompts.len();
+    let input = req.model_input();
+    let mut session = open_session(input, cfg, depth, source, probe, observer, Some(prompts))?;
     let pos_ids = session.encode(PromptSet::Pos.as_str(), &req.pos_prompts)?;
     let neg_ids = session.encode(PromptSet::Neg.as_str(), &req.neg_prompts)?;
-    let model = session.load(cfg, source, observer)?;
-    let pos = pool_layers(
-        model.as_ref(),
-        &pos_ids,
-        PromptSet::Pos,
-        layers,
-        req,
-        observer,
-    )?;
-    let neg = pool_layers(
-        model.as_ref(),
-        &neg_ids,
-        PromptSet::Neg,
-        layers,
-        req,
-        observer,
-    )?;
+    let ids = [pos_ids.as_slice(), neg_ids.as_slice()];
+    let [pos, neg] = stream::capture(req, cfg, source, session.dtype, ids, layers, observer)?;
     Ok(Captured { pos, neg, session })
-}
-
-fn pool_layers(
-    model: &dyn forward::ResidualForward,
-    ids: &[Vec<u32>],
-    set: PromptSet,
-    layers: &[usize],
-    req: &ExtractRequest,
-    observer: &mut dyn ExtractObserver,
-) -> Result<Vec<Vec<Vec<f64>>>> {
-    let point = req.site.hook_point();
-    let mut pooled = vec![Vec::with_capacity(ids.len()); layers.len()];
-    for (i, prompt_ids) in ids.iter().enumerate() {
-        let input = Tensor::new(prompt_ids.as_slice(), &Device::Cpu)?.unsqueeze(0)?;
-        let mut caught: Vec<Option<Tensor>> = vec![None; layers.len()];
-        model.forward_hooked(&input, &mut |layer, at, t| {
-            if let (true, Some(k)) = (at == point, layers.iter().position(|&l| l == layer)) {
-                caught[k] = Some(t.clone());
-            }
-            Ok(t)
-        })?;
-        for (rows, activation) in pooled.iter_mut().zip(caught) {
-            let activation = activation.ok_or_else(|| {
-                ExtractError::Compute(
-                    crate::i18n::pick("target layer missing", "couche cible absente").into(),
-                )
-            })?;
-            rows.push(pool(
-                &activation,
-                req.pooling,
-                &format!("{}[{i}]", set.as_str()),
-            )?);
-        }
-        let event = ExtractEvent::Prompt {
-            set,
-            done: i + 1,
-            total: ids.len(),
-        };
-        if observer.on_event(event).is_break() {
-            return Err(ExtractError::Cancelled);
-        }
-    }
-    Ok(pooled)
 }
 
 /// Opens the model directory and runs `mean_diff`.

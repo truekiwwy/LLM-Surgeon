@@ -21,7 +21,6 @@ use super::tools::{self, ToolContext};
 use super::tools_session;
 use crate::app::{exit, panic_message, AppDeps, ProgressEvent, ProgressSink};
 use crate::cli::McpArgs;
-use crate::extract::PromptSet;
 
 /// A larger incoming line is answered with -32600 and skipped up to the next newline.
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
@@ -536,7 +535,6 @@ impl<W: Write> Session<'_, W> {
         let mut sink = McpProgress {
             writer: self.writer,
             token,
-            extract_sets: (0, 0),
         };
         let mut ctx = ToolContext {
             deps: self.deps,
@@ -596,12 +594,11 @@ impl<W: Write> Session<'_, W> {
 }
 
 /// `notifications/progress` when the client sent a `progressToken`, nothing otherwise.
-/// `progress` counts tensors (apply) or prompts (eval) across the whole call.
+/// `progress` counts tensors (apply), prompts (eval) or forward passes (extract: one per
+/// prompt and layer, the layers running one at a time) across the whole call.
 struct McpProgress<'a, W: Write> {
     writer: &'a ProtocolWriter<W>,
     token: Option<Value>,
-    /// (positive, negative) prompt counts of a running extraction.
-    extract_sets: (usize, usize),
 }
 
 impl<W: Write> ProgressSink for McpProgress<'_, W> {
@@ -609,33 +606,7 @@ impl<W: Write> ProgressSink for McpProgress<'_, W> {
         let Some(token) = &self.token else {
             return;
         };
-        let (pos, neg) = self.extract_sets;
-        // Extraction: one step for the weights, then one per prompt (pos, then neg).
-        let extract_total = 1 + pos + neg;
         let (progress, total, message) = match event {
-            ProgressEvent::ExtractStart { n_pos, n_neg, .. } => {
-                self.extract_sets = (n_pos, n_neg);
-                return;
-            }
-            ProgressEvent::ExtractLoading { done, total } if done == total => (
-                1,
-                extract_total,
-                tr!(
-                    "weights loaded ({total} tensors)",
-                    "poids chargés ({total} tenseurs)"
-                ),
-            ),
-            ProgressEvent::ExtractPrompt { set, done, total } => {
-                let offset = match set {
-                    PromptSet::Pos => 0,
-                    PromptSet::Neg => pos,
-                };
-                (
-                    1 + offset + done,
-                    extract_total,
-                    format!("{} {done}/{total}", set.as_str()),
-                )
-            }
             ProgressEvent::Shift {
                 op_id,
                 tensor,
