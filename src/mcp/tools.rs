@@ -1911,23 +1911,23 @@ fn effective_generation(
         batch_size: args.batch_size.map(|n| n as usize),
         ..Default::default()
     };
-    let effective = crate::backend::resolve(top, &user);
-    let backend = crate::backend::resolve_auto(
-        effective.backend.unwrap_or(Backend::Auto),
-        crate::eval::is_gguf(model),
-    );
-    let mut options = generation(args);
-    options.gpu_layers = effective.gpu_layers;
-    options.batch_size = effective.batch_size.unwrap_or(options.batch_size);
-    options.gguf_dtype = effective.gguf_dtype.unwrap_or_default();
-    if backend == Backend::LlamaServer {
-        options.gpu_api = crate::backend::gpu_api(llama_cpp_dir);
-    }
     // Where the engines are: the operator's configuration only, never the agent.
     let engines = crate::backend::BackendConfig {
         llama_cpp_dir: llama_cpp_dir.map(Path::to_path_buf),
-        ..effective
+        ..crate::backend::resolve(top, &user)
     };
+    let backend = crate::backend::resolve_auto(
+        engines.backend.unwrap_or(Backend::Auto),
+        crate::eval::is_gguf(model),
+        &engines,
+    );
+    let mut options = generation(args);
+    options.gpu_layers = engines.gpu_layers;
+    options.batch_size = engines.batch_size.unwrap_or(options.batch_size);
+    options.gguf_dtype = engines.gguf_dtype.unwrap_or_default();
+    if backend == Backend::LlamaServer {
+        options.gpu_api = crate::backend::gpu_api(llama_cpp_dir);
+    }
     Ok((backend, options, engines))
 }
 

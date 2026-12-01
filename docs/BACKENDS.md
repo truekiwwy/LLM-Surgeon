@@ -8,15 +8,18 @@ interface uses it at first start. Code: `src/backend/`.
 
 `auto` is not an engine: it is the default of `bench eval`, `bench refusal`, `pipeline`, of
 `surgeon_bench` (modes `eval` and `refusal`) and of the graphical interface. It chooses at the
-start of each run from the machine's GPU (section 4): AMD GPU, `hipfire`; NVIDIA GPU or Apple
-Silicon, `mistralrs`; no GPU, `native` (CPU). `native` also has the alias `cpu`.
+start of each run from the machine's GPU (section 4): the GPU's Rust engine when it is ready
+(AMD GPU, `hipfire`; NVIDIA GPU or Apple Silicon, `mistralrs`), else `llama-server` when one is
+found (the universal GPU engine, Vulkan), else the Rust engine anyway, which fails with its
+diagnosis. An Intel GPU runs `llama-server` when found, otherwise `native`; no GPU, `native`
+(CPU). `native` also has the alias `cpu`.
 
 | Backend | Hardware | What it is | Status |
 | --- | --- | --- | --- |
-| `mistralrs` | GPU depending on the build (CUDA, Metal...) or CPU | A local [mistral.rs](https://github.com/EricLBuehler/mistral.rs) server (`mistralrs-server`, or `mistralrs serve`) that loads the SafeTensors folder as is, without conversion (a `.gguf` is also accepted). | Engine of `auto` for NVIDIA and Apple Silicon; with no GPU, recommended by `backend detect` when installed (section 4). Can be built into surgeon with `--features cuda` or `metal` (section 6). |
-| `llama-server` | GPU (Vulkan, CUDA, Metal...) or CPU | A local `llama.cpp` server for the whole run. A Qwen2, Llama, Mistral, Gemma, Gemma 2 or Phi-3 SafeTensors folder is converted to GGUF by `surgeon` itself (pure Rust, no Python). | Never recommended: only with `--backend llama-server` or a file that names it. |
-| `hipfire` | AMD GPU, HIP/ROCm | External daemon [`warpfront/hipfire`](https://github.com/warpfront/hipfire), already running or started by `surgeon-gui`. | Engine of `auto` for an AMD GPU; any system, Windows included through WSL2 (section 7). |
-| `native` | CPU | `surgeon`'s own pure Rust generator (Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3, gpt-oss in SafeTensors). No external program. | Engine of `auto` with no GPU, or forced by `--backend native` (alias `cpu`). Never a fallback: see section 2. |
+| `mistralrs` | GPU depending on the build (CUDA, Metal...) or CPU | A local [mistral.rs](https://github.com/EricLBuehler/mistral.rs) server (`mistralrs-server`, or `mistralrs serve`) that loads the SafeTensors folder as is, without conversion (a `.gguf` is also accepted). | Engine of `auto` for NVIDIA and Apple Silicon when ready; with no GPU, recommended by `backend detect` when installed (section 4). Can be built into surgeon with `--features cuda` or `metal` (section 6). |
+| `llama-server` | GPU (Vulkan, CUDA, Metal...) or CPU | A local `llama.cpp` server for the whole run. A Qwen2, Llama, Mistral, Gemma, Gemma 2 or Phi-3 SafeTensors folder is converted to GGUF by `surgeon` itself (pure Rust, no Python). | Engine of `auto` when the GPU's Rust engine is not ready and a `llama-server` is found, and for an Intel GPU (section 4). Installed by `surgeon backend install llama-cpp` (section 5). Otherwise only with `--backend llama-server` or a file that names it. |
+| `hipfire` | AMD GPU, HIP/ROCm | External daemon [`warpfront/hipfire`](https://github.com/warpfront/hipfire), already running or started by `surgeon-gui`. | Engine of `auto` for an AMD GPU when the daemon answers; any system, Windows included through WSL2 (section 7). |
+| `native` | CPU | `surgeon`'s own pure Rust generator (Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3, gpt-oss in SafeTensors). No external program. | Engine of `auto` with no GPU or with an Intel GPU and no `llama-server`, or forced by `--backend native` (alias `cpu`). Never a fallback on an AMD, NVIDIA or Apple GPU: see section 2. |
 | `openai` | the remote server's | A remote OpenAI-compatible server (vLLM, TGI, SGLang) run by someone else; `surgeon` connects to it and never starts it (section 10). | Never recommended by `backend detect`: only with `--backend openai` (or `default_backend = "openai"`). |
 
 All of them share the `TextGenerator` interface (`src/eval/generator.rs`): a bench does not know
@@ -39,13 +42,16 @@ command-line option  >  "backend" of pipeline.json  >  user config.toml  >  defa
 
 With no configuration, the default of `bench eval`, `bench refusal`, `pipeline`, `surgeon_bench`
 and of the graphical interface is `auto` (`--backend auto`, `backend: "auto"`, `backend = "auto"`
-in `config.toml`). `auto` resolves at the start of each run from the GPU: AMD, `hipfire`; NVIDIA
-or Apple Silicon, `mistralrs`; no GPU, `native`. Before, `bench eval` defaulted to `llama` and the
+in `config.toml`). `auto` resolves at the start of each run from the GPU, in this order: the GPU's
+Rust engine when ready (AMD, `hipfire` with its daemon answering; NVIDIA or Apple Silicon,
+`mistralrs` built in for the GPU or found); else `llama-server` when found; else, on AMD, NVIDIA
+or Apple, the Rust engine anyway (the run fails with its diagnosis); Intel GPU, `llama-server`
+when found, else `native`; no GPU, `native`. Before, `bench eval` defaulted to `llama` and the
 others to `native`. `bench ppl` does not change (`llama` or `native` only). A resumed job keeps
 its backend. Four rules:
 
-- **No silent fallback to the CPU.** On a machine with a GPU, if the GPU engine does not start
-  (hipfire daemon stopped, mistral.rs missing), the bench fails with an error that ends with "no
+- **No silent fallback to the CPU.** On an AMD, NVIDIA or Apple GPU, if no GPU engine is ready
+  (hipfire daemon stopped, mistral.rs missing, and no `llama-server` found), the bench fails with an error that ends with "no
   fallback to the CPU; diagnosis: surgeon doctor (or --backend cpu to force it)". The CPU is used
   only when there is no GPU, or when `--backend native` (alias `cpu`) is passed explicitly.
 
@@ -53,7 +59,9 @@ its backend. Four rules:
   (`mistralrs`, `llama-server`, `hipfire`): they do not change the batching of the native engine.
   A command-line option, however, always applies. `gpu_layers` concerns only `llama-server`.
 - `$LLAMA_CPP_DIR` sits between the `--llama-cpp-dir` option and the user file, like
-  `$MISTRALRS_DIR` for `--mistralrs-dir`.
+  `$MISTRALRS_DIR` for `--mistralrs-dir`. `llama-server` and the other llama.cpp tools are looked
+  for in `--llama-cpp-dir` / `llama_cpp_dir`, then `$LLAMA_CPP_DIR`, then the copy installed by
+  `surgeon backend install llama-cpp`, then the `PATH`.
 - When `mistralrs_bin` is given, that file is the only one used: if it is missing, the command
   stops instead of taking another one from the `PATH`.
 
@@ -100,7 +108,7 @@ Three environment variables:
   interface, scripts, tests);
 - `WEIGHT_SURGEON_NO_USER_CONFIG=1`: ignores the default location.
 
-A third one, `WEIGHT_SURGEON_GPU=none|amd|nvidia|apple`, forces the detected GPU vendor (for a
+A third one, `WEIGHT_SURGEON_GPU=none|amd|nvidia|apple|intel`, forces the detected GPU vendor (for a
 machine whose GPU is not recognized); it therefore decides what `auto` becomes.
 
 **Tests.** `.cargo/config.toml` sets `WEIGHT_SURGEON_NO_USER_CONFIG=1` and `WEIGHT_SURGEON_GPU=none`:
@@ -117,23 +125,35 @@ surgeon backend detect --save   # writes the recommendation as the user configur
 surgeon backend show            # the file, and the backend that results from it
 ```
 
-The probe only knows the Rust engines. It reads the GPUs (NVML for NVIDIA, sysfs for AMD on Linux,
-Apple Silicon, and on Windows the display adapters), deduces the deciding vendor (NVIDIA, then
-AMD, then Apple; otherwise the CPU), looks for mistral.rs (`mistralrs_bin`, otherwise
-`mistralrs-server` then `mistralrs` in `mistralrs_dir`, `$MISTRALRS_DIR`, then the `PATH`) and
-queries the hipfire daemon (section 7; on an AMD machine with no `hipfire_url`, at the default
-address `127.0.0.1:11435`). The target is `hipfire` for an AMD GPU and `mistralrs` otherwise; on a
-machine with a GPU, `target` and `recommended` are always the GPU's engine, even when it is not
-ready yet: `reason` says what is missing and points to `surgeon doctor`. `native` is recommended
-only with no GPU (`mistralrs` if it is installed on a machine with no GPU). llama.cpp is neither
-searched for nor recommended; `--backend llama-server` stays usable by hand. Example (Radeon
-RX 7600 XT, no mistral.rs and no hipfire daemon):
+The probe reads the GPUs (NVML for NVIDIA, sysfs for AMD on Linux, Apple Silicon, on Windows the
+display adapters, and on Linux the Intel and NVIDIA cards of `/sys/class/drm` by PCI vendor),
+deduces the deciding vendor (NVIDIA, then AMD, then Apple, then Intel; otherwise the CPU), looks
+for mistral.rs (`mistralrs_bin`, otherwise `mistralrs-server` then `mistralrs` in `mistralrs_dir`,
+`$MISTRALRS_DIR`, then the `PATH`), for `llama-server` (`llama_cpp_dir`, `$LLAMA_CPP_DIR`, the
+copy installed by `surgeon backend install llama-cpp`, then the `PATH`) and queries the hipfire
+daemon (section 7; on an AMD machine with no `hipfire_url`, at the default address
+`127.0.0.1:11435`). The target is `hipfire` for an AMD GPU, `llama-server` for an Intel GPU and
+`mistralrs` otherwise. `recommended` is what `auto` runs, in this order:
+
+1. the GPU's Rust engine when it is ready (hipfire daemon answering, mistral.rs built in for the
+   GPU or found);
+2. else `llama-server` when found: the universal GPU engine (Vulkan build) for AMD, NVIDIA and
+   Intel GPUs on Windows and on Linux without WSL;
+3. else, on AMD, NVIDIA and Apple, the Rust engine anyway, even when it is not ready: the run
+   fails with its diagnosis (never a silent CPU fallback), and `reason` says what is missing,
+   points to `surgeon doctor` and gives `run surgeon backend install llama-cpp`;
+4. an Intel GPU with no `llama-server` runs `native` (CPU), with the install command in `reason`;
+5. no GPU: `native` (`mistralrs` if it is installed).
+
+Explicit backends are unchanged. Example (Radeon RX 7600 XT, no mistral.rs, no hipfire daemon, no
+llama-server):
 
 ```text
 [BACKEND]  GPU: AMD Radeon RX 7600 XT
 [BACKEND]  mistral.rs not found
 [BACKEND]  hipfire: hipfire unreachable on 127.0.0.1:11435: run `hipfire serve` (or fix hipfire_url). Otherwise: --backend mistralrs or native.
-[BACKEND]  recommended: hipfire (AMD GPU: hipfire daemon not ready yet: the measure will fail with its diagnosis (surgeon doctor) rather than fall back to the CPU)
+[BACKEND]  llama-server not found (run `surgeon backend install llama-cpp` (llama.cpp, Vulkan))
+[BACKEND]  recommended: hipfire (AMD GPU: hipfire daemon not ready yet: the measure will fail with its diagnosis (surgeon doctor) rather than fall back to the CPU; universal GPU engine: run `surgeon backend install llama-cpp` (llama.cpp, Vulkan))
 ```
 
 `surgeon backend show` adds a warning, without failing, when the configured backend will not be
@@ -143,8 +163,9 @@ able to run (mistral.rs not found, hipfire daemon unreachable) or will skew the 
 **API for a graphical interface.** Nothing is specific to the terminal:
 
 - Rust: `weight_surgeon::backend::detect_hardware_and_backends(&BackendConfig) -> BackendReport`
-  (`os`, `gpus[]`, `vendor` (`nvidia`, `amd`, `apple`, `cpu`), `target`,
-  `mistralrs { binary }`, `hipfire { binary, up, note }`, `recommended`, `reason`);
+  (`os`, `gpus[]`, `vendor` (`nvidia`, `amd`, `apple`, `intel`, `cpu`), `target`,
+  `mistralrs { binary }`, `hipfire { binary, up, note }`, `llama_server` (path or null),
+  `recommended`, `reason`);
   `load_user_config()`, `save_to(path, &config)`, `user_config_path()`;
   `BackendConfig` is `Serialize` / `Deserialize` (JSON: `{"backend":"mistralrs",...}`, absent
   fields omitted, unknown field rejected).
@@ -159,6 +180,26 @@ to `native` or to a CPU mistral.rs when an AMD GPU is present.
 
 - **GPU.** All it takes is a `llama-server` built for the GPU (the `win-vulkan-x64` release of
   `ggml-org/llama.cpp`) and `gpu_layers = 99`. `surgeon` builds nothing.
+- **Install.** `surgeon backend install llama-cpp [--mirror <URL>] [--ca-cert <PEM>]` (CLI only,
+  never an MCP tool: installing software is the operator's act) downloads the pinned official
+  build `b12774` (Vulkan) for this system: Windows x86_64 and aarch64 (`.zip`), Linux x86_64 and
+  aarch64 (`.tar.gz`, "ubuntu" builds). There is none for macOS (the command fails and suggests
+  `--llama-cpp-dir` or `--backend mistralrs`). The archive comes from
+  `https://github.com/ggml-org/llama.cpp/releases/download/b12774/<archive>` over the same
+  pure-Rust TLS stack as section 10 (system trust store), redirections followed, https only. Its
+  SHA-256 is pinned in the code and checked in memory before anything is written: a mismatch fails
+  (error kind `install_failed`, exit code 3) and writes nothing. The archive is
+  unpacked safely (no entry leaves the folder, symbolic links become copies of the file of the
+  same folder they name, the top folder `llama-b12774/` of the Linux archive is dropped) into a
+  hidden staging folder, checked (`llama-server` present and executable), then renamed atomically
+  to `<data>/components/llama.cpp/b12774-vulkan/`. `<data>` is `$WEIGHT_SURGEON_DATA_DIR`, else
+  `%LOCALAPPDATA%\weight-surgeon` on Windows, else `$XDG_DATA_HOME/weight-surgeon` or
+  `~/.local/share/weight-surgeon` (the folder of surgeon-gui); with `WEIGHT_SURGEON_NO_USER_CONFIG`
+  set and no `WEIGHT_SURGEON_DATA_DIR`, the command is disabled. Already installed: nothing is
+  downloaded (`"downloaded": false`). It then runs `llama-server --list-devices` and prints the
+  GPUs it sees, or warns (without failing) when it sees none (driver or Vulkan loader) or cannot
+  list them. `--mirror` is a base URL serving the same archive names over https (the pinned
+  SHA-256 still applies); `--ca-cert` adds root certificates for a mirror behind a private CA.
 - **Conversion.** A SafeTensors folder is converted by `surgeon` (matrices in f16 by default,
   `gguf_dtype = "f32"` for a lossless conversion from bf16, norms and biases in f32, vocabulary
   from `tokenizer.json`). If the llama.cpp folder contains `convert_hf_to_gguf.py`, that script

@@ -122,10 +122,10 @@ The backend only serves the measures (`bench`, `eval`, `pipeline`); patching nev
 
 | Backend | What it is |
 | --- | --- |
-| `auto` (default) | hipfire on AMD, mistralrs on NVIDIA and Apple Silicon, native without a GPU. Never falls back to the CPU when a GPU is there. |
+| `auto` (default) | The GPU's Rust engine when ready (hipfire on AMD, mistralrs on NVIDIA and Apple Silicon), else llama-server (Vulkan, `surgeon backend install llama-cpp`, Intel GPUs included), native without a GPU. Never a silent fallback to the CPU when a GPU is there. |
 | `native` | Pure Rust on the CPU, on a SafeTensors folder. |
 | `llama` | llama.cpp `llama-completion` / `llama-cli` on a GGUF file. |
-| `llama-server` | The llama.cpp server. |
+| `llama-server` | The llama.cpp server; universal GPU fallback (Vulkan). |
 | `mistralrs` | mistral.rs, built into `surgeon` with `--features cuda` or `metal`. |
 | `hipfire` | External daemon for AMD GPUs (HIP/ROCm). |
 

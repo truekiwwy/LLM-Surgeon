@@ -406,6 +406,7 @@ fn command_name(command: &Commands) -> &'static str {
         Commands::Backend(args) => match args.command {
             BackendCommand::Detect { .. } => "backend detect",
             BackendCommand::Show => "backend show",
+            BackendCommand::Install { .. } => "backend install",
         },
         Commands::Keygen(_) => "keygen",
         Commands::Sign(_) => "sign",
@@ -3521,6 +3522,18 @@ fn backend_cli(command: &BackendCommand, io: &mut Io) -> CoreResult {
                 ui::badge(&ui, "BACKEND"),
                 report.hipfire.note
             ));
+            text.push_str(&format!(
+                "{} llama-server {}\n",
+                ui::badge(&ui, "BACKEND"),
+                report.llama_server.as_ref().map_or(
+                    tr!(
+                        "not found ({})",
+                        "introuvable ({})",
+                        crate::backend::llama_cpp::install_hint()
+                    ),
+                    |p| p.display().to_string()
+                )
+            ));
             text.push_str(&tr!(
                 "{} recommended: {} ({})\n",
                 "{} recommandé : {} ({})\n",
@@ -3570,7 +3583,96 @@ fn backend_cli(command: &BackendCommand, io: &mut Io) -> CoreResult {
             outcome.warnings.extend(warning);
             Ok(outcome)
         }
+        BackendCommand::Install {
+            engine: crate::cli::InstallEngine::LlamaCpp,
+            mirror,
+            ca_cert,
+        } => backend_install(mirror.as_deref(), ca_cert.as_deref(), &ui),
     }
+}
+
+/// `surgeon backend install llama-cpp`: the pinned Vulkan build into the data folder, where
+/// `backend detect` and every run look for it. Nothing to do when it is there already.
+fn backend_install(mirror: Option<&str>, ca_cert: Option<&Path>, ui: &Ui) -> CoreResult {
+    use crate::backend::llama_cpp;
+    let invalid = |m: String| Outcome::fail(exit::INVALID_INPUT, m).with_kind("invalid_input");
+    let (archive, sha256) = llama_cpp::pinned().ok_or_else(|| {
+        invalid(tr!(
+            "llama.cpp publishes no Vulkan build for {}/{}: build llama-server and pass \
+             --llama-cpp-dir, or use --backend mistralrs",
+            "llama.cpp ne publie pas de version Vulkan pour {}/{} : compilez llama-server et \
+             passez --llama-cpp-dir, ou utilisez --backend mistralrs",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ))
+    })?;
+    let dir = llama_cpp::install_dir().ok_or_else(|| {
+        invalid(tr!(
+            "no data folder (disabled by {}): set {}",
+            "aucun dossier de données (désactivé par {}) : définissez {}",
+            crate::backend::NO_USER_CONFIG_ENV,
+            llama_cpp::DATA_DIR_ENV
+        ))
+    })?;
+    let mut server = dir.join(llama_cpp::server_file());
+    let download = !server.is_file();
+    if download {
+        let base = mirror.unwrap_or(llama_cpp::RELEASES_URL);
+        let url = format!("{}/{archive}", base.trim_end_matches('/'));
+        server = llama_cpp::install(&url, sha256, ca_cert, &dir)
+            .map_err(|e| Outcome::fail(exit::EXECUTION_FAILED, e).with_kind("install_failed"))?;
+    }
+    // What the build sees: a GPU without its Vulkan driver is worth saying now.
+    let devices = crate::backend::detect::list_devices(&server);
+    let mut text = tr!(
+        "{} llama.cpp {} (Vulkan) {}: {}\n",
+        "{} llama.cpp {} (Vulkan) {} : {}\n",
+        ui::badge(ui, "BACKEND"),
+        llama_cpp::TAG,
+        match download {
+            true => crate::i18n::pick("installed", "installé"),
+            false => crate::i18n::pick("already installed", "déjà installé"),
+        },
+        server.display()
+    );
+    let names = devices.as_ref().map(|d| {
+        d.iter()
+            .map(|d| format!("{} ({})", d.name, d.id))
+            .collect::<Vec<_>>()
+    });
+    let warning = match &names {
+        Ok(names) if !names.is_empty() => {
+            text.push_str(&tr!("  GPUs: {}\n", "  GPU : {}\n", names.join(", ")));
+            None
+        }
+        Ok(_) => Some(
+            crate::i18n::pick(
+                "llama-server sees no GPU: install or update the GPU driver and its Vulkan loader",
+                "llama-server ne voit aucun GPU : installez ou mettez à jour le pilote du GPU et \
+             son chargeur Vulkan",
+            )
+            .to_owned(),
+        ),
+        Err(e) => Some(tr!(
+            "llama-server cannot list its GPUs: {e}",
+            "llama-server ne peut pas lister ses GPU : {e}"
+        )),
+    };
+    let mut outcome = Outcome::ok(
+        json!({
+            "engine": "llama-cpp",
+            "tag": llama_cpp::TAG,
+            "archive": archive,
+            "sha256": sha256,
+            "dir": dir,
+            "server": server,
+            "downloaded": download,
+            "devices": devices.unwrap_or_default(),
+        }),
+        text,
+    );
+    outcome.warnings.extend(warning);
+    Ok(outcome)
 }
 
 /// `surgeon bench --list` and `surgeon_bench` mode `list`: the built-in sets.
@@ -3648,9 +3750,11 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
             core_bench_ppl(&req, a.fail_on_warn, deps, &ui, &mut sink)
         }
         BenchCommand::Eval(a) => {
+            let engines = a.generation.engines.config(a.llama_cpp_dir.as_deref());
             let eval_backend = crate::backend::resolve_auto(
                 a.backend.unwrap_or(Backend::Auto),
                 crate::eval::is_gguf(&a.model),
+                &engines,
             );
             let req = EvalRequest {
                 model: a.model.clone(),
@@ -3673,7 +3777,6 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
                 ),
                 ref_cache: ref_cache(a.no_ref_cache),
             };
-            let engines = a.generation.engines.config(a.llama_cpp_dir.as_deref());
             core_bench_eval(&req, &engines, a.fail_on_warn, deps, &ui, &mut sink)
         }
         BenchCommand::Dump(a) => {
@@ -3696,6 +3799,9 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
             let refusal_backend = crate::backend::resolve_auto(
                 a.backend.unwrap_or(Backend::Auto),
                 crate::eval::is_gguf(&a.model),
+                &a.generation
+                    .engines
+                    .config(a.judge_args.llama_cpp_dir.as_deref()),
             );
             let mut prompts = extract::load_prompt_texts(&a.prompts)
                 .map_err(|m| invalid(BenchError::input(&a.prompts, m)))?;
@@ -4041,7 +4147,7 @@ pub(crate) fn bench_generator(
     sink: &RefCell<&mut dyn ProgressSink>,
 ) -> bench::Result<Box<dyn TextGenerator>> {
     use crate::backend::{hipfire, mistralrs};
-    let backend = crate::backend::resolve_auto(backend, crate::eval::is_gguf(model));
+    let backend = crate::backend::resolve_auto(backend, crate::eval::is_gguf(model), engines);
     match backend {
         Backend::Native => {
             let mut native = native_generator(model, deps, sink)?;

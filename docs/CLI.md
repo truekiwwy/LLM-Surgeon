@@ -170,7 +170,7 @@ Without `--backup` nor `--from-origin`, the model goes back to the state before 
 <a id="cmd-doctor"></a>
 ### `surgeon doctor`
 
-Checks in a few seconds, without loading a model, that the machine is ready for a campaign: total and free RAM and the largest weights that load in f32 or in bf16 without the slow fallback (the RAM rule of the native loader: overhead and safety margin); the physical cores and the threads of native generation; the reference cache `ref_bench` (directory, entries, size, unreadable or obsolete files); and the hipfire daemon when it is configured or answers (URL, `/health`, `/metrics`, and the GPU memory of its last load). hipfire 0.4 writes that memory only in its log, so `doctor` reads the log `start-hipfire.ps1` writes: `0 MB total` there is a daemon that lost its GPU, every load fails until it is restarted. `data.ready` is false when a check fails; the exit code stays 0. Also the MCP tool `surgeon_doctor` (read only, without `--clean-cache`).
+Checks in a few seconds, without loading a model, that the machine is ready for a campaign: total and free RAM and the largest weights that load in f32 or in bf16 without the slow fallback (the RAM rule of the native loader: overhead and safety margin); the physical cores and the threads of native generation; the reference cache `ref_bench` (directory, entries, size, unreadable or obsolete files); the GPU (`gpu` check, badge `GPU`: its vendor, the engine `--backend auto` runs, the `llama-server` found and the GPUs it lists; without a GPU the check is ok and `llama-server` is not looked up; a `llama-server` that sees a GPU is ok and names it, one that sees none or cannot list them is a warning (driver or Vulkan loader), an Intel GPU with no engine is a warning (it runs on the CPU) and an AMD, NVIDIA or Apple GPU with neither a ready Rust engine nor a `llama-server` is a failure, both with `surgeon backend install llama-cpp`); and the hipfire daemon when it is configured or answers (URL, `/health`, `/metrics`, and the GPU memory of its last load). hipfire 0.4 writes that memory only in its log, so `doctor` reads the log `start-hipfire.ps1` writes: `0 MB total` there is a daemon that lost its GPU, every load fails until it is restarted. `data.ready` is false when a check fails; the exit code stays 0. Also the MCP tool `surgeon_doctor` (read only, without `--clean-cache`).
 
 ```text
 surgeon doctor [OPTIONS]
@@ -1149,12 +1149,12 @@ surgeon arch detect --model tiny-q8.gguf
 <a id="cmd-backend"></a>
 ### `surgeon backend`
 
-Parent command of the inference backends ([BACKENDS.md](BACKENDS.md)); it has no option of its own. `native` (CPU, pure Rust), `mistralrs` (mistral.rs on the SafeTensors folder as is, GPU per its build), `llama-server` (GPU through llama.cpp: Vulkan, CUDA, Metal) and `hipfire` (an AMD HIP daemon, optional, any OS) generate the answers of `bench` and `pipeline`. The choice, the engine locations, `gpu_layers`, `batch_size` and the GGUF type are remembered in a user file (`%APPDATA%\weight-surgeon\config.toml`, else `~/.config/weight-surgeon/config.toml`) that every flag overrides.
+Parent command of the inference backends ([BACKENDS.md](BACKENDS.md)); it has no option of its own. Subcommands: `detect`, `show`, `install`. `native` (CPU, pure Rust), `mistralrs` (mistral.rs on the SafeTensors folder as is, GPU per its build), `llama-server` (GPU through llama.cpp: Vulkan, CUDA, Metal) and `hipfire` (an AMD HIP daemon, optional, any OS) generate the answers of `bench` and `pipeline`. The choice, the engine locations, `gpu_layers`, `batch_size` and the GGUF type are remembered in a user file (`%APPDATA%\weight-surgeon\config.toml`, else `~/.config/weight-surgeon/config.toml`) that every flag overrides.
 
 <a id="cmd-backend-detect"></a>
 ### `surgeon backend detect`
 
-Probes the machine: mistral.rs, `llama-server` and the devices of its `--list-devices`, the `hipfire` daemon; recommends the engine of the GPU (`hipfire` on AMD, `mistralrs` on NVIDIA or Apple Silicon), even when it is not ready yet (the reason says what is missing: see `surgeon doctor`), and `native` only on a machine without a GPU (`mistralrs` there when installed). This is the first-start probe of a GUI.
+Probes the machine: the GPUs (Intel ones too), mistral.rs, `llama-server` (`--llama-cpp-dir`, `$LLAMA_CPP_DIR`, the copy installed by `surgeon backend install llama-cpp`, then the `PATH`), the `hipfire` daemon. It recommends what `--backend auto` runs: the GPU's Rust engine when ready (`hipfire` on AMD, `mistralrs` on NVIDIA or Apple Silicon), else `llama-server` when found (the universal GPU engine), else the Rust engine anyway on AMD, NVIDIA and Apple (the run fails with its diagnosis, and the reason gives the install command). An Intel GPU gets `llama-server` when found, otherwise `native`; `native` also on a machine without a GPU (`mistralrs` there when installed). `WEIGHT_SURGEON_GPU` (`none`, `amd`, `nvidia`, `apple` or `intel`) forces the vendor. This is the first-start probe of a GUI.
 
 ```text
 surgeon backend detect [OPTIONS]
@@ -1164,10 +1164,34 @@ surgeon backend detect [OPTIONS]
 | --- | --- | --- |
 | `--save` | off | Write the recommendation as the user configuration (replaces the file). |
 
-`data`: `report` (`os`, `mistralrs`, `llama` with `server`, `dir`, `devices[]`, `hipfire`, `recommended`, `reason`) and `saved` (the file written, or null).
+`data`: `report` (`os`, `gpus`, `vendor` (`nvidia`, `amd`, `apple`, `intel` or `cpu`), `target`, `mistralrs`, `hipfire`, `llama_server` (path or null), `recommended`, `reason`) and `saved` (the file written, or null). The text report has a line `[BACKEND]  llama-server <path>`, or `not found (run ...)`.
 
 ```bash
 surgeon backend detect --save
+```
+
+<a id="cmd-backend-install"></a>
+### `surgeon backend install`
+
+Installs an engine. The only one is `llama-cpp`: the official llama.cpp build `b12774` (the build of the stable release v1.1.0), Vulkan, which gives `llama-server` to AMD, NVIDIA and Intel GPUs on Windows and Linux. Available for Windows and Linux on x86_64 and aarch64; on macOS it fails and suggests `--llama-cpp-dir` or `--backend mistralrs`. CLI only: the MCP server has no such tool, an agent never installs software.
+
+```text
+surgeon backend install [OPTIONS] <ENGINE>
+```
+
+| Option | Default | Role |
+| --- | --- | --- |
+| `<ENGINE>` | required | `llama-cpp`. |
+| `--mirror` | `https://github.com/ggml-org/llama.cpp/releases/download/b12774` | Base URL serving the same archive names over https. The pinned SHA-256 still applies. |
+| `--ca-cert` | system trust store | PEM file of extra root certificates (the private CA of a mirror). |
+
+The archive is downloaded over https (redirections followed) and its SHA-256, pinned in the code, is checked in memory before anything is written: a mismatch fails and writes nothing. It is then unpacked safely into a hidden staging folder, checked (`llama-server` present and executable) and renamed to `<data>/components/llama.cpp/b12774-vulkan/`, where `<data>` is `$WEIGHT_SURGEON_DATA_DIR`, else `%LOCALAPPDATA%\weight-surgeon` on Windows, else `$XDG_DATA_HOME/weight-surgeon` or `~/.local/share/weight-surgeon`. With `WEIGHT_SURGEON_NO_USER_CONFIG` set, the command needs `WEIGHT_SURGEON_DATA_DIR`. When the build is already there nothing is downloaded. It ends with `llama-server --list-devices`: the GPUs it sees are printed; none, or a failure to list them, is a warning, not an error.
+
+`data`: `engine`, `tag`, `archive`, `sha256`, `dir`, `server`, `downloaded` (false when already installed), `devices`. Error kinds: `invalid_input` (exit code 2: no build for this system, no data folder), `install_failed` (download, checksum or unpacking, exit code 3).
+
+```bash
+surgeon backend install llama-cpp
+surgeon backend install llama-cpp --mirror https://mirror.example.com/llama.cpp --ca-cert private-ca.pem
 ```
 
 <a id="cmd-backend-show"></a>

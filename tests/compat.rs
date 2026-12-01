@@ -160,6 +160,12 @@
 //!   eval`, `bench refusal`, `pipeline plan`, `pipeline run`). The server settings are not
 //!   MCP properties. Only the tool schema hash moved; no existing option, property or output
 //!   changed.
+//! - llama.cpp as the universal GPU engine: the subcommand `backend install` (`llama-cpp`,
+//!   `--mirror`, `--ca-cert`), nested under `backend` and so outside
+//!   [`ADDITIVE_SUBCOMMANDS`]. CLI only on purpose: an agent never installs software. The
+//!   rewrite added that subcommand (and its `help` mirror) to `cli_surface.json` and nothing
+//!   else; no tool schema, no output hash moved. `backend detect` and `doctor` (no reference
+//!   command) gained `llama_server` and `gpu`.
 //!
 //! Apart from that value, no entry changed or disappeared, and the only output hashes that moved are the two
 //! schemas, which list those properties; every extraction file is still byte for byte what

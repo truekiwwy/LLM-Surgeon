@@ -266,7 +266,7 @@ fn stream_child(
         .map_err(|e| match spawn_error(&program, e) {
             EvalError::BinaryNotFound { name, .. } => EvalError::BinaryNotFound {
                 name,
-                hint: llama_hint().into(),
+                hint: llama_hint(),
             },
             other => other,
         })?;
@@ -403,22 +403,24 @@ impl Utf8Decoder {
     }
 }
 
-fn llama_hint() -> &'static str {
-    crate::i18n::pick(
-        "install llama.cpp then pass --llama-cpp-dir <folder> or set the LLAMA_CPP_DIR variable",
-        "installez llama.cpp puis passez --llama-cpp-dir <dossier> ou définissez la variable \
-         LLAMA_CPP_DIR",
+fn llama_hint() -> String {
+    tr!(
+        "{}, or pass --llama-cpp-dir <folder> or set the LLAMA_CPP_DIR variable",
+        "{}, ou passez --llama-cpp-dir <dossier> ou définissez la variable LLAMA_CPP_DIR",
+        crate::backend::llama_cpp::install_hint()
     )
 }
 
-/// Looks in `hint_dir`, then `$LLAMA_CPP_DIR`, then `PATH`. Inside the two llama.cpp
-/// directories, `build/bin`, `build/bin/Release` and `build` are searched too.
+/// Looks in `hint_dir`, then `$LLAMA_CPP_DIR`, then the copy `surgeon backend install
+/// llama-cpp` installed, then `PATH`. Inside the llama.cpp directories, `build/bin`,
+/// `build/bin/Release` and `build` are searched too.
 pub fn locate_binary(name: &str, hint_dir: Option<&Path>) -> Result<PathBuf> {
     let mut dirs: Vec<PathBuf> = hint_dir.map(Path::to_path_buf).into_iter().collect();
     dirs.extend(std::env::var_os("LLAMA_CPP_DIR").map(PathBuf::from));
+    dirs.extend(crate::backend::llama_cpp::install_dir());
     find_binary(&[name], &dirs, std::env::var_os("PATH")).ok_or_else(|| EvalError::BinaryNotFound {
         name: name.to_owned(),
-        hint: llama_hint().into(),
+        hint: llama_hint(),
     })
 }
 

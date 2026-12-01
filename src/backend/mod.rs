@@ -10,14 +10,17 @@
 //! ```text
 //! flags > pipeline.json > user config.toml > default        (config::resolve)
 //! apply_user_config: fills the optional flags of the bench commands from the user file
-//! detect_hardware_and_backends: GPU vendor -> hipfire (AMD) | mistral.rs (NVIDIA, Apple)
-//!                               | native (no GPU); llama.cpp is never recommended
+//! detect_hardware_and_backends: GPU vendor -> its Rust engine when ready: hipfire (AMD),
+//!                               mistral.rs (NVIDIA, Apple) | else llama-server (Vulkan,
+//!                               every GPU) | native (no GPU)
 //! resolve_auto: `auto` (the default) -> the same engine, at the start of each run
+//! llama_cpp: `surgeon backend install llama-cpp`, the pinned Vulkan build of llama-server
 //! ```
 
 pub mod config;
 pub mod detect;
 pub mod hipfire;
+pub mod llama_cpp;
 pub mod mistralrs;
 pub mod openai;
 
@@ -32,17 +35,27 @@ use std::path::{Path, PathBuf};
 use crate::bench::score::Backend;
 use crate::cli::{BenchCommand, Commands, GenerationArgs, PipelineCommand};
 
-/// The engine `backend` stands for: `auto` is the GPU's engine ([`detect::gpu_engine`]), the
-/// CPU only on a machine without a GPU; any other backend is itself. `gguf`: the model is a
-/// GGUF file, which the native engine cannot read.
-pub fn resolve_auto(backend: Backend, gguf: bool) -> Backend {
-    match backend {
-        Backend::Auto => match detect::gpu_engine(detect::machine_vendor()) {
-            // No GPU: llama.cpp still runs a GGUF on the CPU, as before `auto`.
-            Backend::Native if gguf => Backend::Llama,
-            engine => engine,
-        },
-        other => other,
+/// The engine `backend` stands for: `auto` is [`detect::auto_engine`] on this machine, with
+/// the engines `engines` points to; any other backend is itself. `gguf`: the model is a GGUF
+/// file, which the native engine cannot read.
+pub fn resolve_auto(backend: Backend, gguf: bool, engines: &BackendConfig) -> Backend {
+    if backend != Backend::Auto {
+        return backend;
+    }
+    let vendor = detect::machine_vendor();
+    // Probed only with a GPU: a CPU machine runs no process and opens no socket here.
+    let engine = match vendor {
+        detect::Vendor::Cpu => Backend::Native,
+        _ => detect::auto_engine(
+            vendor,
+            detect::rust_ready(vendor, engines),
+            detect::llama_server(engines).is_some(),
+        ),
+    };
+    match engine {
+        // llama.cpp still runs a GGUF on the CPU, as before `auto`.
+        Backend::Native if gguf => Backend::Llama,
+        engine => engine,
     }
 }
 
@@ -83,7 +96,7 @@ pub fn describe(
 
 /// [`describe`] of a configuration, `auto` (the default) resolved on this machine.
 pub fn describe_config(config: &BackendConfig) -> String {
-    let backend = resolve_auto(config.backend.unwrap_or(Backend::Auto), false);
+    let backend = resolve_auto(config.backend.unwrap_or(Backend::Auto), false, config);
     if backend == Backend::OpenAi {
         return openai::describe(config, config.batch_size.unwrap_or(1));
     }

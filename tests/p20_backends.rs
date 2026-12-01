@@ -115,24 +115,23 @@ fn detect_recommends_a_rust_engine_and_bench_follows_a_llama_file() {
     assert_eq!(v["data"]["exists"], false);
     assert_eq!(v["data"]["effective"], "native-cpu");
 
-    // A llama.cpp build with a GPU is in reach: the probe neither looks for it nor picks it.
+    // A llama.cpp build in reach is reported, never recorded: a run finds it where the probe
+    // did. Without a GPU (WEIGHT_SURGEON_GPU=none here) it is not picked; the GPU order is
+    // in p22_llama_cpp.rs.
     let (code, v) = ws.run(&["backend", "detect"], true);
     assert_eq!(code, 0, "{v}");
     let report = &v["data"]["report"];
-    assert!(report.get("llama").is_none(), "{report}");
     assert!(
         report["gpus"].is_array() && report["vendor"].is_string(),
         "{report}"
     );
+    let server = report["llama_server"].as_str().unwrap_or_default();
+    assert!(server.contains("llama-server"), "{report}");
     let backend = report["recommended"]["backend"].as_str().unwrap();
-    assert!(
-        ["native", "mistralrs", "hipfire"].contains(&backend),
-        "{backend}"
-    );
+    assert!(["native", "mistralrs"].contains(&backend), "{backend}");
     assert_eq!(report["recommended"]["llama_cpp_dir"], Value::Null);
-    assert!(!v.to_string().contains("llama-server"), "{v}");
 
-    // llama-server stays a backend one names by hand.
+    // Named in the user file, llama-server runs from it.
     let llama = ws.path("llama").display().to_string().replace('\\', "/");
     let text = format!(
         "default_backend = \"llama-server\"\ngpu_layers = 99\nbatch_size = 1\nllama_cpp_dir = \"{llama}\"\ngguf_dtype = \"f16\"\n"

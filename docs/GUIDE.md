@@ -472,7 +472,7 @@ The Model Context Protocol (MCP) lets an AI assistant call external tools throug
 | `surgeon_inspect` | Layers and MLP matrices, optional statistics. |
 | `surgeon_apply` | Applies a patch in place (`dry_run` to check first); `gguf: true` for a quantized GGUF. |
 | `surgeon_restore` | Puts the model back byte for byte from the last checkpoint (the state before the last `surgeon_apply`), named backups or the origin model (`from_origin`, read in `--allow-read`); SHA-256 of every file before and after. The rollback after a regression measured by `surgeon_bench`. |
-| `surgeon_doctor` | Whether the machine is ready for a campaign: RAM and the largest model in f32 or bf16, cores, reference cache, hipfire daemon (a GPU at 0 MB means a restart). Read only. |
+| `surgeon_doctor` | Whether the machine is ready for a campaign: RAM and the largest model in f32 or bf16, cores, reference cache, hipfire daemon (a GPU at 0 MB means a restart), the GPU (vendor, engine `auto` runs, `llama-server` found and the GPUs it lists). Read only. |
 | `surgeon_compose` | One direction from several extracted vectors, orthogonal to the capability directions to preserve (modified Gram-Schmidt, f64), and the `project_out` patch that removes it with its recipe. Writes files, never a model. |
 | `surgeon_eval` | Loop and expectation checks, conditional GGUF export. |
 | `surgeon_extract` | Steering vector from a Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss layer, or from every layer of a sweep (`layers`). |
@@ -483,7 +483,7 @@ The Model Context Protocol (MCP) lets an AI assistant call external tools throug
 | `surgeon_lora` | `mode` `merge` (adapter folded in place) or `extract` (adapter written). |
 | `surgeon_pipeline` | Decision on a patch: `action` `plan`, `start` (background worker, returns a `job_id` at once), `status`, `cancel`, `report`, `promote_patch` ([PIPELINE.md](PIPELINE.md)). |
 | `surgeon_graph` | Residual-stream write/read graph with certified spectral bounds; bounded summary, or files with `out_dir`. |
-| `surgeon_backends` | GPUs and Rust inference engines of the machine (hipfire for AMD, mistralrs for NVIDIA and Apple Silicon, native only without a GPU), the user configuration and the recommended backend; read only. |
+| `surgeon_backends` | GPUs and inference engines of the machine (hipfire for AMD, mistralrs for NVIDIA and Apple Silicon, `llama-server` as the universal GPU engine, native without a GPU), the user configuration and the recommended backend; read only. |
 | `surgeon_files` | Working files of an agent without file tools: `list` and `read` in the allowed folders, read-only roots included, `write` of text files under `work/` only. |
 | `surgeon_checkpoint` | Instant snapshots of a working copy under `work/checkpoints/<id>/`: `action` `create` (hard links, a copy on another volume, SHA-256 manifest, label, metrics and parent), `list` (the tree and the real disk footprint, a shared file counted once) and `restore` (checkpoint verified, then an atomic folder swap). An apply copies a file shared with a checkpoint before writing it, so a checkpoint never changes; tools cannot write under the store. |
 | `surgeon_sweep` | Automatic Pareto sweep: every point of vectors x `layers` windows x `alphas` is applied to the working copy, measured (target success rate, drift against the start), kept as a checkpoint when it improves the front within `max_drift`, rolled back otherwise; returns the non-dominated points and leaves the copy on the best compromise. |
@@ -595,7 +595,7 @@ llama.cpp is optional and never bundled. It is used only by `eval`, `bench ppl`,
 | `bench eval` | `llama-completion`, else `llama-cli` |
 | `bench eval --backend llama-server` | `llama-server` |
 
-Search order: the folder given by `--llama-cpp-dir`, then the folder of the `LLAMA_CPP_DIR` environment variable (in both, the sub-folders `build/bin`, `build/bin/Release` and `build` are tried too), then the folders of `PATH`.
+Search order: the folder given by `--llama-cpp-dir`, then the folder of the `LLAMA_CPP_DIR` environment variable (in both, the sub-folders `build/bin`, `build/bin/Release` and `build` are tried too), then the copy installed by `surgeon backend install llama-cpp` (Vulkan `llama-server`, no manual download), then the folders of `PATH`.
 
 A SafeTensors folder given to a llama.cpp backend is converted to a temporary GGUF. With a `--llama-cpp-dir` that holds `convert_hf_to_gguf.py` that script does it (any supported architecture, Python required). Otherwise, for a Qwen2, Llama (2, 3, 3.1, 3.2), Mistral, Gemma, Gemma 2 or Phi-3 model, `surgeon` converts it itself in pure Rust (f16 matrices, f32 norms and biases, the vocabulary of `tokenizer.json`, the Q/K layout and rope tensors llama.cpp expects): no Python, so the prebuilt binaries-only releases work. What is refused, and why, is in [BACKENDS.md](BACKENDS.md).
 

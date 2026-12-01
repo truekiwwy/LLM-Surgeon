@@ -78,7 +78,7 @@ most often.
 | `surgeon_restore` | Puts a model back byte for byte from the backups of `surgeon_apply` or from the origin model (`from_origin`), SHA-256 before and after ([rollback](#rollback-surgeon_restore)) | destructive, idempotent |
 | `surgeon_checkpoint` | Instant checkpoints of a working copy under `work/checkpoints/`: `action` `create` (hard links, SHA-256 manifest, label, metrics, parent), `list` (tree, real disk footprint), `restore` (SHA-256 checked, atomic folder swap) ([details](#checkpoints-and-pareto-sweep-surgeon_checkpoint-surgeon_sweep)) | `list` reads; `create` writes under `work/checkpoints/`; `restore` destructive |
 | `surgeon_sweep` | Pareto sweep: grid of vectors x `layers` windows x `alphas` applied to the copy, target and drift measured, a checkpoint for each point that improves the front under `max_drift`, rollback otherwise; non-dominated front, copy left on the best trade-off ([details](#checkpoints-and-pareto-sweep-surgeon_checkpoint-surgeon_sweep)) | destructive |
-| `surgeon_doctor` | Is the machine ready: free RAM and largest model in f32 or bf16 (with `model`: its exact need and its native batch), cores and threads, `ref_bench` cache, hipfire daemon (URL, `/health`, `/metrics`, GPU memory read from its log; 0 MB in total = frozen daemon; `data.hipfire.gpu_device`: `index`, `arch`, `vram_gb`, `hip` from the line `GPU dev 0: gfx1100 (17.1 GB VRAM, HIP 7.2)`); `data.ready` | read-only, idempotent |
+| `surgeon_doctor` | Is the machine ready: free RAM and largest model in f32 or bf16 (with `model`: its exact need and its native batch), cores and threads, `ref_bench` cache, hipfire daemon (URL, `/health`, `/metrics`, GPU memory read from its log; 0 MB in total = frozen daemon; `data.hipfire.gpu_device`: `index`, `arch`, `vram_gb`, `hip` from the line `GPU dev 0: gfx1100 (17.1 GB VRAM, HIP 7.2)`), GPU (`data.gpu`: `vendor`, `engine` that `auto` runs, `rust_ready`, `llama_server` path or null, `llama_devices` or null; the install command `surgeon backend install llama-cpp` when a GPU has no ready engine, `ready` false for AMD, NVIDIA or Apple); `data.ready` | read-only, idempotent |
 | `surgeon_compose` | A direction made of extracted vectors (`ablate`, weights `path:alpha`), orthogonal to the preserved directions (`keep`, modified Gram-Schmidt in f64), or merged by TIES (`mode` `ties`, `density`) or DARE (`mode` `dare`, `drop_rate`, `seed`), and the `project_out` patch that removes it with its recipe (`composition`); named refusal of a null, non-finite, different-dimension or nearly collinear vector (`collinear_vectors`); the composed direction is renormalized in f64 after the orthogonal projection and the TIES or DARE merge (‖d‖₂ = 1 to within 1e-12, so `I - alpha·d·dᵀ` is an exact projector at alpha = 1), and a direction of norm at most 1e-12 is an error; the written file contains `direction`, `a` and `b` unit and equal, the norm before normalization being in the `raw_norm` metadata, `composition.result_norm` equal to ‖d‖₂ before normalization | writes files, idempotent |
 | `surgeon_files` | Working files of an agent: `list`, `read` in the allowed folders, `write` of text files under `work/` ([details](#working-files-surgeon_files)) | writes under `work/` only |
 | `surgeon_workspace` | Studio project for an agent outside the interface: `action` `init` writes `project.surgeon.json` (origin: canonical path, SHA-256, size) and creates `runs/`, `artifacts/`, `copies/`, `chat/`; the model is only read, an existing manifest is replaced only with `force` ([details](#studio-project-surgeon_workspace)). Also `record_finding` logs findings into the Studio project, `show_in_3d` opens a tensor or graph in the 3D view, and `update_plan` updates the Studio plan. | writes the manifest, non-destructive, idempotent |
@@ -127,7 +127,7 @@ no free argument to llama.cpp, no `--allow-*` option of the pipeline).
 | `backend detect`, `backend show` | `surgeon_backends` |
 
 Deliberate exception: `backend detect --save` stays on the command line, because an agent never
-rewrites the operator's configuration. `tui`, `schema`, `mcp`, `plugins` and `arch`
+rewrites the operator's configuration, and `backend install` (installing software is the operator's act: an agent never does it). `tui`, `schema`, `mcp`, `plugins` and `arch`
 serve the operator and have no tool (`surgeon_inspect` reports the detected
 architecture in `data.arch`). Conversely, `surgeon_causal_trace`, `surgeon_checkpoint` and
 `surgeon_sweep` have no command: they serve only agents and the Studio.
@@ -294,9 +294,10 @@ serves its own quantized cache and does not read the given model: with `hipfire_
 (default), any SafeTensors folder measured on hipfire, the original included, is served under the alias
 `ws-<folder>-<sha8>` of its weights on disk. A working copy without a valid alias is refused
 with `off`, and a `.gguf` copy always is (`invalid_input`); the agent does not lift this rule
-(no `--allow-stale-hipfire`). The backend is `auto` when the call names none: hipfire on
-an AMD GPU, mistralrs on NVIDIA or Apple Silicon, `native` without a GPU. If the GPU engine does not
-start, the call fails (diagnosis: `surgeon_doctor`): never a silent fallback to the CPU. An agent leaves `backend` empty and does not pass `native`
+(no `--allow-stale-hipfire`). The backend is `auto` when the call names none: the GPU's Rust engine when
+ready (hipfire on AMD, mistralrs on NVIDIA or Apple Silicon), else `llama-server` when one is found,
+else the Rust engine anyway; `native` without a GPU or on an Intel GPU with no `llama-server`. If no GPU engine
+starts, the call fails (diagnosis: `surgeon_doctor`): never a silent fallback to the CPU. An agent leaves `backend` empty and does not pass `native`
 on a machine equipped with a GPU. See the
 "Sampling, batching and backends" section of the README.
 

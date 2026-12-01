@@ -5,6 +5,9 @@
 //!   slow fallback (the RAM rule of `extract::dtype_decision`), and with `--model` that
 //!   model's exact need and the dtype it gets;
 //! - CPU: physical cores, the threads and (with `--model`) the batch of native generation;
+//! - GPU: the vendor, the engine `--backend auto` runs on it, the llama-server found and
+//!   the GPUs it sees (Vulkan); a GPU without a ready engine gets the command that installs
+//!   the universal one (`surgeon backend install llama-cpp`);
 //! - reference cache (`ref_bench`): directory, entries, size, unreadable and obsolete ones,
 //!   purged by `--clean-cache` (CLI only);
 //! - hipfire: when configured or answering, its URL, `/health`, `/metrics`, and from the
@@ -20,8 +23,10 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::app::{CoreResult, Outcome};
+use crate::backend::detect::{self, Vendor};
 use crate::backend::{hipfire, BackendConfig};
 use crate::bench::ref_cache;
+use crate::bench::score::Backend;
 use crate::hardware::{BudgetPolicy, HardwareProbe};
 
 /// How long a hipfire endpoint has to answer.
@@ -122,6 +127,21 @@ pub struct GpuDevice {
     pub hip: String,
 }
 
+/// The GPU and the engine `--backend auto` runs on it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GpuReport {
+    pub vendor: Vendor,
+    /// What `--backend auto` runs on this machine.
+    pub engine: Backend,
+    /// The GPU's Rust engine (hipfire, mistral.rs) can run now.
+    pub rust_ready: bool,
+    /// The llama-server a run would use: the installed copy, `llama_cpp_dir`,
+    /// `LLAMA_CPP_DIR` or the PATH (not looked for without a GPU).
+    pub llama_server: Option<PathBuf>,
+    /// The GPUs it sees (`Vulkan0`...), when it could be asked.
+    pub llama_devices: Option<Vec<crate::backend::GpuDevice>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct HipfireReport {
     pub url: String,
@@ -153,6 +173,7 @@ pub struct DoctorReport {
     pub memory: MemoryReport,
     pub cpu: CpuReport,
     pub cache: CacheReport,
+    pub gpu: GpuReport,
     /// null: hipfire neither configured nor answering.
     pub hipfire: Option<HipfireReport>,
 }
@@ -610,6 +631,105 @@ fn hipfire_check(
     Some((report, check))
 }
 
+fn gpu(user: &BackendConfig) -> (GpuReport, Check) {
+    let vendor = detect::machine_vendor();
+    let rust_ready = detect::rust_ready(vendor, user);
+    let llama_server = match vendor {
+        Vendor::Cpu => None,
+        _ => detect::llama_server(user),
+    };
+    let devices = llama_server.as_deref().map(detect::list_devices);
+    let report = GpuReport {
+        vendor,
+        engine: detect::auto_engine(vendor, rust_ready, llama_server.is_some()),
+        rust_ready,
+        llama_server,
+        llama_devices: devices.clone().and_then(Result::ok),
+    };
+    let check = gpu_check(&report, devices.and_then(Result::err));
+    (report, check)
+}
+
+/// `list_error`: why llama-server could not list its GPUs.
+fn gpu_check(gpu: &GpuReport, list_error: Option<String>) -> Check {
+    let vendor = gpu.vendor;
+    let install = crate::backend::llama_cpp::install_hint();
+    let (level, message) = match (gpu.engine, &gpu.llama_server, &gpu.llama_devices) {
+        _ if vendor == Vendor::Cpu => (
+            Level::Ok,
+            crate::i18n::pick(
+                "no GPU: native engine (CPU, Rust)",
+                "aucun GPU : moteur natif (CPU, Rust)",
+            )
+            .to_owned(),
+        ),
+        (Backend::LlamaServer, Some(server), Some(devices)) if !devices.is_empty() => {
+            let names: Vec<String> = devices
+                .iter()
+                .map(|d| format!("{} ({})", d.name, d.id))
+                .collect();
+            (
+                Level::Ok,
+                tr!(
+                    "{vendor:?} GPU: llama-server ({}) on {}",
+                    "GPU {vendor:?} : llama-server ({}) sur {}",
+                    server.display(),
+                    names.join(", ")
+                ),
+            )
+        }
+        (Backend::LlamaServer, Some(server), Some(_)) => (
+            Level::Warn,
+            tr!(
+                "llama-server ({}) sees no GPU: install or update the GPU driver and its \
+                 Vulkan loader",
+                "llama-server ({}) ne voit aucun GPU : installez ou mettez à jour le pilote du \
+                 GPU et son chargeur Vulkan",
+                server.display()
+            ),
+        ),
+        (Backend::LlamaServer, Some(server), None) => (
+            Level::Warn,
+            tr!(
+                "llama-server ({}) cannot list its GPUs: {}",
+                "llama-server ({}) ne peut pas lister ses GPU : {}",
+                server.display(),
+                list_error.unwrap_or_default()
+            ),
+        ),
+        (Backend::Native, ..) => (
+            Level::Warn,
+            tr!(
+                "{vendor:?} GPU without a GPU engine: the measures run on the CPU; {install}",
+                "GPU {vendor:?} sans moteur GPU : les mesures tournent sur le CPU ; {install}"
+            ),
+        ),
+        (engine, ..) if gpu.rust_ready => (
+            Level::Ok,
+            tr!(
+                "{vendor:?} GPU: {} ready",
+                "GPU {vendor:?} : {} prêt",
+                engine.label()
+            ),
+        ),
+        (engine, ..) => (
+            Level::Fail,
+            tr!(
+                "{vendor:?} GPU without a ready engine: {} is not ready and no llama-server was \
+                 found; {install}",
+                "GPU {vendor:?} sans moteur prêt : {} n'est pas prêt et aucun llama-server \
+                 n'a été trouvé ; {install}",
+                engine.label()
+            ),
+        ),
+    };
+    Check {
+        name: "gpu",
+        level,
+        message,
+    }
+}
+
 fn empty_hipfire(url: String, configured: bool) -> HipfireReport {
     HipfireReport {
         url,
@@ -630,8 +750,9 @@ pub fn run(req: &DoctorRequest, probe: &dyn HardwareProbe, user: &BackendConfig)
     let (cpu, cpu_check) = cpu(memory.model.as_ref());
     let dir = req.cache_dir.clone().or_else(ref_cache::default_dir);
     let (cache, cache_check) = cache(dir, req.clean_cache);
+    let (gpu, gpu_check) = gpu(user);
     let hipfire = hipfire_check(req, user, wsl_output);
-    let mut checks = vec![memory_check, cpu_check, cache_check];
+    let mut checks = vec![memory_check, cpu_check, cache_check, gpu_check];
     let hipfire = hipfire.map(|(report, check)| {
         checks.push(check);
         report
@@ -642,6 +763,7 @@ pub fn run(req: &DoctorRequest, probe: &dyn HardwareProbe, user: &BackendConfig)
         memory,
         cpu,
         cache,
+        gpu,
         hipfire,
     }
 }
@@ -658,6 +780,7 @@ pub fn core_doctor(
         "memory" => "RAM",
         "cpu" => "CPU",
         "cache" => "CACHE",
+        "gpu" => "GPU",
         _ => "HIPFIRE",
     };
     let mark = |level: Level| match level {
@@ -732,6 +855,71 @@ mod tests {
         // A model that does not exist is a failed check, not a crash.
         let (_, check) = memory(&Ram(free), Some(Path::new("/nowhere/model")));
         assert_eq!(check.level, Level::Fail);
+    }
+
+    #[test]
+    fn a_gpu_without_a_ready_engine_is_told_how_to_install_one() {
+        let device = crate::backend::GpuDevice {
+            id: "Vulkan0".into(),
+            name: "Intel(R) Arc(TM) A770".into(),
+            vram_mib: Some(16_000),
+        };
+        let gpu = |vendor, engine, rust_ready, server: Option<&str>, devices| GpuReport {
+            vendor,
+            engine,
+            rust_ready,
+            llama_server: server.map(PathBuf::from),
+            llama_devices: devices,
+        };
+        let install = crate::backend::llama_cpp::install_hint();
+        let level = |report: &GpuReport, error: Option<&str>| {
+            let check = gpu_check(report, error.map(String::from));
+            assert_eq!(check.name, "gpu");
+            (check.level, check.message)
+        };
+        let cpu = gpu(Vendor::Cpu, Backend::Native, false, None, None);
+        assert_eq!(level(&cpu, None).0, Level::Ok);
+        // Nothing to run the GPU with: the bench would fail (AMD, NVIDIA) or use the CPU.
+        let (l, why) = level(&gpu(Vendor::Amd, Backend::Hipfire, false, None, None), None);
+        assert_eq!(l, Level::Fail);
+        assert!(why.contains("hipfire") && why.contains(&install), "{why}");
+        let (l, why) = level(
+            &gpu(Vendor::Intel, Backend::Native, false, None, None),
+            None,
+        );
+        assert_eq!(l, Level::Warn);
+        assert!(why.contains(&install), "{why}");
+        let ready = gpu(Vendor::Nvidia, Backend::MistralRs, true, None, None);
+        assert_eq!(level(&ready, None).0, Level::Ok);
+        // llama-server found: ok when it sees a GPU, a warning naming the driver otherwise.
+        let server = Some("/opt/llama/llama-server");
+        let seen = gpu(
+            Vendor::Intel,
+            Backend::LlamaServer,
+            false,
+            server,
+            Some(vec![device]),
+        );
+        let (l, why) = level(&seen, None);
+        assert_eq!(l, Level::Ok);
+        assert!(
+            why.contains("A770 (Vulkan0)") && !why.contains(&install),
+            "{why}"
+        );
+        let blind = gpu(
+            Vendor::Amd,
+            Backend::LlamaServer,
+            false,
+            server,
+            Some(vec![]),
+        );
+        let (l, why) = level(&blind, None);
+        assert_eq!(l, Level::Warn);
+        assert!(why.contains("Vulkan loader"), "{why}");
+        let broken = gpu(Vendor::Amd, Backend::LlamaServer, false, server, None);
+        let (l, why) = level(&broken, Some("exec format error"));
+        assert_eq!(l, Level::Warn);
+        assert!(why.contains("exec format error"), "{why}");
     }
 
     #[test]

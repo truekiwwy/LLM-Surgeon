@@ -63,6 +63,7 @@ pub fn resolve_backend(config: &mut PipelineConfig, flags: BackendConfig) -> Res
     effective.backend = Some(crate::backend::resolve_auto(
         effective.backend.unwrap_or(Backend::Auto),
         false,
+        &effective,
     ));
     match effective.backend {
         Some(Backend::Llama | Backend::LlamaCompletion) => {

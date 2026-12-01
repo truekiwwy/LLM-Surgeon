@@ -181,6 +181,26 @@ pub enum BackendCommand {
     },
     /// The user configuration file, and the settings it gives.
     Show,
+    /// Download and install an engine: the pinned official build, checked against its
+    /// SHA-256 before anything is unpacked (CLI only: an agent never installs software).
+    Install {
+        /// The engine: llama-cpp (llama-server with Vulkan, the universal GPU engine).
+        engine: InstallEngine,
+        /// A mirror serving the same archive names over https; the pinned SHA-256 still
+        /// applies.
+        #[arg(long, value_name = "URL")]
+        mirror: Option<String>,
+        /// PEM file of extra root certificates (a mirror behind a private CA).
+        #[arg(long, value_name = "PEM")]
+        ca_cert: Option<PathBuf>,
+    },
+}
+
+/// The engines `surgeon backend install` knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum InstallEngine {
+    /// llama.cpp's llama-server, Vulkan build (AMD, NVIDIA and Intel GPUs).
+    LlamaCpp,
 }
 
 /// `surgeon pipeline`: the atomic decision on a patch (`src/pipeline`, docs/PIPELINE.md).

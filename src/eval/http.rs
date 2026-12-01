@@ -217,6 +217,8 @@ pub struct Body {
     left: Option<usize>,
     chunked: bool,
     done: bool,
+    /// The `Location` header of a redirection.
+    pub location: Option<String>,
 }
 
 impl Body {
@@ -369,7 +371,8 @@ pub fn send(
         }
     };
     let mut head = format!(
-        "{method} {}{path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n",
+        "{method} {}{path} HTTP/1.1\r\nHost: {}\r\nUser-Agent: weight-surgeon\r\nConnection: \
+         close\r\n",
         endpoint.base,
         endpoint.authority()
     );
@@ -406,7 +409,7 @@ pub fn send(
                 status_line.trim()
             ))
         })?;
-    let (mut length, mut chunked) = (None, false);
+    let (mut length, mut chunked, mut location) = (None, false, None);
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).map_err(io)? == 0 {
@@ -435,6 +438,7 @@ pub fn send(
                 })?)
             }
             "transfer-encoding" => chunked = value.to_ascii_lowercase().contains("chunked"),
+            "location" => location = Some(value.trim().to_owned()),
             _ => {}
         }
     }
@@ -446,6 +450,7 @@ pub fn send(
         },
         chunked,
         done: !chunked && length == Some(0),
+        location,
     };
     if status >= 400 {
         let text = body.text().unwrap_or_default();
