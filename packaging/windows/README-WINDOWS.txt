@@ -7,7 +7,7 @@ surgeon-gui.exe   L'application (accueil, assistant de premier lancement, studio
 surgeon.exe       Le même moteur en ligne de commande (surgeon --help).
 
 Premier lancement : double-clic sur surgeon-gui.exe. L'assistant vérifie votre machine et
-propose d'installer llama.cpp (GPU Vulkan ou CPU). Rien n'est téléchargé sans votre accord.
+choisit le moteur d'inférence adapté à votre GPU (mistral.rs ou hipfire). Rien n'est téléchargé sans votre accord.
 
 Windows SmartScreen : tant que l'exécutable n'est pas signé, Windows peut afficher
 « Windows a protégé votre PC ». Cliquez sur « Informations complémentaires » puis
@@ -28,8 +28,8 @@ EN
 surgeon-gui.exe   The app (home, first-run wizard, studio, 3D graph).
 surgeon.exe       The same engine on the command line (surgeon --help).
 
-First run: double-click surgeon-gui.exe. The wizard checks your machine and offers to install
-llama.cpp (Vulkan GPU or CPU). Nothing is downloaded without your consent.
+First run: double-click surgeon-gui.exe. The wizard checks your machine and picks the inference
+engine that suits your GPU (mistral.rs or hipfire). Nothing is downloaded without your consent.
 
 Windows SmartScreen: while the executable is unsigned, Windows may show "Windows protected
 your PC". Click "More info" then "Run anyway", after comparing the file's SHA-256 with

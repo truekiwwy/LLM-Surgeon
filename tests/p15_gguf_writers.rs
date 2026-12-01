@@ -513,7 +513,7 @@ const COMBOS: [Types; 4] = [
         down: Q5_K,
         output: true,
     },
-    // hidden 96 is not a multiple of 256: llama.cpp falls back to 32-element blocks.
+    // hidden 96 is not a multiple of 256: the k-quants fall back to 32-element blocks.
     Types {
         hidden: 96,
         embd: Q8_0,

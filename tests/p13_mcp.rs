@@ -10,7 +10,6 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use weight_surgeon::app::{self, AppDeps, ProgressEvent, ProgressSink};
 use weight_surgeon::cli::SchemaKind;
-use weight_surgeon::eval::{CommandOutput, CommandRunner, EvalError};
 use weight_surgeon::hardware::{GpuInfo, HardwareProbe, MemoryInfo};
 use weight_surgeon::lora::cli_args::{LoraArgs, LoraCommand, LoraMergeArgs};
 use weight_surgeon::mcp::{self, McpConfig};
@@ -32,24 +31,10 @@ impl HardwareProbe for FakeProbe {
     }
 }
 
-struct NoRunner;
-
-impl CommandRunner for NoRunner {
-    fn run(
-        &self,
-        _: &Path,
-        _: &[String],
-        _: Option<&Path>,
-    ) -> weight_surgeon::eval::Result<CommandOutput> {
-        Err(EvalError::Generator("unused".into()))
-    }
-}
-
 fn deps() -> AppDeps {
     AppDeps {
         probe: Box::new(FakeProbe),
-        runner: Box::new(NoRunner),
-        generator_factory: Box::new(|_, _| Err(EvalError::Generator("unused".into()))),
+        generator_factory: None,
         interrupted: Arc::new(AtomicBool::new(false)),
         ui: weight_surgeon::ui::UiConfig {
             out: weight_surgeon::ui::ColorMode::Plain,

@@ -1,4 +1,4 @@
-//! P17: reproducible sampling, batched native decoding, the llama-server backend.
+//! P17: reproducible sampling and batched native decoding.
 //!
 //! The batched decoder runs the projections and the MLP on `[B, hidden]` and attention per
 //! sequence on its own cache: on the mini-model its logits are compared to the sequential

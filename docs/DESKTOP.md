@@ -46,7 +46,7 @@ Diagnostics > Repair).
    Apple Silicon or a plain CPU, **hipfire** for an AMD GPU. Until the engine is there, the
    built-in native engine (CPU, Rust) runs, and an AMD machine runs mistral.rs while its
    hipfire daemon is not up. The choice follows the machine at every start until a backend
-   is saved by hand in *Configurer…*; a file that still names `llama-server` is taken over.
+   is saved by hand in *Configurer…*.
    - **hipfire** runs as a daemon on `127.0.0.1:11435` (Linux with ROCm; on Windows natively or
      in WSL2). When a `hipfire` binary is found (`hipfire_bin`, the app's folder, the `PATH`) and
      nothing answers, the app starts the daemon at launch and stops it, GPU process included, when
@@ -170,7 +170,7 @@ which applies when cargo runs from that folder); `surgeon-gui` is built with the
 
 - [ ] Fresh Windows user: double-click the installer: no UAC prompt; shortcuts exist.
 - [ ] First launch: home screen, wizard opens; language switch changes the text.
-- [ ] System step shows the real GPU, VRAM and Vulkan state.
+- [ ] System step shows the real GPU and VRAM.
 - [ ] Engine step: *Find the release* shows URL, size and hash; the download button stays
       disabled until the box is ticked; progress moves; **Cancel** works; rerun resumes.
 - [ ] After install: Settings > Engine shows mistral.rs OK; `surgeon backend show` names the backend the machine called for.

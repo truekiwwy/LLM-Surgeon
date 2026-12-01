@@ -59,7 +59,7 @@ A new session starts from a form, in one of two kinds:
 Either way every tool call becomes a job of the project, every write is an approval card
 computed by the code, and every figure the agent claims is checked against the ledger
 (Measured / Inferred / Unknown). Providers: Anthropic, OpenAI, any OpenAI-compatible endpoint
-(OpenRouter, Ollama, LM Studio, `llama-server`), the Claude Code and Codex CLIs as signed in
+(OpenRouter, Ollama, LM Studio), the Claude Code and Codex CLIs as signed in
 by the user. Threat model and details: [docs/AGENTS.md](../../docs/AGENTS.md).
 
 ## 3D graph

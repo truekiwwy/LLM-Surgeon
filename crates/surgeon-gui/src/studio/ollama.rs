@@ -61,7 +61,7 @@ pub struct Export {
     pub command: String,
 }
 
-/// The newest `.gguf` under the project (an `export_gguf` of `surgeon_eval`, or the working
+/// The newest `.gguf` under the project (a quantized export of the Results pane, or the working
 /// copy of a GGUF model), else `copy` when it is a SafeTensors model folder.
 pub fn find_artifact(project: &Path, copy: Option<&Path>) -> Option<Artifact> {
     let mut found = Vec::new();

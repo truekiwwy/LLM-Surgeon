@@ -5,9 +5,15 @@ use rayon::prelude::*;
 
 use super::error::{BenchError, Result};
 use super::native::NativeGenerator;
-use super::ppl_parse::PplEstimate;
 use super::Neumaier;
 use crate::extract::tokenize;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PplEstimate {
+    pub ppl: f64,
+    /// Standard error of the perplexity, from the spread of the token losses.
+    pub err: Option<f64>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {

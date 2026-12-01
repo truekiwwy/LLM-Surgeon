@@ -122,7 +122,7 @@ impl Drop for PipelineJobs {
         while matches!(r.child.try_wait(), Ok(None)) && started.elapsed() < GRACE {
             std::thread::sleep(Duration::from_millis(50));
         }
-        // With its inference server, if it started one (llama-server, mistral.rs).
+        // With its inference server, if it started one (mistral.rs).
         let _ = crate::process::kill_tree(&mut r.child);
     }
 }

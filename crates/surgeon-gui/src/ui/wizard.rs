@@ -1,7 +1,7 @@
 //! The first-run wizard, a page over the whole body of the window in four steps: welcome
 //! (language, the kind of the first agent session, local only), AI providers and agents (what
 //! the scan found),
-//! workspace (the one thing the work needs) and optional components (llama.cpp, the sample
+//! workspace (the one thing the work needs) and optional components (mistral.rs, the sample
 //! model). Every confirmed choice is saved at once; closing the app midway reopens it at the
 //! first step with those choices. Opened from the settings on one step, it is that panel
 //! alone.

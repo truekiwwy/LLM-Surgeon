@@ -1,5 +1,5 @@
 //! HTTP for the providers: an endpoint the user configured, HTTPS (plain HTTP only to this
-//! machine: Ollama, LM Studio, `llama-server`), the same `ureq` client and TLS stack as
+//! machine: Ollama, LM Studio), the same `ureq` client and TLS stack as
 //! `net.rs`, and no header ever logged or put in an error message (keys travel in headers).
 
 use std::io::{BufReader, Read};

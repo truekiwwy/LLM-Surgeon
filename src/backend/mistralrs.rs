@@ -22,7 +22,7 @@ use crate::eval::server::ServerOptions;
 use crate::eval::server::{capture, listed, resolve_flags, Dialect, Launch, ServerGenerator};
 use crate::eval::{find_binary, EvalError};
 
-/// A folder holding the mistral.rs binary, like `LLAMA_CPP_DIR` for llama.cpp.
+/// A folder holding the mistral.rs binary.
 pub const DIR_ENV: &str = "MISTRALRS_DIR";
 /// The legacy server first: `mistralrs` is also the name of its interactive CLI.
 const NAMES: [&str; 2] = ["mistralrs-server", "mistralrs"];
@@ -42,17 +42,17 @@ pub fn locate(config: &BackendConfig) -> Option<PathBuf> {
 pub fn not_found(config: &BackendConfig) -> String {
     match &config.mistralrs_bin {
         Some(bin) => tr!(
-            "mistralrs_bin \"{}\": file not found. Otherwise: --backend llama-server or native.",
-            "mistralrs_bin « {} » : fichier introuvable. Sinon : --backend llama-server ou native.",
+            "mistralrs_bin \"{}\": file not found. Otherwise: --backend openai or native.",
+            "mistralrs_bin « {} » : fichier introuvable. Sinon : --backend openai ou native.",
             bin.display()
         ),
         None => tr!(
             "mistral.rs not found: give --mistralrs-bin or --mistralrs-dir (mistralrs_bin / \
              mistralrs_dir in the configuration, or ${DIR_ENV}) or put mistralrs-server in the \
-             PATH. Otherwise: --backend llama-server or native.",
+             PATH. Otherwise: --backend openai or native.",
             "mistral.rs introuvable : donnez --mistralrs-bin ou --mistralrs-dir (mistralrs_bin \
              / mistralrs_dir dans la configuration, ou ${DIR_ENV}) ou mettez mistralrs-server \
-             dans le PATH. Sinon : --backend llama-server ou native."
+             dans le PATH. Sinon : --backend openai ou native."
         ),
     }
 }
@@ -110,7 +110,7 @@ pub fn start(
             _ => model.file_name().unwrap_or_default().into(),
         }
     };
-    let mut command = |port: u16, _api_key: &str| {
+    let mut command = |port: u16| {
         let mut cmd = crate::process::command(binary);
         for (name, flag) in &before {
             cmd.arg(flag).arg(value(name, port));

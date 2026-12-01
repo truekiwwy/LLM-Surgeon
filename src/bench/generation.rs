@@ -14,7 +14,7 @@ use serde::Serialize;
 use super::error::{BenchError, Result};
 use super::score::SEED;
 use crate::eval::sampling::{SamplingParams, Xoshiro256pp};
-use crate::eval::{Decoding, GenJob, WeightType};
+use crate::eval::{Decoding, GenJob};
 
 /// Most sequences the native backend decodes together when `--batch-size` is not given. On
 /// an i5-12400F (6 cores, 12 threads), Qwen2.5-0.5B in f32, 18 prompts of 40 tokens took
@@ -53,21 +53,12 @@ pub const MAX_JOBS: usize = 64;
 pub struct GenOptions {
     pub sampling: SamplingParams,
     pub samples: usize,
-    /// Native backend: sequences decoded together; llama-server: concurrent requests.
+    /// Native backend: sequences decoded together; GPU servers: concurrent requests.
     pub batch_size: usize,
     /// Native backend: batches decoded in parallel (one rayon pool for all).
     pub jobs: usize,
-    /// Native backend: threads of that pool (`None`: RAYON_NUM_THREADS, else every core);
-    /// llama-server: its `-t`.
+    /// Native backend: threads of that pool (`None`: RAYON_NUM_THREADS, else every core).
     pub threads: Option<usize>,
-    /// llama-server: `-ngl`.
-    pub gpu_layers: Option<u32>,
-    /// llama-server: `-c`.
-    pub ctx_size: Option<u32>,
-    /// Matrix type of the temporary GGUF a llama backend converts a SafeTensors model to.
-    pub gguf_dtype: WeightType,
-    /// The GPU API of the llama-server (`Vulkan`...), only to label the report.
-    pub gpu_api: Option<&'static str>,
     /// hipfire: measure a working copy all the same (`--allow-stale-hipfire`, CLI only).
     pub allow_stale_hipfire: bool,
     /// No `--batch-size` given: the native backend picks its batch and threads
@@ -83,10 +74,6 @@ impl Default for GenOptions {
             batch_size: 1,
             jobs: 1,
             threads: None,
-            gpu_layers: None,
-            ctx_size: None,
-            gguf_dtype: WeightType::default(),
-            gpu_api: None,
             allow_stale_hipfire: false,
             batch_auto: true,
         }
@@ -134,13 +121,10 @@ impl GenOptions {
         Ok(())
     }
 
-    /// The llama-server options: one slot per concurrent request.
+    /// The server options: one slot per concurrent request.
     pub fn server(&self) -> crate::eval::server::ServerOptions {
         crate::eval::server::ServerOptions {
-            gpu_layers: self.gpu_layers,
-            ctx_size: self.ctx_size,
             slots: self.batch_size,
-            threads: self.threads,
             ..Default::default()
         }
     }
@@ -186,9 +170,11 @@ impl GenOptions {
             "sampling": self.sampling,
             "samples": self.samples,
             "batch_size": (!native).then_some(self.batch_size),
-            "gpu_layers": self.gpu_layers,
-            "ctx_size": self.ctx_size,
-            "gguf_dtype": format!("{:?}", self.gguf_dtype),
+            // Constants of the removed llama.cpp knobs: the baselines cached before keep
+            // their key.
+            "gpu_layers": null,
+            "ctx_size": null,
+            "gguf_dtype": "F16",
         })
     }
 
@@ -298,9 +284,9 @@ pub fn sampled_score(hits: &[Vec<bool>]) -> SampledScore {
 /// historical one (greedy, one sample, no batching, default backend).
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct GenerationReport {
-    /// native, llama, llama-completion, llama-server, mistralrs ou hipfire.
+    /// native, mistralrs, hipfire ou openai.
     pub backend: String,
-    /// Le backend réel : `native-cpu`, `llama-server (Vulkan, ngl=99, batch=6)`...
+    /// Le backend réel : `native-cpu`, `mistralrs (batch=6)`...
     pub backend_detail: String,
     pub sampling: SamplingParams,
     pub samples: usize,
@@ -343,12 +329,7 @@ impl GenOptions {
         };
         GenerationReport {
             backend: backend.to_owned(),
-            backend_detail: crate::backend::describe(
-                backend,
-                self.gpu_api,
-                self.gpu_layers,
-                self.batch_size,
-            ),
+            backend_detail: crate::backend::describe(backend, self.batch_size),
             sampling: self.sampling,
             samples: self.samples,
             batch_size: self.batch_size,

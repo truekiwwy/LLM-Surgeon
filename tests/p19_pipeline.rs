@@ -162,7 +162,6 @@ impl Ws {
             .env("NO_COLOR", "1")
             // The reference cache of the workspace, never the user's.
             .env("WEIGHT_SURGEON_CACHE_DIR", self.path("cache"))
-            .env_remove("LLAMA_CPP_DIR")
             .env_remove("MISTRALRS_DIR");
         cmd
     }
@@ -305,10 +304,7 @@ fn a_full_decision_selects_on_dev_confirms_on_test_and_never_touches_the_model()
     }
     assert!(ws.path("job/private/cand0_test_safety.json").is_file());
     assert!(!ws.path("job/work").exists(), "working copy removed");
-    assert_eq!(
-        report["manifest"]["llama_cpp"],
-        "not used (native backend, greedy decoding)"
-    );
+    assert!(report["manifest"].get("llama_cpp").is_none());
     assert_eq!(ws.read("test_access.json").as_array().unwrap().len(), 1);
 
     let (code, promoted) = ws.surgeon(&["pipeline", "promote", "--job-dir", "job"]);
@@ -1097,37 +1093,17 @@ fn a_cancellation_that_lands_during_apply_is_a_cancellation_not_a_failure() {
     assert!(!ws.path("job/work").exists(), "working copy removed");
 }
 
-/// The binary pillars generate through the configured backend (here a fake llama-server
-/// standing for a GPU llama.cpp), the drift pillars stay native, and the job records which.
+/// The binary pillars generate through the configured backend (here a fake mistral.rs
+/// standing for a GPU engine), the drift pillars stay native, and the job records which.
 #[test]
 fn the_binary_pillars_run_on_the_configured_backend_and_the_job_is_bound_to_it() {
     let ws = Ws::new(12);
-    std::fs::create_dir(ws.path("llama")).unwrap();
-    std::fs::copy(
-        support::fake_server(),
-        ws.path("llama").join(support::server_name()),
-    )
-    .unwrap();
-    let flags = [
-        "--backend",
-        "llama-server",
-        "--llama-cpp-dir",
-        "llama",
-        "--gpu-layers",
-        "99",
-    ];
-    let label = "llama-server (Vulkan, ngl=99, batch=1)";
-    // The mini model's word-level tokenizer cannot be a GGUF vocabulary: give it empty merges
-    // as a BPE (the fake server never reads the file).
-    let tokenizer = ws.path("qwen2-mini/tokenizer.json");
-    let mut json: Value =
-        serde_json::from_str(&std::fs::read_to_string(&tokenizer).unwrap()).unwrap();
-    json["model"]["type"] = json!("BPE");
-    json["model"]["merges"] = json!([]);
-    std::fs::write(&tokenizer, json.to_string()).unwrap();
+    support::mistralrs(&ws.path("mistral"), json!({}));
+    let flags = ["--backend", "mistralrs", "--mistralrs-dir", "mistral"];
+    let label = "mistralrs (batch=1)";
 
     // Each engine is calibrated on its own work: the drift pillar on the native CPU engine,
-    // the binary ones through the backend (conversion and server start in its load time).
+    // the binary ones through the backend (server start in its load time).
     let mut plan_args = vec![
         "pipeline",
         "plan",
@@ -1146,10 +1122,6 @@ fn the_binary_pillars_run_on_the_configured_backend_and_the_job_is_bound_to_it()
     assert!(gpu["tokens_per_second"].as_f64().unwrap() > 0.0, "{data}");
     assert!(gpu["load_secs"].as_f64().unwrap() > 0.0, "{data}");
     assert!(data["estimated_secs"].as_u64().is_some(), "{data}");
-    // The calibration's server is gone with its temporary GGUF.
-    assert!(tree(&ws.path("job"))
-        .iter()
-        .all(|p| p.extension().is_none_or(|e| e != "gguf")));
 
     let (code, run) = ws.run("job", &flags);
     assert_eq!(code, 0, "{run}");
@@ -1157,15 +1129,10 @@ fn the_binary_pillars_run_on_the_configured_backend_and_the_job_is_bound_to_it()
     assert_eq!(run["data"]["model"]["unchanged"], true);
     assert_eq!(
         ws.read("job/job.json")["config"]["backend"]["backend"],
-        "llama-server"
+        "mistralrs"
     );
     let report = ws.read("job/report.json");
     assert_eq!(report["manifest"]["backend"], label);
-    assert_eq!(report["manifest"]["llama_cpp"], "llama");
-    // The fake server answered the generation pillars: no temporary GGUF is left in the job.
-    assert!(tree(&ws.path("job"))
-        .iter()
-        .all(|p| p.extension().is_none_or(|e| e != "gguf")));
 
     // Bound to its backend: the same file without the flags is another configuration, and a
     // resume without --config cannot change it.

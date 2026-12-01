@@ -6,7 +6,7 @@
 //! needs `unsafe`; parsers are pure and tested. A failed query is a note in the report,
 //! never a crash: the app stays usable on a machine it cannot describe.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Deserialize;
 use weight_surgeon::backend::config::BackendConfig;
@@ -31,9 +31,6 @@ pub struct SystemReport {
     pub os: String,
     pub arch: &'static str,
     pub gpus: Vec<Gpu>,
-    /// `Some(false)`: no Vulkan loader, llama.cpp's GPU build cannot run and the app falls
-    /// back to software rendering and the CPU engines.
-    pub vulkan: Option<bool>,
     pub ram_total_mib: u64,
     pub ram_free_mib: u64,
     pub disk_free_mib: Option<u64>,
@@ -96,29 +93,11 @@ $g=@(Get-CimInstance Win32_VideoController | ForEach-Object { @{name=$_.Name;ada
 $d=$null; try { $d=[System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($env:SURGEON_PROBE_DIR)).AvailableFreeSpace } catch {};
 @{gpus=$g;disk_free=$d} | ConvertTo-Json -Compress -Depth 4";
 
-/// Whether the Vulkan loader is installed: the file the drivers register.
-pub fn vulkan_present() -> Option<bool> {
-    if cfg!(windows) {
-        let root = std::env::var_os("SystemRoot").map(PathBuf::from)?;
-        return Some(root.join("System32").join("vulkan-1.dll").is_file());
-    }
-    let found = [
-        "/usr/lib",
-        "/usr/lib64",
-        "/usr/lib/x86_64-linux-gnu",
-        "/usr/lib/aarch64-linux-gnu",
-    ]
-    .iter()
-    .any(|d| Path::new(d).join("libvulkan.so.1").is_file());
-    Some(found)
-}
-
 /// Asks the machine. `dir` is the folder whose drive's free space matters (the data folder).
 pub fn probe(dir: &Path) -> SystemReport {
     let mut report = SystemReport {
         os: std::env::consts::OS.to_owned(),
         arch: std::env::consts::ARCH,
-        vulkan: vulkan_present(),
         ..Default::default()
     };
     match SystemProbe::detect().system_ram() {
@@ -262,7 +241,7 @@ pub fn is_outdated(installed: &str, latest: &str) -> bool {
 }
 
 /// The state of each dependency, its group and its severity under `uses`. `latest_tag` is
-/// the newest llama.cpp release when the releases API was reachable (no network call is
+/// the newest mistral.rs release when the releases API was reachable (no network call is
 /// made here).
 pub fn dependencies(
     components: &Path,
@@ -461,13 +440,12 @@ pub fn export(system: Option<&SystemReport>, rows: &[Row], log_dir: &Path, lang:
     let mut text = format!("surgeon-gui {}\n", env!("CARGO_PKG_VERSION"));
     if let Some(s) = system {
         text.push_str(&format!(
-            "os: {} {}\nram: {} MiB (free {})\ndisk free: {}\nvulkan: {}\n",
+            "os: {} {}\nram: {} MiB (free {})\ndisk free: {}\n",
             s.os,
             s.arch,
             s.ram_total_mib,
             s.ram_free_mib,
             s.disk_free_mib.map_or("?".into(), |d| format!("{d} MiB")),
-            s.vulkan.map_or("?", |v| if v { "yes" } else { "no" }),
         ));
         for gpu in &s.gpus {
             text.push_str(&format!(
@@ -550,9 +528,7 @@ mod tests {
             Status::Missing,
             "no workspace"
         );
-        assert!(!rows
-            .iter()
-            .any(|r| r.name.contains("llama") || r.name == "Vulkan"));
+        assert!(!rows.iter().any(|r| r.name.contains("llama")));
 
         let build = install::mistral_root(dir.path()).join("v0.9.5-cpu");
         std::fs::create_dir_all(&build).unwrap();

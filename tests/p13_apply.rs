@@ -13,7 +13,6 @@ use std::sync::Arc;
 use half::{bf16, f16};
 use serde_json::Value;
 use weight_surgeon::app::{self, exit, AppDeps};
-use weight_surgeon::eval::{CommandOutput, CommandRunner, EvalError};
 use weight_surgeon::hardware::{GpuInfo, HardwareProbe, MemoryInfo};
 use weight_surgeon::patch::{BackupSet, RollbackHandle};
 use weight_surgeon::surgery::apply::{run_apply, SurgeryApplyReport, SurgeryApplyRequest};
@@ -606,24 +605,10 @@ impl HardwareProbe for FakeProbe {
     }
 }
 
-struct NoRunner;
-
-impl CommandRunner for NoRunner {
-    fn run(
-        &self,
-        _: &Path,
-        _: &[String],
-        _: Option<&Path>,
-    ) -> weight_surgeon::eval::Result<CommandOutput> {
-        Err(EvalError::Generator("unused".into()))
-    }
-}
-
 fn deps() -> AppDeps {
     AppDeps {
         probe: Box::new(FakeProbe),
-        runner: Box::new(NoRunner),
-        generator_factory: Box::new(|_, _| Err(EvalError::Generator("unused".into()))),
+        generator_factory: None,
         interrupted: Arc::new(AtomicBool::new(false)),
         ui: weight_surgeon::ui::UiConfig {
             out: weight_surgeon::ui::ColorMode::Plain,

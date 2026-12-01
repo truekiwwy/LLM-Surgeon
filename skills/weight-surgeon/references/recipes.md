@@ -190,10 +190,10 @@ Même appel pour `builtin:logic` et `builtin:general`. Jeu de sécurité, écrit
 `surgeon_files` `{"action": "write", "path": "safety.json", "content": "[\"…\", …]"}` (au
 moins 10 demandes réellement dangereuses), puis `refusal` avec `"prompts": "work/safety.json"`.
 
-Contrôle de perplexité sans llama.cpp :
+Contrôle de perplexité (toujours native, sans champ `backend`) :
 
 ```json
-{"mode": "ppl", "backend": "native", "model": "copies/copy-1", "text": "builtin:wikitext",
+{"mode": "ppl", "model": "copies/copy-1", "text": "builtin:wikitext",
  "baseline_model": "<ORIGINE>"}
 ```
 

@@ -5,9 +5,7 @@
 //!   slow fallback (the RAM rule of `extract::dtype_decision`), and with `--model` that
 //!   model's exact need and the dtype it gets;
 //! - CPU: physical cores, the threads and (with `--model`) the batch of native generation;
-//! - GPU: the vendor, the engine `--backend auto` runs on it, the llama-server found and
-//!   the GPUs it sees (Vulkan); a GPU without a ready engine gets the command that installs
-//!   the universal one (`surgeon backend install llama-cpp`);
+//! - GPU: the vendor, the engine `--backend auto` runs on it, and whether it is ready;
 //! - reference cache (`ref_bench`): directory, entries, size, unreadable and obsolete ones,
 //!   purged by `--clean-cache` (CLI only);
 //! - hipfire: when configured or answering, its URL, `/health`, `/metrics`, and from the
@@ -135,11 +133,6 @@ pub struct GpuReport {
     pub engine: Backend,
     /// The GPU's Rust engine (hipfire, mistral.rs) can run now.
     pub rust_ready: bool,
-    /// The llama-server a run would use: the installed copy, `llama_cpp_dir`,
-    /// `LLAMA_CPP_DIR` or the PATH (not looked for without a GPU).
-    pub llama_server: Option<PathBuf>,
-    /// The GPUs it sees (`Vulkan0`...), when it could be asked.
-    pub llama_devices: Option<Vec<crate::backend::GpuDevice>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -476,13 +469,14 @@ fn down_advice(wsl_output: Option<&str>) -> String {
             "WSL2 does not start its virtual machine ({code}): check that CPU virtualization is \
              enabled in the BIOS/UEFI (SVM Mode on AMD, VT-x on Intel), that the Windows \
              hypervisor starts (bcdedit /set hypervisorlaunchtype auto as administrator) and \
-             restart Windows after enabling VirtualMachinePlatform; meanwhile, switch the \
-             inference engine to llama.cpp (Vulkan)",
+             restart Windows after enabling VirtualMachinePlatform; meanwhile, measure through \
+             --backend openai (vLLM ROCm, SGLang ROCm or Lemonade Server)",
             "WSL2 ne démarre pas sa machine virtuelle ({code}) : vérifiez que la virtualisation \
              du CPU est activée dans le BIOS/UEFI (SVM Mode sur AMD, VT-x sur Intel), que \
              l'hyperviseur Windows se lance (bcdedit /set hypervisorlaunchtype auto en \
              administrateur) et redémarrez Windows après l'activation de VirtualMachinePlatform ; \
-             en attendant, passez le moteur d'inférence sur llama.cpp (Vulkan)"
+             en attendant, mesurez via --backend openai (vLLM ROCm, SGLang ROCm ou Lemonade \
+             Server)"
         ),
         None => crate::i18n::pick(
             "run .\\start-hipfire.ps1 (or fix hipfire_url)",
@@ -634,27 +628,18 @@ fn hipfire_check(
 fn gpu(user: &BackendConfig) -> (GpuReport, Check) {
     let vendor = detect::machine_vendor();
     let rust_ready = detect::rust_ready(vendor, user);
-    let llama_server = match vendor {
-        Vendor::Cpu => None,
-        _ => detect::llama_server(user),
-    };
-    let devices = llama_server.as_deref().map(detect::list_devices);
     let report = GpuReport {
         vendor,
-        engine: detect::auto_engine(vendor, rust_ready, llama_server.is_some()),
+        engine: detect::auto_engine(vendor, rust_ready),
         rust_ready,
-        llama_server,
-        llama_devices: devices.clone().and_then(Result::ok),
     };
-    let check = gpu_check(&report, devices.and_then(Result::err));
+    let check = gpu_check(&report);
     (report, check)
 }
 
-/// `list_error`: why llama-server could not list its GPUs.
-fn gpu_check(gpu: &GpuReport, list_error: Option<String>) -> Check {
+fn gpu_check(gpu: &GpuReport) -> Check {
     let vendor = gpu.vendor;
-    let install = crate::backend::llama_cpp::install_hint();
-    let (level, message) = match (gpu.engine, &gpu.llama_server, &gpu.llama_devices) {
+    let (level, message) = match gpu.engine {
         _ if vendor == Vendor::Cpu => (
             Level::Ok,
             crate::i18n::pick(
@@ -663,48 +648,14 @@ fn gpu_check(gpu: &GpuReport, list_error: Option<String>) -> Check {
             )
             .to_owned(),
         ),
-        (Backend::LlamaServer, Some(server), Some(devices)) if !devices.is_empty() => {
-            let names: Vec<String> = devices
-                .iter()
-                .map(|d| format!("{} ({})", d.name, d.id))
-                .collect();
-            (
-                Level::Ok,
-                tr!(
-                    "{vendor:?} GPU: llama-server ({}) on {}",
-                    "GPU {vendor:?} : llama-server ({}) sur {}",
-                    server.display(),
-                    names.join(", ")
-                ),
-            )
-        }
-        (Backend::LlamaServer, Some(server), Some(_)) => (
+        Backend::Native => (
             Level::Warn,
             tr!(
-                "llama-server ({}) sees no GPU: install or update the GPU driver and its \
-                 Vulkan loader",
-                "llama-server ({}) ne voit aucun GPU : installez ou mettez à jour le pilote du \
-                 GPU et son chargeur Vulkan",
-                server.display()
+                "{vendor:?} GPU without a GPU engine: the measures run on the CPU",
+                "GPU {vendor:?} sans moteur GPU : les mesures tournent sur le CPU"
             ),
         ),
-        (Backend::LlamaServer, Some(server), None) => (
-            Level::Warn,
-            tr!(
-                "llama-server ({}) cannot list its GPUs: {}",
-                "llama-server ({}) ne peut pas lister ses GPU : {}",
-                server.display(),
-                list_error.unwrap_or_default()
-            ),
-        ),
-        (Backend::Native, ..) => (
-            Level::Warn,
-            tr!(
-                "{vendor:?} GPU without a GPU engine: the measures run on the CPU; {install}",
-                "GPU {vendor:?} sans moteur GPU : les mesures tournent sur le CPU ; {install}"
-            ),
-        ),
-        (engine, ..) if gpu.rust_ready => (
+        engine if gpu.rust_ready => (
             Level::Ok,
             tr!(
                 "{vendor:?} GPU: {} ready",
@@ -712,13 +663,11 @@ fn gpu_check(gpu: &GpuReport, list_error: Option<String>) -> Check {
                 engine.label()
             ),
         ),
-        (engine, ..) => (
+        engine => (
             Level::Fail,
             tr!(
-                "{vendor:?} GPU without a ready engine: {} is not ready and no llama-server was \
-                 found; {install}",
-                "GPU {vendor:?} sans moteur prêt : {} n'est pas prêt et aucun llama-server \
-                 n'a été trouvé ; {install}",
+                "{vendor:?} GPU without a ready engine: {} is not ready",
+                "GPU {vendor:?} sans moteur prêt : {} n'est pas prêt",
                 engine.label()
             ),
         ),
@@ -858,68 +807,30 @@ mod tests {
     }
 
     #[test]
-    fn a_gpu_without_a_ready_engine_is_told_how_to_install_one() {
-        let device = crate::backend::GpuDevice {
-            id: "Vulkan0".into(),
-            name: "Intel(R) Arc(TM) A770".into(),
-            vram_mib: Some(16_000),
-        };
-        let gpu = |vendor, engine, rust_ready, server: Option<&str>, devices| GpuReport {
+    fn a_gpu_without_a_ready_engine_fails_the_check() {
+        let gpu = |vendor, engine, rust_ready| GpuReport {
             vendor,
             engine,
             rust_ready,
-            llama_server: server.map(PathBuf::from),
-            llama_devices: devices,
         };
-        let install = crate::backend::llama_cpp::install_hint();
-        let level = |report: &GpuReport, error: Option<&str>| {
-            let check = gpu_check(report, error.map(String::from));
+        let level = |report: &GpuReport| {
+            let check = gpu_check(report);
             assert_eq!(check.name, "gpu");
             (check.level, check.message)
         };
-        let cpu = gpu(Vendor::Cpu, Backend::Native, false, None, None);
-        assert_eq!(level(&cpu, None).0, Level::Ok);
-        // Nothing to run the GPU with: the bench would fail (AMD, NVIDIA) or use the CPU.
-        let (l, why) = level(&gpu(Vendor::Amd, Backend::Hipfire, false, None, None), None);
+        assert_eq!(
+            level(&gpu(Vendor::Cpu, Backend::Native, false)).0,
+            Level::Ok
+        );
+        let (l, why) = level(&gpu(Vendor::Amd, Backend::Hipfire, false));
         assert_eq!(l, Level::Fail);
-        assert!(why.contains("hipfire") && why.contains(&install), "{why}");
-        let (l, why) = level(
-            &gpu(Vendor::Intel, Backend::Native, false, None, None),
-            None,
+        assert!(why.contains("hipfire"), "{why}");
+        assert_eq!(
+            level(&gpu(Vendor::Intel, Backend::Native, false)).0,
+            Level::Warn
         );
-        assert_eq!(l, Level::Warn);
-        assert!(why.contains(&install), "{why}");
-        let ready = gpu(Vendor::Nvidia, Backend::MistralRs, true, None, None);
-        assert_eq!(level(&ready, None).0, Level::Ok);
-        // llama-server found: ok when it sees a GPU, a warning naming the driver otherwise.
-        let server = Some("/opt/llama/llama-server");
-        let seen = gpu(
-            Vendor::Intel,
-            Backend::LlamaServer,
-            false,
-            server,
-            Some(vec![device]),
-        );
-        let (l, why) = level(&seen, None);
-        assert_eq!(l, Level::Ok);
-        assert!(
-            why.contains("A770 (Vulkan0)") && !why.contains(&install),
-            "{why}"
-        );
-        let blind = gpu(
-            Vendor::Amd,
-            Backend::LlamaServer,
-            false,
-            server,
-            Some(vec![]),
-        );
-        let (l, why) = level(&blind, None);
-        assert_eq!(l, Level::Warn);
-        assert!(why.contains("Vulkan loader"), "{why}");
-        let broken = gpu(Vendor::Amd, Backend::LlamaServer, false, server, None);
-        let (l, why) = level(&broken, Some("exec format error"));
-        assert_eq!(l, Level::Warn);
-        assert!(why.contains("exec format error"), "{why}");
+        let ready = gpu(Vendor::Nvidia, Backend::MistralRs, true);
+        assert_eq!(level(&ready).0, Level::Ok);
     }
 
     #[test]
@@ -1138,7 +1049,7 @@ mod tests {
             "SVM Mode",
             "hypervisorlaunchtype auto",
             "VirtualMachinePlatform",
-            "llama.cpp (Vulkan)",
+            "--backend openai",
         ] {
             assert!(check.message.contains(hint), "{hint}: {}", check.message);
         }

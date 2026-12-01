@@ -321,7 +321,7 @@ fn apply_detaches_the_head_erases_the_direction_and_measures_the_copy() {
     );
     assert!(paired["delta_ci95_low"].as_f64().unwrap() <= paired["delta_rate"].as_f64().unwrap());
 
-    // Pass@1 without llama.cpp, on the patched copy against the original.
+    // Pass@1 on the native engine, on the patched copy against the original.
     std::fs::write(
         dir.path().join("gsm.json"),
         r#####"[{"id":"q1","question":"joie et soleil","answer":"#### 5"},

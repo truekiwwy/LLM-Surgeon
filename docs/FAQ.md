@@ -34,8 +34,8 @@ Rename-Item "$env:USERPROFILE\.cargo\bin\surgeon.exe" surgeon.old.exe
 - `svd` and `leace` rely on Jacobi, limited to 1024 on the smaller side (prompts or hidden size).
 - Benchmark samples are small by default (`bench eval --limit 50`): read the confidence interval.
 - Logits dumps in f16 add rounding noise; prefer the f32 default.
-- GPU offload of `bench ppl` can change the last digits between runs; the default `--n-gpu-layers 0` is reproducible.
-- `apply --gguf`: single-file little-endian GGUF only; no importance matrix; the requantization is scalar (rows in parallel). It was not validated against a real llama.cpp by the test suite.
+- `bench ppl` is native only (CPU, pure Rust forward on a SafeTensors folder); a `.gguf` model is refused.
+- `apply --gguf`: single-file little-endian GGUF only; no importance matrix; the requantization is scalar (rows in parallel). It was not validated against a real GGUF runtime by the test suite.
 - The dashboard needs an interactive terminal of at least 80x24; otherwise use `--snapshot`.
 - Terminal messages are English by default; `--lang fr` or `SURGEON_LANG=fr` switches them to French (JSON keys, error kinds and exit codes do not change).
 - The project is licensed under Apache-2.0 (see the `LICENSE` file).
@@ -57,7 +57,6 @@ Steering and weight surgery change what a model does, including its safety behav
 | `` `surgeon tui` nécessite un terminal interactif `` (exit 1) | stdin, stdout or stderr is not a terminal | Run in a real terminal, or use `--snapshot`. |
 | `Terminal trop petit (80×24 minimum)` | Terminal or `--size` below 80x24 | Enlarge it. |
 | `erreur : fichier de prompts ... JSON invalide` (exit 2) | `eval` prompts must be objects with `text` | Use `[{"id": "a", "text": "..."}]`; the extraction prompt files are plain strings. |
-| `--llama-cpp-dir (ou LLAMA_CPP_DIR) requis` (exit 1) | llama.cpp not found | Build llama.cpp and pass its folder ([search order](GUIDE.md#llama-cpp)). |
 | `ressources insuffisantes` (exit 1) | The budget check failed | `--dtype bf16`, a smaller model, or close other programs. |
 | `NVML indisponible` warning | NVIDIA library not usable | Harmless: GPUs are ignored and the model is planned for RAM. |
 | `f32 ne tient pas en RAM : calcul en bf16` | Little free RAM | Expected; free memory for a full-precision dump. |

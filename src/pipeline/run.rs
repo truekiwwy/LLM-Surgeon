@@ -68,13 +68,6 @@ pub fn resolve_backend(config: &mut PipelineConfig, flags: BackendConfig) -> Res
         &effective,
     ));
     match effective.backend {
-        Some(Backend::Llama | Backend::LlamaCompletion) => {
-            return Err(PipelineError::Config(vec![crate::i18n::pick(
-                "backend: native, mistralrs, llama-server, hipfire or openai",
-                "backend : native, mistralrs, llama-server, hipfire ou openai",
-            )
-            .into()]))
-        }
         // Before any work: an engine that cannot be found stops the job now.
         Some(Backend::Hipfire) => {
             crate::backend::hipfire::port(&effective)
@@ -329,7 +322,7 @@ pub struct TestResult {
 /// `<job>/results.json`: nothing in it depends on time, so a resume rewrites it identically.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Results {
-    /// Le moteur réel des piliers binaires : `native-cpu`, `llama-server (Vulkan, ngl=99, batch=1)`.
+    /// Le moteur réel des piliers binaires : `native-cpu`, `mistralrs (batch=1)`...
     #[serde(default)]
     pub backend: String,
     pub job_id: String,
@@ -1672,10 +1665,6 @@ fn report(w: &mut Worker, results: &Results) -> Result<Value> {
             "vectors": vectors,
             "composition": w.compositions,
             "backend": results.backend,
-            "llama_cpp": match config.backend.as_ref().and_then(|b| b.llama_cpp_dir.as_ref()) {
-                Some(dir) => json!(dir),
-                None => json!(crate::i18n::pick("not used (native backend, greedy decoding)", "non utilisé (backend natif, décodage glouton)")),
-            },
             "seeds": {"bootstrap": config.seed},
             "options": w.file.options,
         },

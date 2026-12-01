@@ -1,5 +1,8 @@
 # AMD GPU on Windows: hipfire (WSL2) or llama-server Vulkan
 
+> Note of 2026-12-01: llama.cpp support was removed. The llama.cpp commands quoted here no longer exist.
+
+
 Evaluation of 2026-11-20, branch `feat/amd-rx7600xt-pipeline`. Goal: measure a patched working
 copy on the GPU of a Windows machine. Reference machine: Intel Core i5-12400F, AMD Radeon
 RX 7600 XT (16 GB, RDNA 3, gfx1102), Windows 11, Adrenalin driver. This document compares two

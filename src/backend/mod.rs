@@ -3,24 +3,21 @@
 //!
 //! The engines already share one interface, [`TextGenerator`](crate::eval::TextGenerator):
 //! `native` (CPU, pure Rust), `mistralrs` (mistral.rs: the SafeTensors folder as is, GPU by
-//! its build), `llama-server` (llama.cpp: Vulkan, CUDA, Metal...) and `hipfire` (an AMD HIP
-//! daemon, optional). This module adds the common settings ([`BackendConfig`]), their
-//! layering, the machine probe and the report labels.
+//! its build), `hipfire` (an AMD HIP daemon, optional) and `openai` (a remote
+//! OpenAI-compatible server). This module adds the common settings ([`BackendConfig`]),
+//! their layering, the machine probe and the report labels.
 //!
 //! ```text
 //! flags > pipeline.json > user config.toml > default        (config::resolve)
 //! apply_user_config: fills the optional flags of the bench commands from the user file
-//! detect_hardware_and_backends: GPU vendor -> its Rust engine when ready: hipfire (AMD),
-//!                               mistral.rs (NVIDIA, Apple) | else llama-server (Vulkan,
-//!                               every GPU) | native (no GPU)
+//! detect_hardware_and_backends: GPU vendor -> its Rust engine: hipfire (AMD), mistral.rs
+//!                               (NVIDIA, Apple) | native (no GPU)
 //! resolve_auto: `auto` (the default) -> the same engine, at the start of each run
-//! llama_cpp: `surgeon backend install llama-cpp`, the pinned Vulkan build of llama-server
 //! ```
 
 pub mod config;
 pub mod detect;
 pub mod hipfire;
-pub mod llama_cpp;
 pub mod mistralrs;
 pub mod openai;
 
@@ -28,16 +25,16 @@ pub use config::{
     load_from, load_user_config, models_dir, resolve, save_to, user_config_path, BackendConfig,
     CONFIG_PATH_ENV, NO_USER_CONFIG_ENV,
 };
-pub use detect::{detect_hardware_and_backends, BackendReport, GpuDevice};
-
-use std::path::{Path, PathBuf};
+pub use detect::{detect_hardware_and_backends, BackendReport};
 
 use crate::bench::score::Backend;
-use crate::cli::{BenchCommand, Commands, GenerationArgs, PipelineCommand};
+use crate::cli::{
+    BackendArgs, BenchCommand, Commands, EngineArgs, GenerationArgs, PipelineCommand,
+};
 
 /// The engine `backend` stands for: `auto` is [`detect::auto_engine`] on this machine, with
 /// the engines `engines` points to; any other backend is itself. `gguf`: the model is a GGUF
-/// file, which the native engine cannot read.
+/// file, which the native engine cannot read: mistral.rs reads it.
 pub fn resolve_auto(backend: Backend, gguf: bool, engines: &BackendConfig) -> Backend {
     if backend != Backend::Auto {
         return backend;
@@ -46,49 +43,18 @@ pub fn resolve_auto(backend: Backend, gguf: bool, engines: &BackendConfig) -> Ba
     // Probed only with a GPU: a CPU machine runs no process and opens no socket here.
     let engine = match vendor {
         detect::Vendor::Cpu => Backend::Native,
-        _ => detect::auto_engine(
-            vendor,
-            detect::rust_ready(vendor, engines),
-            detect::llama_server(engines).is_some(),
-        ),
+        _ => detect::auto_engine(vendor, detect::rust_ready(vendor, engines)),
     };
     match engine {
-        // llama.cpp still runs a GGUF on the CPU, as before `auto`.
-        Backend::Native if gguf => Backend::Llama,
+        Backend::Native if gguf => Backend::MistralRs,
         engine => engine,
     }
 }
 
-/// The GPU API (`Vulkan`, `CUDA`...) the `llama-server` of `dir` sees first, for the report
-/// labels; `None` when it cannot be asked or has no GPU.
-pub fn gpu_api(dir: Option<&Path>) -> Option<&'static str> {
-    let server = crate::eval::server::locate_server(dir).ok()?;
-    let devices = detect::list_devices(&server).ok()?;
-    Some(match devices.first()?.api() {
-        "Vulkan" => "Vulkan",
-        "CUDA" => "CUDA",
-        "MTL" | "Metal" => "Metal",
-        "HIP" | "ROCm" => "HIP",
-        "SYCL" => "SYCL",
-        _ => "GPU",
-    })
-}
-
-/// The backend as a report shows it: `native-cpu`, `llama-server (Vulkan, ngl=99, batch=6)`,
-/// `mistralrs (batch=6)`, `hipfire`, or the plain label of the llama.cpp process backends.
-pub fn describe(
-    label: &str,
-    gpu_api: Option<&str>,
-    gpu_layers: Option<u32>,
-    batch_size: usize,
-) -> String {
+/// The backend as a report shows it: `native-cpu`, `mistralrs (batch=6)`, `hipfire`...
+pub fn describe(label: &str, batch_size: usize) -> String {
     match label {
         "native" => "native-cpu".into(),
-        "llama-server" => {
-            let ngl = gpu_layers.map_or("auto".into(), |n| n.to_string());
-            let api = gpu_api.map(|a| format!("{a}, ")).unwrap_or_default();
-            format!("llama-server ({api}ngl={ngl}, batch={batch_size})")
-        }
         "mistralrs" => format!("mistralrs (batch={batch_size})"),
         other => other.into(),
     }
@@ -97,51 +63,40 @@ pub fn describe(
 /// [`describe`] of a configuration, `auto` (the default) resolved on this machine.
 pub fn describe_config(config: &BackendConfig) -> String {
     let backend = resolve_auto(config.backend.unwrap_or(Backend::Auto), false, config);
-    if backend == Backend::OpenAi {
-        return openai::describe(config, config.batch_size.unwrap_or(1));
+    match backend {
+        Backend::OpenAi => openai::describe(config, config.batch_size.unwrap_or(1)),
+        _ => describe(backend.label(), config.batch_size.unwrap_or(1)),
     }
-    let api = match backend {
-        Backend::LlamaServer => gpu_api(config.llama_cpp_dir.as_deref()),
-        _ => None,
-    };
-    describe(
-        backend.label(),
-        api,
-        config.gpu_layers,
-        config.batch_size.unwrap_or(1),
-    )
 }
 
 // ------------------------------------------------------------ command line layer
 
-fn fill_dir(slot: &mut Option<PathBuf>, user: &BackendConfig) {
-    if slot.is_none() {
-        slot.clone_from(&user.llama_cpp_dir);
-    }
-}
-
 /// One generating command: its flags over the user file, written back into the flags so
 /// that nothing downstream reads the file. Neither naming a backend gives `auto`.
-fn generation(
-    backend: &mut Option<Backend>,
-    dir: &mut Option<PathBuf>,
-    g: &mut GenerationArgs,
-    user: &BackendConfig,
-) {
+fn generation(backend: &mut Option<Backend>, g: &mut GenerationArgs, user: &BackendConfig) {
     let top = BackendConfig {
         backend: *backend,
-        gpu_layers: g.gpu_layers,
         batch_size: g.batch_size,
-        gguf_dtype: g.gguf_dtype,
-        ..g.engines.config(dir.as_deref())
+        ..g.engines.config()
     };
     let effective = resolve(top, user);
     *backend = Some(effective.backend.unwrap_or(Backend::Auto));
-    g.gpu_layers = effective.gpu_layers;
     g.batch_size = effective.batch_size;
-    g.gguf_dtype = effective.gguf_dtype;
     g.engines.set(&effective);
-    *dir = effective.llama_cpp_dir;
+}
+
+/// `surgeon eval`: the same layering, on its backend flags.
+fn backend_args(a: &mut BackendArgs, user: &BackendConfig) {
+    let effective = resolve(a.config(), user);
+    a.backend = Some(effective.backend.unwrap_or(Backend::Auto));
+    a.batch_size = effective.batch_size;
+    a.engines.set(&effective);
+}
+
+/// Only the engine locations: `bench judge-eval` names its judge's engine itself.
+fn engines(e: &mut EngineArgs, user: &BackendConfig) {
+    let effective = e.config().over(user.clone());
+    e.set(&effective);
 }
 
 /// Whether the command reads the backend settings (the others never fail on a broken file).
@@ -150,8 +105,7 @@ fn uses_backend(command: &Commands) -> bool {
         Commands::Eval(_) => true,
         Commands::Bench(b) => matches!(
             b.command,
-            Some(BenchCommand::Ppl(_))
-                | Some(BenchCommand::Eval(_))
+            Some(BenchCommand::Eval(_))
                 | Some(BenchCommand::Refusal(_))
                 | Some(BenchCommand::JudgeEval(_))
         ),
@@ -164,8 +118,8 @@ fn uses_backend(command: &Commands) -> bool {
 }
 
 /// Fills what the command line left out from the user configuration: the backend, the
-/// llama.cpp folder, `--gpu-layers`, `--batch-size`, the GGUF type. The pipeline resolves its
-/// own settings later (its `pipeline.json` sits between the flags and the file).
+/// engine locations, `--batch-size`. The pipeline resolves its own settings later (its
+/// `pipeline.json` sits between the flags and the file).
 pub fn apply_user_config(command: &mut Commands) -> Result<(), String> {
     if !uses_backend(command) {
         return Ok(());
@@ -175,18 +129,11 @@ pub fn apply_user_config(command: &mut Commands) -> Result<(), String> {
 
 pub fn apply_with(command: &mut Commands, user: &BackendConfig) -> Result<(), String> {
     match command {
-        Commands::Eval(a) => fill_dir(&mut a.llama_cpp_dir, user),
+        Commands::Eval(a) => backend_args(&mut a.backend, user),
         Commands::Bench(b) => match &mut b.command {
-            Some(BenchCommand::Ppl(a)) => fill_dir(&mut a.llama_cpp_dir, user),
-            Some(BenchCommand::JudgeEval(a)) => fill_dir(&mut a.judge_args.llama_cpp_dir, user),
-            Some(BenchCommand::Eval(a)) => {
-                let (backend, dir, g) = (&mut a.backend, &mut a.llama_cpp_dir, &mut a.generation);
-                generation(backend, dir, g, user);
-            }
-            Some(BenchCommand::Refusal(a)) => {
-                let (backend, dir) = (&mut a.backend, &mut a.judge_args.llama_cpp_dir);
-                generation(backend, dir, &mut a.generation, user);
-            }
+            Some(BenchCommand::JudgeEval(a)) => engines(&mut a.engines, user),
+            Some(BenchCommand::Eval(a)) => generation(&mut a.backend, &mut a.generation, user),
+            Some(BenchCommand::Refusal(a)) => generation(&mut a.backend, &mut a.generation, user),
             _ => {}
         },
         _ => {}
@@ -209,10 +156,9 @@ mod tests {
 
     fn gpu_user() -> BackendConfig {
         BackendConfig {
-            backend: Some(Backend::LlamaServer),
-            gpu_layers: Some(99),
+            backend: Some(Backend::Hipfire),
             batch_size: Some(6),
-            llama_cpp_dir: Some("llama-dir".into()),
+            hipfire_url: Some("http://127.0.0.1:11435".into()),
             ..Default::default()
         }
     }
@@ -235,11 +181,29 @@ mod tests {
         let Some(BenchCommand::Eval(a)) = b.command else {
             panic!()
         };
-        assert_eq!(a.backend, Some(Backend::LlamaServer));
-        assert_eq!(a.generation.gpu_layers, Some(99));
+        assert_eq!(a.backend, Some(Backend::Hipfire));
         assert_eq!(a.generation.batch_size, Some(6));
-        assert_eq!(a.llama_cpp_dir, Some("llama-dir".into()));
+        assert_eq!(
+            a.generation.engines.hipfire_url.as_deref(),
+            Some("http://127.0.0.1:11435")
+        );
         assert_eq!(a.generation.options().batch_size, 6);
+
+        // `surgeon eval` and the judge's engine locations come from the same file.
+        let mut cmd = parse(&["eval", "--model", "m", "--prompts", "p"]);
+        apply_with(&mut cmd, &gpu_user()).unwrap();
+        let Commands::Eval(e) = cmd else { panic!() };
+        assert_eq!(
+            (e.backend.backend, e.backend.batch_size),
+            (Some(Backend::Hipfire), Some(6))
+        );
+        let mut cmd = parse(&["bench", "judge-eval", "--labels", "l.json"]);
+        apply_with(&mut cmd, &gpu_user()).unwrap();
+        let Commands::Bench(b) = cmd else { panic!() };
+        let Some(BenchCommand::JudgeEval(j)) = b.command else {
+            panic!()
+        };
+        assert_eq!(j.engines.hipfire_url, gpu_user().hipfire_url);
     }
 
     #[test]
@@ -256,12 +220,9 @@ mod tests {
         let Some(BenchCommand::Eval(a)) = b.command else {
             panic!()
         };
-        // Native: the user's -ngl does not apply, the flag's batch does.
+        // Native: the flag's batch applies.
         assert_eq!(a.backend, Some(Backend::Native));
-        assert_eq!(
-            (a.generation.gpu_layers, a.generation.batch_size),
-            (None, Some(2))
-        );
+        assert_eq!(a.generation.batch_size, Some(2));
 
         let mut cmd = parse(&[EVAL.as_slice(), &["30"]].concat());
         apply_with(&mut cmd, &BackendConfig::default()).unwrap();
@@ -314,20 +275,8 @@ mod tests {
 
     #[test]
     fn labels_show_the_real_backend() {
-        assert_eq!(describe("native", None, None, 1), "native-cpu");
-        assert_eq!(
-            describe("llama-server", Some("Vulkan"), Some(99), 6),
-            "llama-server (Vulkan, ngl=99, batch=6)"
-        );
-        assert_eq!(
-            describe("llama-server", None, None, 1),
-            "llama-server (ngl=auto, batch=1)"
-        );
-        assert_eq!(describe("hipfire", None, None, 1), "hipfire");
-        assert_eq!(describe("mistralrs", None, None, 6), "mistralrs (batch=6)");
-        assert_eq!(
-            describe("llama-completion", None, None, 1),
-            "llama-completion"
-        );
+        assert_eq!(describe("native", 1), "native-cpu");
+        assert_eq!(describe("hipfire", 1), "hipfire");
+        assert_eq!(describe("mistralrs", 6), "mistralrs (batch=6)");
     }
 }

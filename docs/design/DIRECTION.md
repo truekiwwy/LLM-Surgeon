@@ -1,5 +1,8 @@
 # Direction : Weight Surgeon, interface native
 
+> Note du 2026-12-01 : le support de llama.cpp a été retiré. Les commandes llama.cpp citées ici n'existent plus.
+
+
 Depuis G7, la référence visuelle est **Craft Anything** (thème « Studio ») : même famille de
 fenêtre, mêmes surfaces, même police, mêmes contrôles. Ce document fixe ce que toute vue doit
 respecter. Les décisions de G5 et G6 restent au journal (§ 7) ; celles que G7 remplace sont

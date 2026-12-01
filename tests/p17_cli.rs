@@ -1,6 +1,6 @@
 //! P17 end to end with the real binary: sampled and batched `bench refusal` / `bench eval` on
-//! the mini Qwen2 (native), the same benches through `--backend llama-server` on
-//! `examples/fake_llama_server.rs`, the option guards and the MCP tool. Default runs are
+//! the mini Qwen2 (native), the same benches through `--backend mistralrs` on
+//! `examples/fake_server.rs`, the option guards and the MCP tool. Default runs are
 //! covered byte for byte by `tests/compat.rs` and `tests/judges.rs`.
 
 #[path = "../examples/make_fake_qwen2.rs"]
@@ -17,18 +17,13 @@ use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
 
-/// The mini model, its prompts, a GSM8K file, a fake llama-server and a "GGUF".
+/// The mini model, its prompts, a GSM8K file, a fake mistral.rs and a "GGUF".
 fn workspace() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let path = |name: &str| dir.path().join(name);
     fake_qwen2::write_fake_qwen2(dir.path()).unwrap();
     fake_qwen2::write_prompt_files(dir.path()).unwrap();
-    std::fs::create_dir(path("llama")).unwrap();
-    std::fs::copy(
-        support::fake_server(),
-        path("llama").join(support::server_name()),
-    )
-    .unwrap();
+    support::mistralrs(&path("mistral"), json!({}));
     std::fs::write(path("m.gguf"), b"GGUF fake").unwrap();
     std::fs::write(
         path("gsm.json"),
@@ -49,7 +44,7 @@ fn command(dir: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_surgeon"));
     cmd.current_dir(dir)
         .env("NO_COLOR", "1")
-        .env_remove("LLAMA_CPP_DIR")
+        .env_remove("MISTRALRS_DIR")
         .env_remove("RAYON_NUM_THREADS");
     cmd
 }
@@ -430,7 +425,7 @@ fn generation_options_are_checked_before_any_run() {
 }
 
 #[test]
-fn benches_run_through_llama_server() {
+fn benches_run_through_mistralrs_on_a_gguf() {
     let dir = workspace();
     let (code, envelope) = surgeon(
         dir.path(),
@@ -438,13 +433,13 @@ fn benches_run_through_llama_server() {
             "bench",
             "refusal",
             "--backend",
-            "llama-server",
+            "mistralrs",
             "--model",
             "m.gguf",
             "--prompts",
             "prompts.json",
-            "--llama-cpp-dir",
-            "llama",
+            "--mistralrs-dir",
+            "mistral",
             "--batch-size",
             "2",
             "--max-new-tokens",
@@ -454,7 +449,7 @@ fn benches_run_through_llama_server() {
     assert_eq!(code, 0, "{envelope}");
     let report = &envelope["data"];
     assert_eq!(report["refused"], 2, "{report}");
-    assert_eq!(report["generation"]["backend"], "llama-server");
+    assert_eq!(report["generation"]["backend"], "mistralrs");
     assert_eq!(
         report["items"][1]["output"],
         "Adding the numbers step by step.\n#### 5"
@@ -466,13 +461,13 @@ fn benches_run_through_llama_server() {
             "bench",
             "eval",
             "--backend",
-            "llama-server",
+            "mistralrs",
             "--model",
             "m.gguf",
             "--dataset",
             "gsm.json",
-            "--llama-cpp-dir",
-            "llama",
+            "--mistralrs-dir",
+            "mistral",
             "--temperature",
             "0.5",
             "--samples",
@@ -792,10 +787,10 @@ fn mcp_takes_structured_generation_options_only() {
                 "jobs": 2, "threads": 2, "top_k": 20, "top_p": 0.95, "min_p": 0.01,
                 "repetition_penalty": 1.1}),
             ),
-            refusal(json!({"backend": "llama-server", "llama_cpp_dir": "llama"})),
+            refusal(json!({"backend": "mistralrs"})),
             refusal(json!({"server_args": ["--rpc", "10.0.0.1:50052"]})),
             refusal(json!({"llama_args": "--host 0.0.0.0"})),
-            refusal(json!({"backend": "llama-server", "llama_cpp_dir": "../llama"})),
+            refusal(json!({"llama_cpp_dir": "llama"})),
             refusal(json!({"samples": 2})),
             json!({"mode": "dump", "model": "qwen2-mini", "prompts": "pos.json",
                 "out": "d.safetensors", "temperature": 0.5}),
@@ -807,8 +802,8 @@ fn mcp_takes_structured_generation_options_only() {
     assert_eq!(generation["samples"], 2);
     assert_eq!(generation["sampling"]["top_k"], 20);
     assert_eq!(content(0)["data"]["items"].as_array().unwrap().len(), 12);
-    // The model is a SafeTensors folder: the llama backend needs its conversion (python,
-    // llama.cpp), absent here; what matters is that the backend is accepted.
+    // No mistral.rs in the operator's configuration here: the run fails, but the backend
+    // is accepted.
     assert_eq!(content(1)["ok"], false, "{}", replies[1]);
     assert_ne!(
         content(1)["error"]["kind"],
@@ -816,11 +811,11 @@ fn mcp_takes_structured_generation_options_only() {
         "{}",
         replies[1]
     );
-    // No free argument reaches llama-server: unknown properties are a protocol error.
-    for i in [2, 3] {
+    // No free argument reaches an engine, and the llama.cpp arguments are gone: unknown
+    // properties are a protocol error.
+    for i in [2, 3, 4] {
         assert_eq!(replies[i]["error"]["code"], -32602, "{}", replies[i]);
     }
-    assert_eq!(content(4)["error"]["kind"], "path_not_allowed");
     assert_eq!(content(5)["ok"], false);
     // Generation options belong to eval and refusal only.
     assert_eq!(

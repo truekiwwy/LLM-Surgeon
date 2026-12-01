@@ -187,7 +187,7 @@ fn reset_settings_forgets_the_wizard_but_keeps_components() {
     let component = dir
         .path()
         .join("components")
-        .join("llama.cpp")
+        .join("mistral.rs")
         .join("kept.txt");
     std::fs::create_dir_all(component.parent().unwrap()).unwrap();
     std::fs::write(&component, "x").unwrap();

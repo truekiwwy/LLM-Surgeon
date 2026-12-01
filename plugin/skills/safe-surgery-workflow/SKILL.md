@@ -54,9 +54,8 @@ l'utilisateur est pressé. Si une étape échoue, arrête-toi et rapporte l'erre
 
 - Mesure avec `surgeon_bench` : mode `dump` sur la copie patchée avec le même fichier de
   prompts que la référence, puis mode `logits` entre les deux dumps (KL, changements
-  top-1). Ajoute `ppl` ou `eval` quand llama.cpp est disponible ; sans llama.cpp, `eval`
-  avec `backend: "native"` et `refusal` (taux de refus, avec `baseline_model`) génèrent en
-  Rust pur sur un dossier Qwen2. Appelle `surgeon_backends` d'abord : `backend: "mistralrs"`
+  top-1). Ajoute `ppl` (toujours natif, sur un dossier SafeTensors), `eval` ou `refusal` (taux de
+  refus, avec `baseline_model`) ; avec `backend: "native"` ils génèrent en Rust pur sur le CPU. Appelle `surgeon_backends` d'abord : `backend: "mistralrs"`
   mesure la copie patchée sur le GPU sans conversion quand mistral.rs est installé.
 - Pour une non-régression de génération, utilise `surgeon_eval` sur la copie patchée.
 - Si une mesure montre une régression, remets la copie en état avec `surgeon_restore`

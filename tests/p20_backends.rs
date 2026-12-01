@@ -1,14 +1,14 @@
 //! P20: the inference backends and the persistent user configuration, with the real binary
-//! and `examples/fake_llama_server.rs` standing for a GPU llama.cpp, mistral.rs (both command
-//! lines) and a hipfire daemon: the first-start probe (`backend detect`), the file it writes,
-//! the flags that stay in charge, and what each engine is sent. Every run sets
-//! `WEIGHT_SURGEON_CONFIG` itself and clears `LLAMA_CPP_DIR` / `MISTRALRS_DIR`: the harness
-//! never reads the machine's own configuration.
+//! and `examples/fake_server.rs` standing for mistral.rs (both command lines) and a hipfire
+//! daemon: the first-start probe (`backend detect`), the file it writes, the flags that stay
+//! in charge, and what each engine is sent. Every run sets `WEIGHT_SURGEON_CONFIG` itself and
+//! clears `MISTRALRS_DIR`: the harness never reads the machine's own configuration.
 
 #[path = "../examples/make_fake_qwen2.rs"]
 #[allow(dead_code)]
 mod fake_qwen2;
 #[path = "support/fake_server.rs"]
+#[allow(dead_code)]
 mod support;
 
 use std::ffi::OsStr;
@@ -23,18 +23,12 @@ struct Ws {
 }
 
 impl Ws {
-    /// The mini Qwen2, a "GGUF", a GSM8K file and a fake llama-server in `llama/`.
+    /// The mini Qwen2, a "GGUF" and a GSM8K file.
     fn new() -> Self {
         let ws = Self {
             dir: tempfile::tempdir().unwrap(),
         };
         fake_qwen2::write_fake_qwen2(ws.dir.path()).unwrap();
-        std::fs::create_dir(ws.path("llama")).unwrap();
-        std::fs::copy(
-            support::fake_server(),
-            ws.path("llama").join(support::server_name()),
-        )
-        .unwrap();
         std::fs::write(ws.path("m.gguf"), b"GGUF fake").unwrap();
         std::fs::write(
             ws.path("gsm.json"),
@@ -73,15 +67,9 @@ impl Ws {
         self.path("user").join("config.toml")
     }
 
-    /// Exit code and envelope of `surgeon --json <args>`; the llama.cpp folder only comes
-    /// from `llama_env`, the user file only from `config`.
-    fn run(&self, args: &[&str], llama_env: bool) -> (i32, Value) {
-        let llama = self.path("llama");
-        let env: &[(&str, &OsStr)] = match llama_env {
-            true => &[("LLAMA_CPP_DIR", llama.as_os_str())],
-            false => &[],
-        };
-        self.run_env(args, env)
+    /// Exit code and envelope of `surgeon --json <args>`; the user file only from `config`.
+    fn run(&self, args: &[&str]) -> (i32, Value) {
+        self.run_env(args, &[])
     }
 
     /// [`Ws::run`] with these variables on top of a clean environment.
@@ -90,7 +78,6 @@ impl Ws {
         cmd.current_dir(self.dir.path())
             .env("NO_COLOR", "1")
             .env("WEIGHT_SURGEON_CONFIG", self.config())
-            .env_remove("LLAMA_CPP_DIR")
             .env_remove("MISTRALRS_DIR")
             .envs(env.iter().copied());
         let out = cmd.arg("--json").args(args).output().unwrap();
@@ -103,61 +90,51 @@ impl Ws {
     fn eval(&self, extra: &[&str]) -> (i32, Value) {
         let mut args = vec!["bench", "eval", "--dataset", "gsm.json", "--limit", "2"];
         args.extend(extra);
-        self.run(&args, false)
+        self.run(&args)
     }
 }
 
 #[test]
-fn detect_recommends_a_rust_engine_and_bench_follows_a_llama_file() {
+fn detect_recommends_a_rust_engine_and_bench_follows_the_file() {
     let ws = Ws::new();
-    let (code, v) = ws.run(&["backend", "show"], false);
+    let (code, v) = ws.run(&["backend", "show"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["data"]["exists"], false);
     assert_eq!(v["data"]["effective"], "native-cpu");
 
-    // A llama.cpp build in reach is reported, never recorded: a run finds it where the probe
-    // did. Without a GPU (WEIGHT_SURGEON_GPU=none here) it is not picked; the GPU order is
-    // in p22_llama_cpp.rs.
-    let (code, v) = ws.run(&["backend", "detect"], true);
+    // Without a GPU (WEIGHT_SURGEON_GPU=none here) the CPU engines only.
+    let (code, v) = ws.run(&["backend", "detect"]);
     assert_eq!(code, 0, "{v}");
     let report = &v["data"]["report"];
     assert!(
         report["gpus"].is_array() && report["vendor"].is_string(),
         "{report}"
     );
-    let server = report["llama_server"].as_str().unwrap_or_default();
-    assert!(server.contains("llama-server"), "{report}");
+    assert!(report.get("llama_server").is_none(), "{report}");
     let backend = report["recommended"]["backend"].as_str().unwrap();
     assert!(["native", "mistralrs"].contains(&backend), "{backend}");
-    assert_eq!(report["recommended"]["llama_cpp_dir"], Value::Null);
 
-    // Named in the user file, llama-server runs from it.
-    let llama = ws.path("llama").display().to_string().replace('\\', "/");
+    // Named in the user file, mistral.rs runs a GGUF from it.
+    let bin = ws.engine("mistral", "mistralrs", json!({}));
     let text = format!(
-        "default_backend = \"llama-server\"\ngpu_layers = 99\nbatch_size = 1\nllama_cpp_dir = \"{llama}\"\ngguf_dtype = \"f16\"\n"
+        "default_backend = \"mistralrs\"\nbatch_size = 1\nmistralrs_bin = '{}'\n",
+        bin.display()
     );
     std::fs::create_dir_all(ws.config().parent().unwrap()).unwrap();
     std::fs::write(ws.config(), &text).unwrap();
-
-    let (code, v) = ws.run(&["backend", "show"], false);
+    let (code, v) = ws.run(&["backend", "show"]);
     assert_eq!(code, 0, "{v}");
-    assert_eq!(
-        v["data"]["effective"],
-        "llama-server (Vulkan, ngl=99, batch=1)"
-    );
+    assert_eq!(v["data"]["effective"], "mistralrs (batch=1)");
 
-    // No --backend, no --llama-cpp-dir, no LLAMA_CPP_DIR: the file decides.
+    // No --backend: the file decides.
     let (code, v) = ws.eval(&["--model", "m.gguf"]);
     assert_eq!(code, 0, "{v}");
     let generation = &v["data"]["generation"];
-    assert_eq!(generation["backend"], "llama-server", "{v}");
-    assert_eq!(
-        generation["backend_detail"],
-        "llama-server (Vulkan, ngl=99, batch=1)"
-    );
+    assert_eq!(generation["backend"], "mistralrs", "{v}");
+    assert_eq!(generation["backend_detail"], "mistralrs (batch=1)");
     assert_eq!(v["data"]["correct"], 2);
 
-    // A flag beats the file, and the native engine ignores the file's GPU knobs.
+    // A flag beats the file, and the native engine ignores the file's batch.
     std::fs::write(
         ws.config(),
         text.replace("batch_size = 1", "batch_size = 6"),
@@ -167,32 +144,37 @@ fn detect_recommends_a_rust_engine_and_bench_follows_a_llama_file() {
     assert_eq!(code, 0, "{v}");
     assert_eq!(
         v["data"]["generation"]["backend_detail"],
-        "llama-server (Vulkan, ngl=99, batch=6)"
+        "mistralrs (batch=6)"
     );
     let (code, v) = ws.eval(&["--model", "qwen2-mini", "--backend", "native"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["data"]["generation"]["backend_detail"], "native-cpu");
     assert_eq!(v["data"]["generation"]["batch_size"], 1, "not the file's 6");
-    let (code, v) = ws.eval(&[
-        "--model",
-        "m.gguf",
-        "--gpu-layers",
-        "7",
-        "--batch-size",
-        "2",
-    ]);
+    let (code, v) = ws.eval(&["--model", "m.gguf", "--batch-size", "2"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(
         v["data"]["generation"]["backend_detail"],
-        "llama-server (Vulkan, ngl=7, batch=2)"
+        "mistralrs (batch=2)"
     );
+
+    // A file written for the llama.cpp backends says what to delete, never runs elsewhere.
+    for old in [
+        "default_backend = \"llama-server\"\n",
+        "llama_cpp_dir = 'C:/llama'\n",
+        "gpu_layers = 99\n",
+    ] {
+        std::fs::write(ws.config(), old).unwrap();
+        let (code, v) = ws.eval(&["--model", "m.gguf"]);
+        assert_eq!(code, 2, "{old}: {v}");
+        let message = v["error"]["message"].as_str().unwrap();
+        assert!(message.contains("llama.cpp"), "{message}");
+    }
 }
 
 #[test]
 fn nothing_is_configured_by_default() {
     let ws = Ws::new();
-    // Historical defaults: bench eval runs llama (not GPU), and says nothing more.
-    let (code, v) = ws.run(&["backend", "detect"], false);
+    let (code, v) = ws.run(&["backend", "detect"]);
     assert_eq!(code, 0, "{v}");
     assert!(
         !ws.config().exists(),
@@ -204,10 +186,7 @@ fn nothing_is_configured_by_default() {
     // whose daemon answers at its default address (what `detect` probes there).
     let amd_daemon = report["vendor"] == "amd" && report["hipfire"]["up"] == true;
     assert!(
-        backend == "native"
-            || backend == "llama-server"
-            || backend == "mistralrs"
-            || (amd_daemon && backend == "hipfire"),
+        backend == "native" || backend == "mistralrs" || (amd_daemon && backend == "hipfire"),
         "{v}"
     );
 }
@@ -250,7 +229,7 @@ fn hipfire_without_binary_or_daemon_names_the_way_out() {
 fn a_broken_user_file_stops_the_generating_commands_only() {
     let ws = Ws::new();
     std::fs::create_dir_all(ws.config().parent().unwrap()).unwrap();
-    std::fs::write(ws.config(), "gpu_layers = lots\n").unwrap();
+    std::fs::write(ws.config(), "batch_size = lots\n").unwrap();
     let (code, v) = ws.eval(&["--model", "m.gguf"]);
     assert_eq!(code, 2, "{v}");
     assert_eq!(v["error"]["kind"], "invalid_input");
@@ -260,7 +239,7 @@ fn a_broken_user_file_stops_the_generating_commands_only() {
         "{message}"
     );
     // A command that never generates does not read it.
-    let (code, v) = ws.run(&["check", "--model", "qwen2-mini"], false);
+    let (code, v) = ws.run(&["check", "--model", "qwen2-mini"]);
     assert_eq!(code, 0, "{v}");
 }
 
@@ -366,11 +345,7 @@ fn detect_puts_mistralrs_first_and_bench_follows_the_file() {
     let ws = Ws::new();
     ws.engine("mistral", "mistralrs", json!({}));
     let mistral = ws.path("mistral");
-    let llama = ws.path("llama");
-    let env = [
-        ("MISTRALRS_DIR", mistral.as_os_str()),
-        ("LLAMA_CPP_DIR", llama.as_os_str()),
-    ];
+    let env = [("MISTRALRS_DIR", mistral.as_os_str())];
     let (code, v) = ws.run_env(&["backend", "detect", "--save"], &env);
     assert_eq!(code, 0, "{v}");
     let report = &v["data"]["report"];
@@ -384,7 +359,7 @@ fn detect_puts_mistralrs_first_and_bench_follows_the_file() {
     assert!(text.contains("default_backend = \"mistralrs\""), "{text}");
     assert!(text.contains("mistralrs_bin = "), "{text}");
 
-    let (code, v) = ws.run(&["backend", "show"], false);
+    let (code, v) = ws.run(&["backend", "show"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["data"]["effective"], "mistralrs (batch=1)");
     assert_eq!(v["warnings"], json!([]), "{v}");
@@ -393,23 +368,20 @@ fn detect_puts_mistralrs_first_and_bench_follows_the_file() {
     let (code, v) = ws.eval(&["--model", "qwen2-mini"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["data"]["generation"]["backend"], "mistralrs", "{v}");
-    let (code, v) = ws.run(
-        &[
-            "bench",
-            "eval",
-            "--dataset",
-            "gsm.json",
-            "--limit",
-            "2",
-            "--model",
-            "m.gguf",
-            "--backend",
-            "llama-server",
-        ],
-        true,
-    );
+    let (code, v) = ws.run(&[
+        "bench",
+        "eval",
+        "--dataset",
+        "gsm.json",
+        "--limit",
+        "2",
+        "--model",
+        "qwen2-mini",
+        "--backend",
+        "native",
+    ]);
     assert_eq!(code, 0, "{v}");
-    assert_eq!(v["data"]["generation"]["backend"], "llama-server", "{v}");
+    assert_eq!(v["data"]["generation"]["backend"], "native", "{v}");
 }
 
 /// A fake hipfire daemon on a free loopback port, killed on drop.
@@ -715,7 +687,6 @@ fn mcp_never_moves_a_working_copy_off_hipfire_to_the_cpu() {
         .args(["mcp", "--allow-dir", ws.dir.path().to_str().unwrap()])
         .current_dir(ws.dir.path())
         .env("WEIGHT_SURGEON_CONFIG", ws.config())
-        .env_remove("LLAMA_CPP_DIR")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -812,7 +783,7 @@ fn hipfire_runs_on_every_os_and_warns_on_a_chat_only_daemon() {
 
     // `backend show` says it, without failing.
     daemon.configure(&ws);
-    let (code, v) = ws.run(&["backend", "show"], false);
+    let (code, v) = ws.run(&["backend", "show"]);
     assert_eq!(code, 0, "{v}");
     assert!(
         v["warnings"].to_string().contains("/v1/chat/completions"),
@@ -827,7 +798,7 @@ fn hipfire_runs_on_every_os_and_warns_on_a_chat_only_daemon() {
         json!({"completions": true, "log": ws.path("hip.jsonl")}),
     );
     daemon.configure(&ws);
-    let (code, v) = ws.run(&["backend", "show"], false);
+    let (code, v) = ws.run(&["backend", "show"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["warnings"], json!([]), "{v}");
     let (code, v) = ws.eval(&["--model", "qwen2-mini", "--hipfire-requantize", "off"]);

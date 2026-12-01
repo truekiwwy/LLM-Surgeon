@@ -207,8 +207,8 @@ fn effect(tool: &str, args: &Value) -> Effect {
     let has = |k: &str| !args[k].is_null();
     let mode = args["mode"].as_str().unwrap_or("");
     let external = weight_surgeon::i18n::pick(
-        "runs an external program of the toolchain (llama.cpp)",
-        "exécute un programme externe de la chaîne d'outils (llama.cpp)",
+        "runs an external inference engine (mistral.rs, hipfire or a remote server)",
+        "exécute un moteur d'inférence externe (mistral.rs, hipfire ou un serveur distant)",
     )
     .to_owned();
     let writes =
@@ -265,13 +265,7 @@ fn effect(tool: &str, args: &Value) -> Effect {
             Effect::Destructive(vec![weight_surgeon::i18n::pick("merges the adapter into the working copy", "fusionne l'adaptateur dans la copie de travail").into()])
         }
         "surgeon_autotune" if !has("out") => Effect::Read,
-        "surgeon_eval" => {
-            let mut r = vec![external];
-            if has("export_gguf") {
-                r.push(weight_surgeon::i18n::pick("writes a GGUF", "écrit un GGUF").into());
-            }
-            Effect::Write(r)
-        }
+        "surgeon_eval" => Effect::Write(vec![external]),
         "surgeon_pipeline" => match args["action"].as_str().unwrap_or("") {
             "status" | "report" => Effect::Read,
             "cancel" => Effect::Destructive(vec![weight_surgeon::i18n::pick("stops the job and deletes its copy", "arrête le job et supprime sa copie").into()]),

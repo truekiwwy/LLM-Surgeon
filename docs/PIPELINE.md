@@ -331,9 +331,7 @@ Every file is written whole, through a temporary file then a rename.
   - SHA-256 of the configuration, the model, each set and each vector;
   - bootstrap seed;
   - options;
-  - the actual engine (`backend`, for example `native-cpu`, `mistralrs (batch=1)` or
-    `llama-server (Vulkan, ngl=99, batch=1)`) and the llama.cpp folder, or "not used" for
-    the native backend.
+  - the actual engine (`backend`, for example `native-cpu`, `mistralrs (batch=1)`).
 
 ## 7. Usage
 
@@ -366,9 +364,9 @@ Through MCP, `surgeon_pipeline` with `action` ∈ `plan`, `start`, `status`, `ca
 - **Binary pillars on CPU or GPU, drifts always native.** `safety`, `unblocking` and
   `gsm8k` generate with the job's backend: `auto` (default: the engine of the machine's GPU,
   `native` without a GPU), `native` (CPU, alias `cpu`), `mistralrs` (mistral.rs on the
-  SafeTensors working copy, no conversion), `llama-server` (GPU through llama.cpp) or
+  SafeTensors working copy, no conversion) or
   `hipfire` (an already running daemon, any system). `backend` block of `pipeline.json`,
-  options `--backend`, `--gpu-layers`, `--batch-size`, `--llama-cpp-dir`, `--mistralrs-dir`,
+  options `--backend`, `--batch-size`, `--mistralrs-dir`,
   `--mistralrs-bin`, `--hipfire-bin`, `--hipfire-url`, or user configuration:
   [BACKENDS.md](BACKENDS.md). The job is bound to its backend; a missing engine stops
   `pipeline run` before any computation; `kl` and `logits` read native logits.

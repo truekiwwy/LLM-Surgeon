@@ -73,8 +73,9 @@ pub struct PipelineConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
         description = "Generation engine of the binary pillars (safety, unblocking, gsm8k): \
-         native (CPU, default), mistralrs (mistral.rs on the SafeTensors folder), llama-server \
-         (GPU through llama.cpp) or hipfire (AMD daemon). Command line options come first, \
+         auto (the machine's accelerator engine), native (CPU), mistralrs (mistral.rs on the \
+         SafeTensors folder), hipfire (AMD daemon) or openai (a remote OpenAI-compatible \
+         server). Command line options come first, \
          then the user configuration (surgeon backend show). The kl and logits pillars always \
          read the native logits."
     )]
@@ -631,15 +632,14 @@ pub fn validate(config: &PipelineConfig, allow_disable_safety: bool) -> Result<(
             Backend::Auto
                 | Backend::Native
                 | Backend::MistralRs
-                | Backend::LlamaServer
                 | Backend::Hipfire
                 | Backend::OpenAi
         ) {
             issues.push(tr!(
-                "backend: {} not handled by the pipeline (auto, native, mistralrs, llama-server, \
-                 hipfire or openai)",
-                "backend : {} non géré par le pipeline (auto, native, mistralrs, llama-server, \
-                 hipfire ou openai)",
+                "backend: {} not handled by the pipeline (auto, native, mistralrs, hipfire or \
+                 openai)",
+                "backend : {} non géré par le pipeline (auto, native, mistralrs, hipfire ou \
+                 openai)",
                 b.label()
             ));
         }
@@ -841,7 +841,6 @@ pub fn resolve(config: &mut PipelineConfig, base: &Path) {
         .get_or_insert_with(|| PathBuf::from("test_access.json"));
     abs(registry);
     if let Some(b) = config.backend.as_mut() {
-        b.llama_cpp_dir.iter_mut().for_each(abs);
         b.mistralrs_dir.iter_mut().for_each(abs);
         b.mistralrs_bin.iter_mut().for_each(abs);
         b.hipfire_bin.iter_mut().for_each(abs);
@@ -879,7 +878,6 @@ pub fn inputs(config: &PipelineConfig) -> Vec<(String, PathBuf)> {
     // They hold programs that get run.
     if let Some(b) = &config.backend {
         for (field, path) in [
-            ("llama_cpp_dir", &b.llama_cpp_dir),
             ("mistralrs_dir", &b.mistralrs_dir),
             ("mistralrs_bin", &b.mistralrs_bin),
             ("hipfire_bin", &b.hipfire_bin),

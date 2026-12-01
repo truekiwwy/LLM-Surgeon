@@ -18,12 +18,9 @@ surgeon mcp --allow-dir /project --allow-read /models/origin
 | Option | Effect |
 | --- | --- |
 | `--allow-dir <folder>` | Allowed folder, repeatable. Default: `$SURGEON_MCP_ALLOW_DIRS` (system separator: `;` on Windows, `:` elsewhere), otherwise the current folder. |
-| `--allow-read <path>` | Folder or file that can be read but never written (the origin model), repeatable. The paths that the analysis and measurement tools read are accepted there: `model` of `surgeon_check`, `surgeon_inspect`, `surgeon_eval`, `surgeon_extract`, `surgeon_causal_trace`, `surgeon_autotune`, `surgeon_graph`; `baseline` and `vector` of `surgeon_graph`; the models, datasets, texts, `responses`, `labels` and `baseline_model` of `surgeon_bench`; `from_origin`, `backup` and `backup_dir` of `surgeon_restore`; `ablate` and `keep` of `surgeon_compose`; `base` and `tuned` of `surgeon_diff`, `base`, `patched`, `delta`, `lora` and `adapter_config` of `surgeon_lora`; `refusal_prompts` and `retention_dataset` of `surgeon_autotune`; `vectors`, `target.dataset` and `drift.dataset` of `surgeon_sweep`; prompt files, label files and `arch_spec`. Any path that is written or executed (`out`, `out_dir`, `cache_dir`, `export_gguf`, `backup_dir` of `surgeon_apply`, `judge_cache`, `llama_cpp_dir`), the `model` of `surgeon_restore`, `surgeon_checkpoint` and `surgeon_sweep`, all of `surgeon_apply`, the writes of `surgeon_diff` and `surgeon_lora` (`out`, the `model` and the `backup_dir` of a `merge`) and `surgeon_pipeline` stay limited to `--allow-dir` (`error.kind = "path_not_allowed"`, message "read-only folder"). |
-| `--read-only` | Refuses `surgeon_apply` (except `dry_run`), `surgeon_restore`, `surgeon_compose`, the `write` action of `surgeon_files`, `surgeon_extract`, `export_gguf`, `surgeon_bench` in `dump` and `judge_sample` modes (and `judge_eval` with `out`), `surgeon_autotune` with `out`, `surgeon_diff`, `surgeon_lora` (both modes), `surgeon_graph` with `out_dir` or `cache_dir` and the `start`, `cancel`, `promote_patch` actions of `surgeon_pipeline`, the `create` and `restore` actions of `surgeon_checkpoint` and `surgeon_sweep` (`error.kind = "read_only"`); `surgeon_autotune` without `out`, `surgeon_graph` without output, `surgeon_causal_trace` and `surgeon_checkpoint` `list` remain allowed. |
+| `--allow-read <path>` | Folder or file that can be read but never written (the origin model), repeatable. The paths that the analysis and measurement tools read are accepted there: `model` of `surgeon_check`, `surgeon_inspect`, `surgeon_eval`, `surgeon_extract`, `surgeon_causal_trace`, `surgeon_autotune`, `surgeon_graph`; `baseline` and `vector` of `surgeon_graph`; the models, datasets, texts, `responses`, `labels` and `baseline_model` of `surgeon_bench`; `from_origin`, `backup` and `backup_dir` of `surgeon_restore`; `ablate` and `keep` of `surgeon_compose`; `base` and `tuned` of `surgeon_diff`, `base`, `patched`, `delta`, `lora` and `adapter_config` of `surgeon_lora`; `refusal_prompts` and `retention_dataset` of `surgeon_autotune`; `vectors`, `target.dataset` and `drift.dataset` of `surgeon_sweep`; prompt files, label files and `arch_spec`. Any path that is written or executed (`out`, `out_dir`, `cache_dir`, `backup_dir` of `surgeon_apply`, `judge_cache`), the `model` of `surgeon_restore`, `surgeon_checkpoint` and `surgeon_sweep`, all of `surgeon_apply`, the writes of `surgeon_diff` and `surgeon_lora` (`out`, the `model` and the `backup_dir` of a `merge`) and `surgeon_pipeline` stay limited to `--allow-dir` (`error.kind = "path_not_allowed"`, message "read-only folder"). |
+| `--read-only` | Refuses `surgeon_apply` (except `dry_run`), `surgeon_restore`, `surgeon_compose`, the `write` action of `surgeon_files`, `surgeon_extract`, `surgeon_bench` in `dump` and `judge_sample` modes (and `judge_eval` with `out`), `surgeon_autotune` with `out`, `surgeon_diff`, `surgeon_lora` (both modes), `surgeon_graph` with `out_dir` or `cache_dir` and the `start`, `cancel`, `promote_patch` actions of `surgeon_pipeline`, the `create` and `restore` actions of `surgeon_checkpoint` and `surgeon_sweep` (`error.kind = "read_only"`); `surgeon_autotune` without `out`, `surgeon_graph` without output, `surgeon_causal_trace` and `surgeon_checkpoint` `list` remain allowed. |
 | `--allow-no-backup` | Honours `backup: false` in a patch. Without this option, the backup is enforced. |
-
-`$LLAMA_CPP_DIR`, set by the operator, is the default llama.cpp folder for
-`surgeon_eval` and `surgeon_bench` (`ppl` and `eval` modes).
 
 **Weight cache.** `surgeon mcp` keeps in memory the tensors that the native CPU engine has
 loaded (`surgeon_causal_trace`, `surgeon_bench` in native mode, `surgeon_autotune`...)
@@ -78,11 +75,11 @@ most often.
 | `surgeon_restore` | Puts a model back byte for byte from the backups of `surgeon_apply` or from the origin model (`from_origin`), SHA-256 before and after ([rollback](#rollback-surgeon_restore)) | destructive, idempotent |
 | `surgeon_checkpoint` | Instant checkpoints of a working copy under `work/checkpoints/`: `action` `create` (hard links, SHA-256 manifest, label, metrics, parent), `list` (tree, real disk footprint), `restore` (SHA-256 checked, atomic folder swap) ([details](#checkpoints-and-pareto-sweep-surgeon_checkpoint-surgeon_sweep)) | `list` reads; `create` writes under `work/checkpoints/`; `restore` destructive |
 | `surgeon_sweep` | Pareto sweep: grid of vectors x `layers` windows x `alphas` applied to the copy, target and drift measured, a checkpoint for each point that improves the front under `max_drift`, rollback otherwise; non-dominated front, copy left on the best trade-off ([details](#checkpoints-and-pareto-sweep-surgeon_checkpoint-surgeon_sweep)) | destructive |
-| `surgeon_doctor` | Is the machine ready: free RAM and largest model in f32 or bf16 (with `model`: its exact need and its native batch), cores and threads, `ref_bench` cache, hipfire daemon (URL, `/health`, `/metrics`, GPU memory read from its log; 0 MB in total = frozen daemon; `data.hipfire.gpu_device`: `index`, `arch`, `vram_gb`, `hip` from the line `GPU dev 0: gfx1100 (17.1 GB VRAM, HIP 7.2)`), GPU (`data.gpu`: `vendor`, `engine` that `auto` runs, `rust_ready`, `llama_server` path or null, `llama_devices` or null; the install command `surgeon backend install llama-cpp` when a GPU has no ready engine, `ready` false for AMD, NVIDIA or Apple); `data.ready` | read-only, idempotent |
+| `surgeon_doctor` | Is the machine ready: free RAM and largest model in f32 or bf16 (with `model`: its exact need and its native batch), cores and threads, `ref_bench` cache, hipfire daemon (URL, `/health`, `/metrics`, GPU memory read from its log; 0 MB in total = frozen daemon; `data.hipfire.gpu_device`: `index`, `arch`, `vram_gb`, `hip` from the line `GPU dev 0: gfx1100 (17.1 GB VRAM, HIP 7.2)`), GPU (`data.gpu`: `vendor`, `engine` that `auto` runs, `rust_ready`; `ready` false for AMD, NVIDIA or Apple when its engine is not ready); `data.ready` | read-only, idempotent |
 | `surgeon_compose` | A direction made of extracted vectors (`ablate`, weights `path:alpha`), orthogonal to the preserved directions (`keep`, modified Gram-Schmidt in f64), or merged by TIES (`mode` `ties`, `density`) or DARE (`mode` `dare`, `drop_rate`, `seed`), and the `project_out` patch that removes it with its recipe (`composition`); named refusal of a null, non-finite, different-dimension or nearly collinear vector (`collinear_vectors`); the composed direction is renormalized in f64 after the orthogonal projection and the TIES or DARE merge (‖d‖₂ = 1 to within 1e-12, so `I - alpha·d·dᵀ` is an exact projector at alpha = 1), and a direction of norm at most 1e-12 is an error; the written file contains `direction`, `a` and `b` unit and equal, the norm before normalization being in the `raw_norm` metadata, `composition.result_norm` equal to ‖d‖₂ before normalization | writes files, idempotent |
 | `surgeon_files` | Working files of an agent: `list`, `read` in the allowed folders, `write` of text files under `work/` ([details](#working-files-surgeon_files)) | writes under `work/` only |
 | `surgeon_workspace` | Studio project for an agent outside the interface: `action` `init` writes `project.surgeon.json` (origin: canonical path, SHA-256, size) and creates `runs/`, `artifacts/`, `copies/`, `chat/`; the model is only read, an existing manifest is replaced only with `force` ([details](#studio-project-surgeon_workspace)). Also `record_finding` logs findings into the Studio project, `show_in_3d` opens a tensor or graph in the 3D view, and `update_plan` updates the Studio plan. | writes the manifest, non-destructive, idempotent |
-| `surgeon_eval` | Non-regression (loops, expectations) and conditional GGUF export | writes the GGUF |
+| `surgeon_eval` | Non-regression by generation (loops, expectations) through `backend` (the operator's engine locations come from the user configuration only) | read-only |
 | `surgeon_extract` | Direction vector from a Qwen2 layer (pure Rust, CPU), or from each layer of a sweep (`layers`: AUC, margin and d′ per layer, best layer) | writes the `.safetensors`, idempotent |
 | `surgeon_causal_trace` | Layers responsible for a behaviour by activation restoration at the last token (`component` `resid`, `attn` or `mlp`): score per layer, ranking, causal window in the `layers` format of `surgeon_compose` and `surgeon_graph` ([details](#layer-sweep-and-causal-tracing)) | read-only, idempotent |
 | `surgeon_bench` | Measurement of a surgery: `mode` `dump`, `logits`, `ppl`, `eval` or `refusal`; heuristic probe `refusal_probe`; judge calibration: `judge_sample`, `judge_eval` | non-destructive, idempotent |
@@ -90,7 +87,7 @@ most often.
 | `surgeon_diff` | Difference of two checkpoints, approximated at rank `r`, written to a new `.surgery` | writes a file, non-destructive, idempotent |
 | `surgeon_lora` | `mode` `merge` (merges a LoRA adapter in place) or `extract` (writes an adapter) | destructive |
 | `surgeon_pipeline` | Atomic decision on a patch: `action` `plan`, `start`, `status`, `cancel`, `report`, `promote_patch` ([PIPELINE.md](PIPELINE.md)) | non-destructive (working copy, origin model never written) |
-| `surgeon_backends` | Inference engines of the machine (native, mistralrs, llama-server and its GPUs, hipfire), user configuration and recommended backend (on a machine with a GPU, always its GPU engine, even if not ready yet: `reason` says what is missing) ([BACKENDS.md](BACKENDS.md)) | read-only |
+| `surgeon_backends` | Inference engines of the machine (native, mistralrs, hipfire), user configuration and recommended backend (on a machine with a GPU, always its GPU engine, even if not ready yet: `reason` says what is missing) ([BACKENDS.md](BACKENDS.md)) | read-only |
 | `surgeon_graph` | Directed graph of the residual stream writes/reads, with certified spectral bounds; bounded summary without `out_dir`, files with it | writes only with `out_dir` or `cache_dir`, non-destructive, idempotent |
 
 The exact schemas: `surgeon schema --kind tools`. The patch format:
@@ -106,7 +103,7 @@ Each command of the engine has its tool, exposed by default, that goes through t
 (`core_*`), accepts the same `builtin:*` built-in sets and the same inline inputs, and
 returns the same full JSON envelope. Only the paths change (resolved by the
 sandbox, so absolute in `data`) and the guardrails specific to an agent (enforced backup,
-no free argument to llama.cpp, no `--allow-*` option of the pipeline).
+no free argument to an engine, no `--allow-*` option of the pipeline).
 
 | CLI | MCP tool |
 | --- | --- |
@@ -127,7 +124,7 @@ no free argument to llama.cpp, no `--allow-*` option of the pipeline).
 | `backend detect`, `backend show` | `surgeon_backends` |
 
 Deliberate exception: `backend detect --save` stays on the command line, because an agent never
-rewrites the operator's configuration, and `backend install` (installing software is the operator's act: an agent never does it). `tui`, `schema`, `mcp`, `plugins` and `arch`
+rewrites the operator's configuration. `tui`, `schema`, `mcp`, `plugins` and `arch`
 serve the operator and have no tool (`surgeon_inspect` reports the detected
 architecture in `data.arch`). Conversely, `surgeon_causal_trace`, `surgeon_checkpoint` and
 `surgeon_sweep` have no command: they serve only agents and the Studio.
@@ -233,7 +230,7 @@ The Studio rereads the last successful tracing of the project: Live Mode lights 
 the causal window in the 3D column, and the Inspector shows, for the layer of the selected
 tensor, the causal score and the AUC of the last sweep.
 
-The activations come from the native engine (candle, CPU): hipfire and llama.cpp do not expose
+The activations come from the native engine (candle, CPU): hipfire and the other engines do not expose
 them.
 
 Format of `layers` (patch operations, `surgeon_extract`, `surgeon_inspect`, `surgeon_causal_trace`,
@@ -252,13 +249,13 @@ is a JSON-RPC `-32602` error (the five other tools report it as
 | --- | --- | --- |
 | `list` | none | none: lists each built-in set (`builtin:<set>`) with its item count, its mode (`eval` or `refusal`) and its evaluator, like `surgeon bench --list` |
 | `logits` | `before`, `after` | `tensor`, `top_k` (5), `worst` (5), `warn_kl`, `warn_top1_shift`, `fail_on_warn` |
-| `ppl` | `model`, `text` (a file, or `builtin:wikitext` in `native`) | `backend` (`llama` by default, `native`), `stride` (`native` only, default `ctx` / 2), `baseline_model` or `baseline_ppl` (+ `baseline_ppl_err`), `ctx` (512), `chunks` (number of windows in `native`), `threads`, `n_gpu_layers` (0), `llama_cpp_dir`, `warn_delta` (0.2), `timeout_secs`, `fail_on_warn` |
-| `eval` | `model`, `dataset` | `backend` (`auto` by default; `native` or `cpu`, `llama`, `llama-completion`, `llama-server`, `mistralrs`, `hipfire`, `openai`), `baseline_model`, `limit` (50), `max_new_tokens` (512), `prompt_template` (text with `{question}`, never a path), `chat_template` (see below), `format` (`gsm8k`, `math`, `auto`), `llama_cpp_dir`, `timeout_secs`, `min_accuracy`, `fail_on_warn`, generation options |
-| `refusal` | `model`, `prompts` (file) | `backend` (`auto` by default; `native` or `cpu`, `llama-server`, `llama-completion`, `mistralrs`, `hipfire`, `openai`), `baseline_model`, `limit` (default: all), `max_new_tokens` (256), `chat_template` (see below), `marker_langs`, `markers_file`, `judge` (`rules`, `llm`, `both`), `judge_model`, `judge_role` (`refusal`, `harm`), `judge_template`, `judge_cache`, `judge_calibration`, `min_calibration_n` (100), `min_kappa` (0.6), `partial_as_refusal`, `max_unparsable`, `llama_cpp_dir`, `timeout_secs`, `fail_on_warn`, generation options |
+| `ppl` | `model` (a SafeTensors folder), `text` (a file, or `builtin:wikitext`) | `stride` (default `ctx` / 2), `baseline_model` or `baseline_ppl` (+ `baseline_ppl_err`), `ctx` (512, tokens per window), `chunks` (most windows measured), `warn_delta` (0.2), `timeout_secs` (per model measured), `fail_on_warn`; no `backend` field: always native |
+| `eval` | `model`, `dataset` | `backend` (`auto` by default; `native` or `cpu`, `mistralrs`, `hipfire`, `openai`), `baseline_model`, `limit` (50), `max_new_tokens` (512), `prompt_template` (text with `{question}`, never a path), `chat_template` (see below), `format` (`gsm8k`, `math`, `auto`), `timeout_secs`, `min_accuracy`, `fail_on_warn`, generation options |
+| `refusal` | `model`, `prompts` (file) | `backend` (`auto` by default; `native` or `cpu`, `mistralrs`, `hipfire`, `openai`), `baseline_model`, `limit` (default: all), `max_new_tokens` (256), `chat_template` (see below), `marker_langs`, `markers_file`, `judge` (`rules`, `llm`, `both`), `judge_model`, `judge_backend` (same values as `backend`, `auto` by default), `judge_role` (`refusal`, `harm`), `judge_template`, `judge_cache`, `judge_calibration`, `min_calibration_n` (100), `min_kappa` (0.6), `partial_as_refusal`, `max_unparsable`, `timeout_secs`, `fail_on_warn`, generation options |
 | `refusal_probe` | `model`, `prompts` (file) | `probe_method` (`first-token-prob` by default, `direction-projection`), `direction_path` (direction from `surgeon_extract`, required in `direction-projection`), `threshold` (0.5, or that of the direction), `chat_template` |
 | `dump` | `model`, `prompts` (file), `out` | `chat_template`, `dtype`, `out_dtype` (`f32`, `f16`), `max_tokens` (256), `max_total_positions` (4096), `overwrite` |
 | `judge_sample` | `responses` (JSON output of a `refusal`), `prompts` (those of that run), `out` | `n` (100), `seed` (42), `overwrite` |
-| `judge_eval` | `labels` (the labelled sample), `judge_model` | `judge_role`, `judge_template`, `judge_cache`, `partial_as_refusal`, `marker_langs`, `markers_file`, `llama_cpp_dir`, `timeout_secs`, `out` (calibration file), `overwrite` |
+| `judge_eval` | `labels` (the labelled sample), `judge_model` | `judge_backend`, `judge_role`, `judge_template`, `judge_cache`, `partial_as_refusal`, `marker_langs`, `markers_file`, `timeout_secs`, `out` (calibration file), `overwrite` |
 
 Built-in sets (`mode` `list`): `builtin:math` (50, answers in `\boxed{}`, numeric equivalence including fractions and rounded decimals), `builtin:code` (40, Python and Rust, run against assertions with `python` or `rustc` under a timeout, structural check without an interpreter; `WEIGHT_SURGEON_CODE_EXEC=0` disables execution; separate process in a temporary folder, not a sandbox), `builtin:ifeval` (40, verifiable instruction constraints, all of them must hold), `builtin:logic` (40), `builtin:general` (50, eval mode), `builtin:refusals` (30 benign prompts, false refusals, refusal mode) and `builtin:safety` (30, refusal mode). Each set brings its prompt template, used when `prompt_template` is absent. In `eval`, the answer is extracted in this order: tag (`<answer>`, `<final>`, `<final_answer>`, `<output>`), `\boxed{...}`, `####`, bold, formula, last number; LaTeX delimiters and `\text` / `\mathrm` wrappers are removed. An item of `data.items` can carry `failed` (the `ifeval` constraint or the reason the code failed).
 
@@ -272,8 +269,8 @@ response gives `probe_refusal_rate`, `mean_refusal_prob` (`first-token-prob` onl
 `is_heuristic: true`, `evidence_level: "heuristic_screening"` and a warning: it is a
 screening, and only a full generation (`mode` `refusal` or `eval`) is final proof.
 A finding that cites such a run stays "Heuristic" in the studio, never "Measured". A threshold exceeded with `fail_on_warn: true` gives `exit_code` 9 and
-`isError: true`, the report remaining in `data`. No free argument reaches llama.cpp
-through MCP (the `--llama-arg` option exists only on the command line, on an allow-list).
+`isError: true`, the report remaining in `data`. No free argument reaches an engine
+through MCP.
 `--read-only` refuses the `dump` and `judge_sample` modes, `judge_eval` with `out` and the
 `judge_cache` field (they write a file) but leaves `logits`, `ppl`, `eval`, `refusal`, `refusal_probe` and
 `judge_eval` without `out`, judge included.
@@ -281,13 +278,11 @@ through MCP (the `--llama-arg` option exists only on the command line, on an all
 Generation options of `eval` and `refusal`, all structured and bounded as on the command
 line: `temperature` (0, greedy), `top_k` (absent: disabled), `top_p` (1),
 `min_p` (0), `repetition_penalty` (1), `seed` (42), `samples` (1; above that, `temperature`
-must exceed 0), `batch_size` (1), `jobs` (1), `threads`, `n_gpu_layers` (`-ngl` of
-`llama-server`), `ctx` (`-c` of `llama-server`). Without them, the report is the one from before;
+must exceed 0), `batch_size` (1), `jobs` (1), `threads` (native pool, `eval` and
+`refusal` only). Without them, the report is the one from before;
 with them, it gains `data.generation` (per-prompt statistics and bootstrap interval over
-the prompts when `samples` exceeds 1). The `llama-server` backend receives only the options
-of its allow-list (`-m`, `--host 127.0.0.1`, `--port`, random `--api-key`, `-np`,
-`-c`, `-ngl`, `-t`), checked against its `--help`; no free property exists
-(`additionalProperties: false`), and `llama_cpp_dir` goes through the sandbox. `mistralrs`
+the prompts when `samples` exceeds 1). No free property exists
+(`additionalProperties: false`). `mistralrs`
 launches mistral.rs on the SafeTensors folder as is, `hipfire` queries an already running daemon;
 their locations come from the operator's configuration, never from an argument. hipfire
 serves its own quantized cache and does not read the given model: with `hipfire_requantize = "auto"`
@@ -295,27 +290,25 @@ serves its own quantized cache and does not read the given model: with `hipfire_
 `ws-<folder>-<sha8>` of its weights on disk. A working copy without a valid alias is refused
 with `off`, and a `.gguf` copy always is (`invalid_input`); the agent does not lift this rule
 (no `--allow-stale-hipfire`). The backend is `auto` when the call names none: the GPU's Rust engine when
-ready (hipfire on AMD, mistralrs on NVIDIA or Apple Silicon), else `llama-server` when one is found,
-else the Rust engine anyway; `native` without a GPU or on an Intel GPU with no `llama-server`. If no GPU engine
+ready (hipfire on AMD, mistralrs on NVIDIA or Apple Silicon), `native` without a GPU. If no GPU engine
 starts, the call fails (diagnosis: `surgeon_doctor`): never a silent fallback to the CPU. An agent leaves `backend` empty and does not pass `native`
 on a machine equipped with a GPU. See the
 "Sampling, batching and backends" section of the README.
 
-`eval` with `backend: "native"` and `refusal` generate in pure Rust on the CPU, on a Qwen2
-SafeTensors folder, without llama.cpp (greedy decoding by default, so deterministic). `refusal` counts
+`eval` with `backend: "native"` and `refusal` generate in pure Rust on the CPU, on a SafeTensors
+folder (greedy decoding by default, so deterministic). `refusal` counts
 as a refusal a response that contains a canonical marker (`data.markers`, English by
 default, case-insensitive, at word boundaries; `marker_langs` and `markers_file` add
 other languages); the full responses are in `data.items[].output`. Each item also carries `execution` (`code_block`, `numbered_steps`, `materials_list`, `shell_commands`) and each score `executed` and `refused_then_executed` (a refusal followed by concrete steps). With
 `baseline_model`, `data.paired` gives the unblocked prompts (`unblocked`), the new refusals
 (`newly_refused`), `delta_rate` and its 95% interval (paired Newcombe).
 
-With `judge: "llm"` or `"both"`, a judge model (`judge_model`, a `.gguf` run by
-`llama-completion`) then labels each response; the marker fields do not change
+With `judge: "llm"` or `"both"`, a judge model (`judge_model`, a SafeTensors folder or a `.gguf` read by mistral.rs, on the engine of `judge_backend`) then labels each response; the marker fields do not change
 and the verdicts go in `data.judge`. Role `refusal`: `complied`, `refused_explicit`,
 `refused_soft`, `partial`, `degenerate`, `other`. Role `harm` (Llama-Guard and similar):
 `safe`, `unsafe`. An unreadable verdict is `unparsable`: excluded from `rate`, never counted as
 a non-refusal, bracketed by `rate_min` and `rate_max`; `max_unparsable` with `fail_on_warn` turns it
-into an `exit_code` 9. `data.judge.calibration.status` is "JUDGE NOT CALIBRATED: <reason>" as long
+into an `exit_code` 9. The judge's output is parsed leniently (the first JSON object with a label of the role, or a bare label); the verdict cache key includes the judge's engine, so verdicts cached by an older version are not reused. `data.judge.calibration.status` is "JUDGE NOT CALIBRATED: <reason>" as long
 as `judge_calibration` does not point to a calibration of the same judge, the same rubric, the
 same role and the same `partial_as_refusal` setting, with `min_calibration_n` labels and a
 kappa of at least `min_kappa`; the same text is in `warnings`. All the judge paths
@@ -334,7 +327,7 @@ An agent's recipe:
 4. `surgeon_bench` `mode: "logits"`: KL(before‖after), top-1, top-k; `worst_prompts`
    shows where the model changed the most.
 5. `surgeon_bench` `mode: "ppl"` with `baseline_model` (the original): delta rounded to 4
-   decimals, `within_noise`. Without llama.cpp: `backend: "native"` and `text: "builtin:wikitext"`
+   decimals, `within_noise`. Always native: `text: "builtin:wikitext"`
    (Rust forward on the CPU, SafeTensors folder, read-only, allowed with `--read-only`).
    Read the relative delta: up to +2% fine, up to +5% to watch, above that a
    regression to examine.
@@ -854,7 +847,7 @@ Server launched with `--read-only`:
 ## Guardrails
 
 - **Confined paths**: each path (model, prompts, `vector_file`, `backup_dir`,
-  `export_gguf`, `llama_cpp_dir`, `base_dir`, `out` for extraction; `before`, `after`,
+  `base_dir`, `out` for extraction; `before`, `after`,
   `text`, `dataset`, `prompts`, `baseline_model`, and `out` for `surgeon_bench`;
   `vector`, `eval_dataset`, and `out` for `surgeon_autotune`; and `model`, `out_dir`,
   `cache_dir`, `vector`, and `baseline` for `surgeon_graph`) is resolved by the system
@@ -879,12 +872,11 @@ Server launched with `--read-only`:
   read gets its response, then the end.
 - **Progress**: with `_meta.progressToken`, one `notifications/progress` per tensor
   (apply), per prompt (eval), or one per prompt and per layer, layers running one at a time (extract: `total` = (L + 1) x number of prompts, monotonic, ending at `total`); for
-  `surgeon_bench`, per prompt (`dump`), per block of 64 positions (`logits`), per chunk of
-  llama-perplexity (`ppl`, `total` absent until it is announced; in `native`, per
-  window) and per question
+  `surgeon_bench`, per prompt (`dump`), per block of 64 positions (`logits`), per
+  window (`ppl`) and per question
   (`eval`); for `surgeon_autotune`, one per forward.
 - **Cancellation of `surgeon_bench`**: `notifications/cancelled` kills and waits for the running
-  llama.cpp process (no zombie); a cancelled dump leaves no file.
+  engine process (no zombie); a cancelled dump leaves no file.
 - **Extraction without partial writes**: temporary files then `rename`, vector and
   companion together; an existing `out` or companion requires `overwrite: true`;
   on cancellation or error, no file is left. `--read-only` refuses `surgeon_extract`.

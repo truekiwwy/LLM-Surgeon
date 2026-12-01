@@ -1708,62 +1708,6 @@
           ]
         },
         {
-          "action": "Set",
-          "aliases": null,
-          "default_values": [],
-          "env": null,
-          "global": false,
-          "hidden": false,
-          "id": "export_gguf",
-          "long": "export-gguf",
-          "num_args": "1",
-          "positional": false,
-          "possible_values": [],
-          "required": false,
-          "short": null,
-          "value_names": [
-            "EXPORT_GGUF"
-          ]
-        },
-        {
-          "action": "Set",
-          "aliases": null,
-          "default_values": [
-            "Q4_K_M"
-          ],
-          "env": null,
-          "global": false,
-          "hidden": false,
-          "id": "quant",
-          "long": "quant",
-          "num_args": "1",
-          "positional": false,
-          "possible_values": [],
-          "required": false,
-          "short": null,
-          "value_names": [
-            "QUANT"
-          ]
-        },
-        {
-          "action": "Set",
-          "aliases": null,
-          "default_values": [],
-          "env": "LLAMA_CPP_DIR",
-          "global": false,
-          "hidden": false,
-          "id": "llama_cpp_dir",
-          "long": "llama-cpp-dir",
-          "num_args": "1",
-          "positional": false,
-          "possible_values": [],
-          "required": false,
-          "short": null,
-          "value_names": [
-            "LLAMA_CPP_DIR"
-          ]
-        },
-        {
           "action": "SetTrue",
           "aliases": null,
           "default_values": [
@@ -1781,6 +1725,213 @@
           "short": null,
           "value_names": [
             "ALLOW_DEGRADED"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "backend",
+          "long": "backend",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [
+            "auto",
+            "native",
+            "hipfire",
+            "mistralrs",
+            "openai"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "BACKEND"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "batch_size",
+          "long": "batch-size",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "BATCH_SIZE"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": "MISTRALRS_DIR",
+          "global": false,
+          "hidden": false,
+          "id": "mistralrs_dir",
+          "long": "mistralrs-dir",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "MISTRALRS_DIR"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "mistralrs_bin",
+          "long": "mistralrs-bin",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "MISTRALRS_BIN"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "hipfire_bin",
+          "long": "hipfire-bin",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "HIPFIRE_BIN"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "hipfire_url",
+          "long": "hipfire-url",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "HIPFIRE_URL"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "hipfire_requantize",
+          "long": "hipfire-requantize",
+          "num_args": "0..=1",
+          "positional": false,
+          "possible_values": [
+            "off",
+            "auto"
+          ],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "HIPFIRE_REQUANTIZE"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "url",
+          "long": "url",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "URL"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "api_key_env",
+          "long": "api-key-env",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "API_KEY_ENV"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "reload_hook",
+          "long": "reload-hook",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "RELOAD_HOOK"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
+          "id": "ca_cert",
+          "long": "ca-cert",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "CA_CERT"
           ]
         },
         {
@@ -3531,62 +3682,6 @@
             {
               "action": "Set",
               "aliases": null,
-              "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "threads",
-              "long": "threads",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "THREADS"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [
-                "0"
-              ],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "n_gpu_layers",
-              "long": "n-gpu-layers",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "N_GPU_LAYERS"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": "LLAMA_CPP_DIR",
-              "global": false,
-              "hidden": false,
-              "id": "llama_cpp_dir",
-              "long": "llama-cpp-dir",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "LLAMA_CPP_DIR"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
               "default_values": [
                 "0.2"
               ],
@@ -3623,24 +3718,6 @@
               ]
             },
             {
-              "action": "Append",
-              "aliases": null,
-              "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "llama_args",
-              "long": "llama-arg",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "LLAMA_ARGS"
-              ]
-            },
-            {
               "action": "SetTrue",
               "aliases": null,
               "default_values": [
@@ -3658,33 +3735,6 @@
               "short": null,
               "value_names": [
                 "FAIL_ON_WARN"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "backend",
-              "long": "backend",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [
-                "llama",
-                "auto",
-                "native",
-                "llama-completion",
-                "llama-server",
-                "hipfire",
-                "mistralrs",
-                "openai"
-              ],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "BACKEND"
               ]
             },
             {
@@ -3859,11 +3909,8 @@
               "num_args": "1",
               "positional": false,
               "possible_values": [
-                "llama",
                 "auto",
                 "native",
-                "llama-completion",
-                "llama-server",
                 "hipfire",
                 "mistralrs",
                 "openai"
@@ -3999,24 +4046,6 @@
               "short": null,
               "value_names": [
                 "FORMAT"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": "LLAMA_CPP_DIR",
-              "global": false,
-              "hidden": false,
-              "id": "llama_cpp_dir",
-              "long": "llama-cpp-dir",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "LLAMA_CPP_DIR"
               ]
             },
             {
@@ -4295,42 +4324,6 @@
               "action": "Set",
               "aliases": null,
               "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "gpu_layers",
-              "long": "gpu-layers",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "GPU_LAYERS"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "ctx_size",
-              "long": "ctx-size",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "CTX_SIZE"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
               "env": "MISTRALRS_DIR",
               "global": false,
               "hidden": false,
@@ -4490,27 +4483,6 @@
               "short": null,
               "value_names": [
                 "CA_CERT"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "gguf_dtype",
-              "long": "gguf-dtype",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [
-                "f16",
-                "f32"
-              ],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "GGUF_DTYPE"
               ]
             },
             {
@@ -5135,6 +5107,30 @@
             {
               "action": "Set",
               "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "judge_backend",
+              "long": "judge-backend",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "auto",
+                "native",
+                "hipfire",
+                "mistralrs",
+                "openai"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "JUDGE_BACKEND"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
               "default_values": [
                 "refusal"
               ],
@@ -5209,24 +5205,6 @@
               "short": null,
               "value_names": [
                 "PARTIAL_AS_REFUSAL"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": "LLAMA_CPP_DIR",
-              "global": false,
-              "hidden": false,
-              "id": "llama_cpp_dir",
-              "long": "llama-cpp-dir",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "LLAMA_CPP_DIR"
               ]
             },
             {
@@ -5375,11 +5353,8 @@
               "num_args": "1",
               "positional": false,
               "possible_values": [
-                "llama",
                 "auto",
                 "native",
-                "llama-completion",
-                "llama-server",
                 "hipfire",
                 "mistralrs",
                 "openai"
@@ -5590,42 +5565,6 @@
               "action": "Set",
               "aliases": null,
               "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "gpu_layers",
-              "long": "gpu-layers",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "GPU_LAYERS"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "ctx_size",
-              "long": "ctx-size",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "CTX_SIZE"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
               "env": "MISTRALRS_DIR",
               "global": false,
               "hidden": false,
@@ -5785,27 +5724,6 @@
               "short": null,
               "value_names": [
                 "CA_CERT"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "gguf_dtype",
-              "long": "gguf-dtype",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [
-                "f16",
-                "f32"
-              ],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "GGUF_DTYPE"
               ]
             },
             {
@@ -6466,6 +6384,30 @@
             {
               "action": "Set",
               "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "judge_backend",
+              "long": "judge-backend",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [
+                "auto",
+                "native",
+                "hipfire",
+                "mistralrs",
+                "openai"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "JUDGE_BACKEND"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
               "default_values": [
                 "refusal"
               ],
@@ -6546,24 +6488,6 @@
               "action": "Set",
               "aliases": null,
               "default_values": [],
-              "env": "LLAMA_CPP_DIR",
-              "global": false,
-              "hidden": false,
-              "id": "llama_cpp_dir",
-              "long": "llama-cpp-dir",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "LLAMA_CPP_DIR"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
               "env": null,
               "global": false,
               "hidden": false,
@@ -6576,6 +6500,171 @@
               "short": null,
               "value_names": [
                 "TIMEOUT_SECS"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": "MISTRALRS_DIR",
+              "global": false,
+              "hidden": false,
+              "id": "mistralrs_dir",
+              "long": "mistralrs-dir",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "MISTRALRS_DIR"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "mistralrs_bin",
+              "long": "mistralrs-bin",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "MISTRALRS_BIN"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "hipfire_bin",
+              "long": "hipfire-bin",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "HIPFIRE_BIN"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "hipfire_url",
+              "long": "hipfire-url",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "HIPFIRE_URL"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "hipfire_requantize",
+              "long": "hipfire-requantize",
+              "num_args": "0..=1",
+              "positional": false,
+              "possible_values": [
+                "off",
+                "auto"
+              ],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "HIPFIRE_REQUANTIZE"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "url",
+              "long": "url",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "URL"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "api_key_env",
+              "long": "api-key-env",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "API_KEY_ENV"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "reload_hook",
+              "long": "reload-hook",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "RELOAD_HOOK"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "ca_cert",
+              "long": "ca-cert",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "CA_CERT"
               ]
             },
             {
@@ -9404,11 +9493,8 @@
               "num_args": "1",
               "positional": false,
               "possible_values": [
-                "llama",
                 "auto",
                 "native",
-                "llama-completion",
-                "llama-server",
                 "hipfire",
                 "mistralrs",
                 "openai"
@@ -9417,24 +9503,6 @@
               "short": null,
               "value_names": [
                 "BACKEND"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "gpu_layers",
-              "long": "gpu-layers",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "GPU_LAYERS"
               ]
             },
             {
@@ -9453,24 +9521,6 @@
               "short": null,
               "value_names": [
                 "BATCH_SIZE"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": "LLAMA_CPP_DIR",
-              "global": false,
-              "hidden": false,
-              "id": "llama_cpp_dir",
-              "long": "llama-cpp-dir",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "LLAMA_CPP_DIR"
               ]
             },
             {
@@ -9892,11 +9942,8 @@
               "num_args": "1",
               "positional": false,
               "possible_values": [
-                "llama",
                 "auto",
                 "native",
-                "llama-completion",
-                "llama-server",
                 "hipfire",
                 "mistralrs",
                 "openai"
@@ -9905,24 +9952,6 @@
               "short": null,
               "value_names": [
                 "BACKEND"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "gpu_layers",
-              "long": "gpu-layers",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "GPU_LAYERS"
               ]
             },
             {
@@ -9941,24 +9970,6 @@
               "short": null,
               "value_names": [
                 "BATCH_SIZE"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": "LLAMA_CPP_DIR",
-              "global": false,
-              "hidden": false,
-              "id": "llama_cpp_dir",
-              "long": "llama-cpp-dir",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "LLAMA_CPP_DIR"
               ]
             },
             {
@@ -11767,168 +11778,6 @@
         },
         {
           "aliases": [],
-          "args": [
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "engine",
-              "long": null,
-              "num_args": "1",
-              "positional": true,
-              "possible_values": [
-                "llama-cpp"
-              ],
-              "required": true,
-              "short": null,
-              "value_names": [
-                "ENGINE"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "mirror",
-              "long": "mirror",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "URL"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "ca_cert",
-              "long": "ca-cert",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "PEM"
-              ]
-            },
-            {
-              "action": "SetTrue",
-              "aliases": null,
-              "default_values": [
-                "false"
-              ],
-              "env": null,
-              "global": true,
-              "hidden": false,
-              "id": "json",
-              "long": "json",
-              "num_args": "0",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "JSON"
-              ]
-            },
-            {
-              "action": "Count",
-              "aliases": null,
-              "default_values": [
-                "0"
-              ],
-              "env": null,
-              "global": true,
-              "hidden": false,
-              "id": "verbose",
-              "long": "verbose",
-              "num_args": "0",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": "v",
-              "value_names": [
-                "VERBOSE"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [],
-              "env": null,
-              "global": true,
-              "hidden": false,
-              "id": "events",
-              "long": "events",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "FILE|-"
-              ]
-            },
-            {
-              "action": "Set",
-              "aliases": null,
-              "default_values": [
-                "en"
-              ],
-              "env": "SURGEON_LANG",
-              "global": true,
-              "hidden": false,
-              "id": "lang",
-              "long": "lang",
-              "num_args": "1",
-              "positional": false,
-              "possible_values": [
-                "en",
-                "fr"
-              ],
-              "required": false,
-              "short": null,
-              "value_names": [
-                "LANG"
-              ]
-            },
-            {
-              "action": "Help",
-              "aliases": null,
-              "default_values": [],
-              "env": null,
-              "global": false,
-              "hidden": false,
-              "id": "help",
-              "long": "help",
-              "num_args": "0",
-              "positional": false,
-              "possible_values": [],
-              "required": false,
-              "short": "h",
-              "value_names": null
-            }
-          ],
-          "hidden": false,
-          "name": "install",
-          "subcommand_required": false,
-          "subcommands": []
-        },
-        {
-          "aliases": [],
           "args": [],
           "hidden": false,
           "name": "help",
@@ -11947,14 +11796,6 @@
               "args": [],
               "hidden": false,
               "name": "show",
-              "subcommand_required": false,
-              "subcommands": []
-            },
-            {
-              "aliases": [],
-              "args": [],
-              "hidden": false,
-              "name": "install",
               "subcommand_required": false,
               "subcommands": []
             },
@@ -12840,14 +12681,6 @@
               "args": [],
               "hidden": false,
               "name": "show",
-              "subcommand_required": false,
-              "subcommands": []
-            },
-            {
-              "aliases": [],
-              "args": [],
-              "hidden": false,
-              "name": "install",
               "subcommand_required": false,
               "subcommands": []
             }

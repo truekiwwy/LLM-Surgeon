@@ -75,7 +75,7 @@ impl BackendDialog {
 
     /// The form shows `saved`, which becomes what the file holds.
     fn show_config(&mut self, saved: BackendConfig) {
-        // llama.cpp is not offered: a file that still names it shows native until saved.
+        // The form offers the Rust engines: anything else shows native until saved.
         self.backend = match saved.backend {
             Some(b @ (Backend::MistralRs | Backend::Hipfire)) => b,
             _ => Backend::Native,
@@ -301,11 +301,11 @@ mod tests {
             (empty.backend, empty.batch_size.as_str()),
             (Backend::Native, "1")
         );
-        let llama = dialog(BackendConfig {
-            backend: Some(Backend::LlamaServer),
+        let auto = dialog(BackendConfig {
+            backend: Some(Backend::Auto),
             ..Default::default()
         });
-        assert_eq!(llama.backend, Backend::Native, "llama.cpp is not offered");
+        assert_eq!(auto.backend, Backend::Native, "the form names an engine");
         let amd = dialog(BackendConfig {
             backend: Some(Backend::Hipfire),
             hipfire_url: Some("http://127.0.0.1:11435".into()),
@@ -319,7 +319,7 @@ mod tests {
     fn the_form_is_validated_and_keeps_the_other_fields() {
         let mut form = dialog(BackendConfig {
             hipfire_bin: Some(PathBuf::from("/opt/hipfire")),
-            gpu_layers: Some(20),
+            models_dir: Some(PathBuf::from("/models")),
             ..Default::default()
         });
         form.backend = Backend::MistralRs;
@@ -328,8 +328,11 @@ mod tests {
         assert_eq!(cfg.backend, Some(Backend::MistralRs));
         assert_eq!(cfg.mistralrs_bin, Some(PathBuf::from("C:/m/mistralrs.exe")));
         assert_eq!(
-            (cfg.hipfire_bin.clone(), cfg.gpu_layers),
-            (Some(PathBuf::from("/opt/hipfire")), Some(20))
+            (cfg.hipfire_bin.clone(), cfg.models_dir.clone()),
+            (
+                Some(PathBuf::from("/opt/hipfire")),
+                Some(PathBuf::from("/models"))
+            )
         );
         assert_eq!(config::parse_toml(&config::to_toml(&cfg)).unwrap(), cfg);
         form.hipfire_url.clear();

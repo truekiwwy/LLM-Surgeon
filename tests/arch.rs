@@ -298,7 +298,7 @@ fn dense_names_of_each_family() {
     assert_eq!(
         role("phi3", "blk.0.ffn_up.weight", g),
         None,
-        "fused gate+up in llama.cpp"
+        "fused gate+up in the GGUF layout"
     );
 }
 

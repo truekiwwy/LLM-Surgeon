@@ -16,7 +16,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::bench::score::Backend;
-use crate::eval::WeightType;
 
 /// When set (and not `0`), the default location of the user file is ignored: the test
 /// harness sets it so that no test depends on the machine's own configuration.
@@ -31,20 +30,14 @@ pub const CONFIG_PATH_ENV: &str = "WEIGHT_SURGEON_CONFIG";
 pub struct BackendConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "native (CPU, pure Rust), mistralrs (mistral.rs: SafeTensors directly, GPU \
-         depending on the build), llama-server (llama.cpp: GPU Vulkan, CUDA, Metal) or hipfire \
-         (AMD HIP)."
+        description = "auto (the machine's GPU engine, native only without a GPU), native \
+         (CPU, pure Rust), mistralrs (mistral.rs: SafeTensors directly, GPU depending on the \
+         build), hipfire (AMD HIP) or openai (a remote OpenAI-compatible server)."
     )]
     pub backend: Option<Backend>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "llama-server: layers offloaded to the GPU (-ngl); 99: all of them.")]
-    pub gpu_layers: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "GPU servers: concurrent requests (slots, --max-seqs).")]
     pub batch_size: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "llama.cpp folder (llama-server, converter if any).")]
-    pub llama_cpp_dir: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "mistral.rs folder (mistralrs-server or mistralrs).")]
     pub mistralrs_dir: Option<PathBuf>,
@@ -62,12 +55,6 @@ pub struct BackendConfig {
         description = "hipfire daemon already running, on loopback: http://127.0.0.1:<port>."
     )]
     pub hipfire_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(
-        description = "Matrix type of the temporary GGUF: f16 (default) or f32 (lossless from \
-         bf16)."
-    )]
-    pub gguf_dtype: Option<WeightType>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Models folder: surgeon-gui gives it read-only to its agents.")]
     pub models_dir: Option<PathBuf>,
@@ -121,14 +108,11 @@ impl BackendConfig {
     pub fn over(self, base: Self) -> Self {
         Self {
             backend: self.backend.or(base.backend),
-            gpu_layers: self.gpu_layers.or(base.gpu_layers),
             batch_size: self.batch_size.or(base.batch_size),
-            llama_cpp_dir: self.llama_cpp_dir.or(base.llama_cpp_dir),
             mistralrs_dir: self.mistralrs_dir.or(base.mistralrs_dir),
             mistralrs_bin: self.mistralrs_bin.or(base.mistralrs_bin),
             hipfire_bin: self.hipfire_bin.or(base.hipfire_bin),
             hipfire_url: self.hipfire_url.or(base.hipfire_url),
-            gguf_dtype: self.gguf_dtype.or(base.gguf_dtype),
             models_dir: self.models_dir.or(base.models_dir),
             hipfire_requantize: self.hipfire_requantize.or(base.hipfire_requantize),
             openai_url: self.openai_url.or(base.openai_url),
@@ -154,17 +138,16 @@ impl BackendConfig {
     }
 }
 
-/// `top` (flags, pipeline.json) over the user file `user`. The GPU knobs of the user file
-/// (`gpu_layers`, `batch_size`) only apply when the resulting backend is a GPU one: they
-/// must not change how the native engine batches.
+/// `top` (flags, pipeline.json) over the user file `user`. The GPU knob of the user file
+/// (`batch_size`) only applies when the resulting backend is a GPU one: it must not change
+/// how the native engine batches.
 pub fn resolve(top: BackendConfig, user: &BackendConfig) -> BackendConfig {
     let backend = top.backend.or(user.backend);
     let gpu = matches!(
         backend,
-        Some(Backend::LlamaServer | Backend::Hipfire | Backend::MistralRs | Backend::OpenAi)
+        Some(Backend::Hipfire | Backend::MistralRs | Backend::OpenAi)
     );
     let user = BackendConfig {
-        gpu_layers: user.gpu_layers.filter(|_| gpu),
         batch_size: user.batch_size.filter(|_| gpu),
         ..user.clone()
     };
@@ -174,15 +157,13 @@ pub fn resolve(top: BackendConfig, user: &BackendConfig) -> BackendConfig {
 // ------------------------------------------------------------------ user file
 
 /// Clears the machine's engine folders from the unit-test process, once: clap reads them as
-/// flag defaults (`env = "LLAMA_CPP_DIR"`), and no test may depend on the developer's own.
+/// flag defaults (`env = "MISTRALRS_DIR"`), and no test may depend on the developer's own.
 /// No test sets them, so the removal races with nothing.
 #[cfg(test)]
 pub(crate) fn clear_machine_env() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        for name in ["LLAMA_CPP_DIR", super::mistralrs::DIR_ENV] {
-            std::env::remove_var(name);
-        }
+        std::env::remove_var(super::mistralrs::DIR_ENV);
     });
 }
 
@@ -322,19 +303,19 @@ pub fn parse_toml(text: &str) -> Result<BackendConfig, String> {
                 let name = text(value)?;
                 config.backend = Some(Backend::from_str(&name, true).map_err(|_| {
                     at(tr!(
-                        "unknown backend \"{name}\"",
-                        "backend « {name} » inconnu"
+                        "unknown backend \"{name}\" (auto, native, mistralrs, hipfire or \
+                         openai; the llama.cpp backends were removed)",
+                        "backend « {name} » inconnu (auto, native, mistralrs, hipfire ou \
+                         openai ; les backends llama.cpp ont été retirés)"
                     ))
                 })?);
             }
-            "gguf_dtype" => {
-                let name = text(value)?;
-                config.gguf_dtype = Some(WeightType::from_str(&name, true).map_err(|_| {
-                    at(tr!(
-                        "gguf_dtype \"{name}\": f16 or f32",
-                        "gguf_dtype « {name} » : f16 ou f32"
-                    ))
-                })?);
+            removed @ ("llama_cpp_dir" | "gpu_layers" | "gguf_dtype") => {
+                return Err(at(tr!(
+                    "{removed}: llama.cpp support was removed, delete this line",
+                    "{removed} : la prise en charge de llama.cpp a été retirée, supprimez \
+                     cette ligne"
+                )))
             }
             "hipfire_requantize" => {
                 let name = text(value)?;
@@ -346,7 +327,6 @@ pub fn parse_toml(text: &str) -> Result<BackendConfig, String> {
                         ))
                     })?);
             }
-            "llama_cpp_dir" => config.llama_cpp_dir = Some(text(value)?.into()),
             "mistralrs_dir" => config.mistralrs_dir = Some(text(value)?.into()),
             "mistralrs_bin" => config.mistralrs_bin = Some(text(value)?.into()),
             "hipfire_bin" => config.hipfire_bin = Some(text(value)?.into()),
@@ -356,11 +336,6 @@ pub fn parse_toml(text: &str) -> Result<BackendConfig, String> {
             "openai_api_key_env" => config.openai_api_key_env = Some(text(value)?),
             "openai_reload_hook" => config.openai_reload_hook = Some(text(value)?.into()),
             "openai_ca_cert" => config.openai_ca_cert = Some(text(value)?.into()),
-            "gpu_layers" => {
-                config.gpu_layers = Some(u32::try_from(number(value)?).map_err(|_| {
-                    at(crate::i18n::pick("gpu_layers too large", "gpu_layers trop grand").into())
-                })?)
-            }
             "batch_size" => {
                 config.batch_size = Some(usize::try_from(number(value)?).map_err(|_| {
                     at(crate::i18n::pick("batch_size too large", "batch_size trop grand").into())
@@ -389,7 +364,6 @@ pub fn to_toml(config: &BackendConfig) -> String {
         put("default_backend", quoted(b.label()));
     }
     for (key, path) in [
-        ("llama_cpp_dir", &config.llama_cpp_dir),
         ("mistralrs_dir", &config.mistralrs_dir),
         ("mistralrs_bin", &config.mistralrs_bin),
         ("hipfire_bin", &config.hipfire_bin),
@@ -410,14 +384,8 @@ pub fn to_toml(config: &BackendConfig) -> String {
             put(key, quoted(text));
         }
     }
-    if let Some(n) = config.gpu_layers {
-        put("gpu_layers", n.to_string());
-    }
     if let Some(n) = config.batch_size {
         put("batch_size", n.to_string());
-    }
-    if let Some(d) = config.gguf_dtype {
-        put("gguf_dtype", quoted(&format!("{d:?}").to_lowercase()));
     }
     if let Some(r) = config.hipfire_requantize {
         put(
@@ -434,15 +402,12 @@ mod tests {
 
     fn full() -> BackendConfig {
         BackendConfig {
-            backend: Some(Backend::LlamaServer),
-            gpu_layers: Some(99),
+            backend: Some(Backend::MistralRs),
             batch_size: Some(6),
-            llama_cpp_dir: Some(r"C:\Users\kiwwy\tools\llama-vulkan".into()),
             mistralrs_dir: Some(r"C:\tools\mistral.rs".into()),
             mistralrs_bin: Some(r"C:\tools\mistral.rs\mistralrs-server.exe".into()),
             hipfire_bin: Some("/opt/hipfire/hipfire".into()),
             hipfire_url: Some("http://127.0.0.1:11435".into()),
-            gguf_dtype: Some(WeightType::F32),
             models_dir: Some(r"C:\models".into()),
             hipfire_requantize: Some(Requantize::Auto),
             openai_url: Some("https://vllm.corp.example/v1".into()),
@@ -455,14 +420,14 @@ mod tests {
     #[test]
     fn toml_round_trip_keeps_windows_paths() {
         let text = to_toml(&full());
-        assert!(text.contains(r#"llama_cpp_dir = "C:\\Users\\kiwwy\\tools\\llama-vulkan""#));
+        assert!(text.contains(r#"mistralrs_dir = "C:\\tools\\mistral.rs""#));
         assert_eq!(parse_toml(&text).unwrap(), full());
     }
 
     #[test]
     fn json_round_trip_for_a_gui() {
         let json = serde_json::to_string(&full()).unwrap();
-        assert!(json.contains(r#""backend":"llama-server""#), "{json}");
+        assert!(json.contains(r#""backend":"mistralrs""#), "{json}");
         assert_eq!(
             serde_json::from_str::<BackendConfig>(&json).unwrap(),
             full()
@@ -476,12 +441,13 @@ mod tests {
     }
 
     #[test]
-    fn the_four_backends_parse_from_a_file_and_json() {
+    fn the_backends_parse_from_a_file_and_json() {
         for (name, backend) in [
+            ("auto", Backend::Auto),
             ("native", Backend::Native),
             ("mistralrs", Backend::MistralRs),
-            ("llama-server", Backend::LlamaServer),
             ("hipfire", Backend::Hipfire),
+            ("openai", Backend::OpenAi),
         ] {
             let cfg = parse_toml(&format!("default_backend = \"{name}\"")).unwrap();
             assert_eq!(cfg.backend, Some(backend));
@@ -504,19 +470,29 @@ mod tests {
     #[test]
     fn toml_subset_comments_literals_and_errors() {
         let cfg = parse_toml(
-            "\u{feff}# comment\n\nllama_cpp_dir = 'C:\\llama'   # verbatim\ngpu_layers = 99 # all\n",
+            "\u{feff}# comment\n\nmistralrs_dir = 'C:\\mistral'   # verbatim\nbatch_size = 6 # slots\n",
         )
         .unwrap();
-        assert_eq!(cfg.llama_cpp_dir, Some(PathBuf::from(r"C:\llama")));
-        assert_eq!(cfg.gpu_layers, Some(99));
+        assert_eq!(cfg.mistralrs_dir, Some(PathBuf::from(r"C:\mistral")));
+        assert_eq!(cfg.batch_size, Some(6));
         for (bad, why) in [
             ("default_backend = \"cuda\"", "unknown backend \"cuda\""),
-            ("gpu_layers = \"many\"", "expects an integer"),
-            ("llama_cpp_dir = 3", "expects a text"),
+            (
+                "default_backend = \"llama-server\"",
+                "llama.cpp backends were removed",
+            ),
+            (
+                "llama_cpp_dir = 'C:\\llama'",
+                "llama.cpp support was removed",
+            ),
+            ("gpu_layers = 99", "delete this line"),
+            ("gguf_dtype = \"f32\"", "delete this line"),
+            ("batch_size = \"many\"", "expects an integer"),
+            ("mistralrs_dir = 3", "expects a text"),
             ("nope = 1", "unknown key"),
             ("hipfire_requantize = \"always\"", "auto or off"),
             ("[section]", "\"key = value\""),
-            ("llama_cpp_dir = \"open", "closing quote"),
+            ("mistralrs_dir = \"open", "closing quote"),
         ] {
             let err = parse_toml(bad).unwrap_err();
             assert!(
@@ -530,23 +506,30 @@ mod tests {
     fn layers_stack_and_gpu_knobs_do_not_leak_into_the_cpu_backend() {
         let user = full();
         let flag = BackendConfig {
-            gpu_layers: Some(10),
+            batch_size: Some(10),
             ..Default::default()
         };
         // A flag beats the file; the rest comes from the file.
         let eff = resolve(flag.clone(), &user);
         assert_eq!(
-            (eff.backend, eff.gpu_layers, eff.batch_size),
-            (Some(Backend::LlamaServer), Some(10), Some(6))
+            (eff.backend, eff.batch_size),
+            (Some(Backend::MistralRs), Some(10))
         );
-        // The user's GPU knobs vanish under an explicit native backend, a flag's stay.
+        // The user's GPU knob vanishes under an explicit native backend, a flag's stays.
         let native = BackendConfig {
             backend: Some(Backend::Native),
-            ..flag
+            ..Default::default()
         };
-        let eff = resolve(native, &user);
-        assert_eq!((eff.gpu_layers, eff.batch_size), (Some(10), None));
-        assert_eq!(eff.llama_cpp_dir, user.llama_cpp_dir);
+        assert_eq!(resolve(native.clone(), &user).batch_size, None);
+        let eff = resolve(
+            BackendConfig {
+                batch_size: Some(10),
+                ..native
+            },
+            &user,
+        );
+        assert_eq!(eff.batch_size, Some(10));
+        assert_eq!(eff.mistralrs_dir, user.mistralrs_dir);
     }
 
     #[test]
@@ -567,7 +550,7 @@ mod tests {
         assert_eq!(load_from(&path).unwrap(), BackendConfig::default());
         save_to(&path, &full()).unwrap();
         assert_eq!(load_from(&path).unwrap(), full());
-        std::fs::write(&path, "gpu_layers = x").unwrap();
+        std::fs::write(&path, "batch_size = x").unwrap();
         assert!(load_from(&path).unwrap_err().contains("config.toml"));
     }
 }

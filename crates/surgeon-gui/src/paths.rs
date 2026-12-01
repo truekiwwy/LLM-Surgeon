@@ -63,7 +63,7 @@ pub fn logs_dir() -> PathBuf {
     data_dir().join("logs")
 }
 
-/// Where installed engine components live (`llama.cpp/<tag>-<variant>/`).
+/// Where installed engine components live (`mistral.rs/<tag>-<variant>/`).
 pub fn components_dir() -> PathBuf {
     data_dir().join("components")
 }

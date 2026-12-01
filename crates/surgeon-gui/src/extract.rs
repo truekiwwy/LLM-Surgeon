@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use zip::ZipArchive;
 
-/// Entry and size ceilings: a llama.cpp archive is a few hundred files and well under 1 GiB
+/// Entry and size ceilings: an engine archive is a few hundred files and well under 1 GiB
 /// (the CUDA bundles reach 600 MiB), so these only stop decompression bombs.
 const MAX_ENTRIES: usize = 20_000;
 const MAX_TOTAL_BYTES: u64 = 8 << 30;
@@ -202,13 +202,13 @@ mod tests {
             "",
             "a\0b",
             ".",
-            "bin/llama-server.exe:evil",
+            "bin/mistralrs-server.exe:evil",
         ] {
             assert!(safe_relative(bad).is_none(), "{bad:?} must be refused");
         }
         assert_eq!(
-            safe_relative("bin\\llama-server.exe").unwrap(),
-            PathBuf::from("bin/llama-server.exe")
+            safe_relative("bin\\mistralrs-server.exe").unwrap(),
+            PathBuf::from("bin/mistralrs-server.exe")
         );
         assert_eq!(
             safe_relative("./a//b.txt").unwrap(),
@@ -222,11 +222,14 @@ mod tests {
         let zip = dir.path().join("ok.zip");
         make_zip(
             &zip,
-            &[("llama-server.exe", b"MZ"), ("sub/ggml.dll", b"dll")],
+            &[("mistralrs-server.exe", b"MZ"), ("sub/engine.dll", b"dll")],
         );
         let out = dir.path().join("out");
         assert_eq!(extract_zip(&zip, &out, &AtomicBool::new(false)).unwrap(), 2);
-        assert_eq!(fs::read(out.join("sub").join("ggml.dll")).unwrap(), b"dll");
+        assert_eq!(
+            fs::read(out.join("sub").join("engine.dll")).unwrap(),
+            b"dll"
+        );
     }
 
     #[test]

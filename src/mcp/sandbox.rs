@@ -236,7 +236,7 @@ fn same_component(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
 }
 
 /// `canonicalize` returns verbatim `\\?\C:\...` paths on Windows; external tools (Python,
-/// llama.cpp) handle plain `C:\...` better. Only short drive paths are simplified.
+/// inference engines) handle plain `C:\...` better. Only short drive paths are simplified.
 #[cfg(windows)]
 fn simplify(path: PathBuf) -> PathBuf {
     let plain = path

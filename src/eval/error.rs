@@ -22,14 +22,8 @@ pub enum EvalError {
         stderr_tail: String,
     },
 
-    #[error("{}", tr!("quantization \"{0}\" refused (expected: {list})", "quantification « {0} » refusée (attendu : {list})", .0, list = super::gguf::ALLOWED_QUANTS.join(", ")))]
-    InvalidQuant(String),
-
     #[error("{}", tr!("invalid configuration: {0}", "configuration invalide : {0}", .0))]
     InvalidConfig(String),
-
-    #[error("{}", tr!("invalid final GGUF {}: {reason}", "GGUF final invalide {} : {reason}", .path.display()))]
-    InvalidGguf { path: PathBuf, reason: String },
 
     #[error("{}", tr!("prompt file {}: {message}", "fichier de prompts {} : {message}", .path.display()))]
     Prompts { path: PathBuf, message: String },

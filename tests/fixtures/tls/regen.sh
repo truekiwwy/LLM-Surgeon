@@ -1,5 +1,5 @@
 #!/bin/sh
-# Regenerates the test CA and the localhost server certificate used by p21_openai and p22_llama_cpp.
+# Regenerates the test CA and the localhost server certificate used by p21_openai.
 # macOS refuses any TLS server certificate valid for more than 825 days, even under a custom root
 # (errSecCertificateNotStandardsCompliant, -67901): rerun this script before server.pem expires.
 set -eu

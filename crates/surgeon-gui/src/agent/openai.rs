@@ -1,6 +1,6 @@
 //! OpenAI Chat Completions (`POST {base}/chat/completions`, `stream: true`,
 //! `stream_options.include_usage`; `GET {base}/models`), the format OpenAI documents and that
-//! OpenRouter, Ollama, LM Studio and `llama-server` also speak. A chunk carries
+//! OpenRouter, Ollama, LM Studio and vLLM also speak. A chunk carries
 //! `choices[0].delta` (`content`, `tool_calls[]` keyed by `index` whose `id`, `name` and
 //! `arguments` arrive in pieces) and `finish_reason`; the last chunk carries `usage`; the
 //! stream ends with `data: [DONE]`.
@@ -231,7 +231,7 @@ pub fn parse_stream(
         stop,
     })
 }
-/// The sorted model ids of a `/models` page (OpenAI, Ollama, LM Studio, llama-server).
+/// The sorted model ids of a `/models` page (OpenAI, Ollama, LM Studio, vLLM).
 pub fn model_ids(page: &serde_json::Value) -> Option<Vec<String>> {
     let mut ids: Vec<String> = page["data"]
         .as_array()?

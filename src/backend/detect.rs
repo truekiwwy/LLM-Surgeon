@@ -1,12 +1,10 @@
 //! What this machine can run, and the backend to recommend: the first-start probe of the CLI
 //! (`surgeon backend detect`), of the MCP tool `surgeon_backends` and of the GUI.
 //!
-//! The GPU's Rust engine first: hipfire for an AMD GPU, mistral.rs for NVIDIA and Apple
-//! Silicon. When it is not ready, llama.cpp's `llama-server` (the Vulkan build `surgeon
-//! backend install llama-cpp` installs) is the universal GPU engine, Intel GPUs included.
-//! The native CPU engine only runs where no GPU engine can (no GPU, an Intel GPU without
-//! llama-server); a GPU machine with nothing ready keeps its Rust engine, which fails with
-//! its diagnosis instead of falling back to the CPU.
+//! The GPU's Rust engine: hipfire for an AMD GPU, mistral.rs for NVIDIA and Apple Silicon.
+//! The native CPU engine only runs where no GPU engine can (no GPU, an Intel GPU); a GPU
+//! machine with nothing ready keeps its Rust engine, which fails with its diagnosis instead
+//! of falling back to the CPU.
 
 use std::path::{Path, PathBuf};
 
@@ -17,22 +15,6 @@ use super::hipfire;
 use crate::bench::score::Backend;
 use crate::hardware::{HardwareProbe, SystemProbe};
 
-/// A device listed by `llama-server --list-devices` (report labels of a llama.cpp run).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct GpuDevice {
-    /// `Vulkan0`, `CUDA0`, `MTL0`...
-    pub id: String,
-    pub name: String,
-    pub vram_mib: Option<u64>,
-}
-
-impl GpuDevice {
-    /// `Vulkan`, `CUDA`...: the id without its index.
-    pub fn api(&self) -> &str {
-        self.id.trim_end_matches(|c: char| c.is_ascii_digit())
-    }
-}
-
 /// Who made the GPU that decides the backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -40,7 +22,7 @@ pub enum Vendor {
     Nvidia,
     Amd,
     Apple,
-    /// Only llama-server (Vulkan) runs on it.
+    /// No engine of its own here.
     Intel,
     /// No GPU: the CPU.
     Cpu,
@@ -71,37 +53,8 @@ pub struct BackendReport {
     pub target: Backend,
     pub mistralrs: Option<MistralRsDetection>,
     pub hipfire: HipfireDetection,
-    /// The `llama-server` found: the installed copy, `llama_cpp_dir`, `LLAMA_CPP_DIR`, PATH.
-    pub llama_server: Option<PathBuf>,
     pub recommended: BackendConfig,
     pub reason: String,
-}
-
-/// One `llama-server --list-devices` line, `Vulkan0: AMD Radeon RX 7600 XT (16368 MiB, ...)`.
-fn parse_device(line: &str) -> Option<GpuDevice> {
-    let (id, rest) = line.trim().split_once(": ")?;
-    let indexed = id.ends_with(|c: char| c.is_ascii_digit());
-    let word = id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !indexed || !word || id.to_ascii_lowercase().starts_with("cpu") {
-        return None;
-    }
-    let (name, tail) = rest.rsplit_once(" (").unwrap_or((rest, ""));
-    Some(GpuDevice {
-        id: id.into(),
-        name: name.trim().into(),
-        vram_mib: tail.split_whitespace().next().and_then(|v| v.parse().ok()),
-    })
-}
-
-pub fn parse_devices(output: &str) -> Vec<GpuDevice> {
-    output.lines().filter_map(parse_device).collect()
-}
-
-/// The GPUs a `llama-server` build sees; the error when it cannot be asked.
-pub fn list_devices(server: &Path) -> Result<Vec<GpuDevice>, String> {
-    crate::eval::server::capture(server, &["--list-devices"])
-        .map(|out| parse_devices(&out))
-        .map_err(|e| e.to_string())
 }
 
 /// The vendor that decides: an NVIDIA GPU first, then an AMD one, then Apple Silicon, then
@@ -193,27 +146,20 @@ fn windows_adapters() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The engine a GPU calls for: hipfire on AMD, mistral.rs on NVIDIA and Apple Silicon,
-/// llama-server on Intel, the native CPU engine when there is no GPU.
+/// The engine a GPU calls for: hipfire on AMD, mistral.rs on NVIDIA and Apple Silicon, the
+/// native CPU engine on an Intel GPU or when there is no GPU.
 pub fn gpu_engine(vendor: Vendor) -> Backend {
     match vendor {
         Vendor::Amd => Backend::Hipfire,
         Vendor::Nvidia | Vendor::Apple => Backend::MistralRs,
-        Vendor::Intel => Backend::LlamaServer,
-        Vendor::Cpu => Backend::Native,
+        Vendor::Intel | Vendor::Cpu => Backend::Native,
     }
 }
 
-/// What `--backend auto` (the default) runs: the GPU's Rust engine when it is ready, else
-/// llama-server when there is one, else the Rust engine anyway (it fails with its
-/// diagnosis). The CPU only without a GPU, or on an Intel GPU without llama-server.
-pub fn auto_engine(vendor: Vendor, rust_ready: bool, llama_ready: bool) -> Backend {
-    match gpu_engine(vendor) {
-        Backend::LlamaServer if llama_ready => Backend::LlamaServer,
-        Backend::LlamaServer | Backend::Native => Backend::Native,
-        _ if !rust_ready && llama_ready => Backend::LlamaServer,
-        engine => engine,
-    }
+/// What `--backend auto` (the default) runs: the GPU's Rust engine, ready or not (it fails
+/// with its diagnosis rather than fall back to the CPU).
+pub fn auto_engine(vendor: Vendor, _rust_ready: bool) -> Backend {
+    gpu_engine(vendor)
 }
 
 /// `config` with hipfire's default address when it names none: where an AMD machine's
@@ -236,12 +182,6 @@ pub fn rust_ready(vendor: Vendor, config: &BackendConfig) -> bool {
         }
         Vendor::Intel | Vendor::Cpu => false,
     }
-}
-
-/// The `llama-server` a run would use: `llama_cpp_dir`, `LLAMA_CPP_DIR`, the copy `surgeon
-/// backend install llama-cpp` installed, then the PATH.
-pub fn llama_server(config: &BackendConfig) -> Option<PathBuf> {
-    crate::eval::server::locate_server(config.llama_cpp_dir.as_deref()).ok()
 }
 
 /// Sets the GPU [`machine_vendor`] reports: `none`, `amd`, `nvidia`, `apple` or `intel`. For a machine
@@ -272,7 +212,6 @@ pub fn recommend(
     vendor: Vendor,
     mistralrs: Option<&Path>,
     hipfire_up: bool,
-    llama: Option<&Path>,
     found: BackendConfig,
 ) -> (BackendConfig, String) {
     let missing = crate::i18n::pick(
@@ -281,7 +220,6 @@ pub fn recommend(
         "pas encore prêt : la mesure échouera avec son diagnostic (surgeon doctor) \
                    plutôt que de passer sur le CPU",
     );
-    let install = super::llama_cpp::install_hint();
     use super::mistralrs::{EMBEDDED, EMBEDDED_GPU};
     let mistral = match mistralrs {
         _ if EMBEDDED_GPU => crate::i18n::pick(
@@ -305,33 +243,23 @@ pub fn recommend(
         Vendor::Nvidia | Vendor::Apple => EMBEDDED_GPU || mistralrs.is_some(),
         Vendor::Intel | Vendor::Cpu => false,
     };
-    let engine = auto_engine(vendor, rust_ready, llama.is_some());
-    let reason = match (engine, llama) {
-        (Backend::Hipfire, _) if hipfire_up => crate::i18n::pick(
+    let engine = auto_engine(vendor, rust_ready);
+    let reason = match engine {
+        Backend::Hipfire if hipfire_up => crate::i18n::pick(
             "AMD GPU: hipfire daemon listening",
             "GPU AMD : démon hipfire en écoute",
         )
         .into(),
-        (Backend::Hipfire, _) => tr!(
-            "AMD GPU: hipfire daemon {missing}; universal GPU engine: {install}",
-            "GPU AMD : démon hipfire {missing} ; moteur GPU universel : {install}"
+        Backend::Hipfire => tr!(
+            "AMD GPU: hipfire daemon {missing}",
+            "GPU AMD : démon hipfire {missing}"
         ),
-        (Backend::MistralRs, _) if rust_ready => {
-            tr!("GPU {vendor:?}: {mistral}", "GPU {vendor:?} : {mistral}")
-        }
-        (Backend::MistralRs, _) => tr!(
-            "GPU {vendor:?}: {mistral}; universal GPU engine: {install}",
-            "GPU {vendor:?} : {mistral} ; moteur GPU universel : {install}"
-        ),
-        (Backend::LlamaServer, Some(server)) => tr!(
-            "GPU {vendor:?}: llama-server ({}), the universal GPU engine (Vulkan)",
-            "GPU {vendor:?} : llama-server ({}), le moteur GPU universel (Vulkan)",
-            server.display()
-        ),
-        _ if vendor == Vendor::Intel => tr!(
-            "Intel GPU without a GPU engine: native engine (CPU, Rust); {install}",
-            "GPU Intel sans moteur GPU : moteur natif (CPU, Rust) ; {install}"
-        ),
+        Backend::MistralRs => tr!("GPU {vendor:?}: {mistral}", "GPU {vendor:?} : {mistral}"),
+        _ if vendor == Vendor::Intel => crate::i18n::pick(
+            "Intel GPU without a GPU engine: native engine (CPU, Rust)",
+            "GPU Intel sans moteur GPU : moteur natif (CPU, Rust)",
+        )
+        .into(),
         _ if mistralrs.is_some() || EMBEDDED => {
             tr!("no GPU: {mistral}", "aucun GPU : {mistral}")
         }
@@ -355,9 +283,8 @@ pub fn recommend(
     (config, reason)
 }
 
-/// Probes the machine (GPUs, mistral.rs, the hipfire daemon, llama-server) and recommends
-/// an engine. The engines found are recorded either way, so that an explicit `--backend`
-/// finds them; llama-server needs no record, a run finds it where the probe did.
+/// Probes the machine (GPUs, mistral.rs, the hipfire daemon) and recommends an engine. The
+/// engines found are recorded either way, so that an explicit `--backend` finds them.
 pub fn detect_hardware_and_backends(user: &BackendConfig) -> BackendReport {
     let gpus = gpu_names();
     let vendor = forced_vendor().unwrap_or_else(|| vendor(gpus.iter().map(String::as_str)));
@@ -367,7 +294,6 @@ pub fn detect_hardware_and_backends(user: &BackendConfig) -> BackendReport {
     };
     let mistralrs = super::mistralrs::locate(user).map(|binary| MistralRsDetection { binary });
     let hipfire = hipfire::detect(&probed);
-    let llama_server = llama_server(user);
     let found = BackendConfig {
         mistralrs_bin: mistralrs.as_ref().map(|m| m.binary.clone()),
         hipfire_bin: hipfire.binary.clone(),
@@ -378,7 +304,6 @@ pub fn detect_hardware_and_backends(user: &BackendConfig) -> BackendReport {
         vendor,
         mistralrs.as_ref().map(|m| m.binary.as_path()),
         hipfire.up,
-        llama_server.as_deref(),
         found,
     );
     BackendReport {
@@ -388,7 +313,6 @@ pub fn detect_hardware_and_backends(user: &BackendConfig) -> BackendReport {
         target: gpu_engine(vendor),
         mistralrs,
         hipfire,
-        llama_server,
         recommended,
         reason,
     }
@@ -397,23 +321,6 @@ pub fn detect_hardware_and_backends(user: &BackendConfig) -> BackendReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn devices_are_read_from_the_list_devices_output() {
-        let out = "ggml_vulkan: Found 1 Vulkan devices:\nAvailable devices:\n  \
-                   Vulkan0: AMD Radeon RX 7600 XT (16368 MiB, 15557 MiB free)\n  CPU: Intel (12 cores)\n";
-        let devices = parse_devices(out);
-        assert_eq!(
-            devices,
-            [GpuDevice {
-                id: "Vulkan0".into(),
-                name: "AMD Radeon RX 7600 XT".into(),
-                vram_mib: Some(16368)
-            }]
-        );
-        assert_eq!(devices[0].api(), "Vulkan");
-        assert!(parse_devices("Available devices:\n").is_empty());
-    }
 
     #[test]
     fn the_vendor_comes_from_the_gpu_names() {
@@ -460,7 +367,7 @@ mod tests {
         assert_eq!(gpu_engine(Vendor::Amd), Backend::Hipfire);
         assert_eq!(gpu_engine(Vendor::Nvidia), Backend::MistralRs);
         assert_eq!(gpu_engine(Vendor::Apple), Backend::MistralRs);
-        assert_eq!(gpu_engine(Vendor::Intel), Backend::LlamaServer);
+        assert_eq!(gpu_engine(Vendor::Intel), Backend::Native);
         assert_eq!(gpu_engine(Vendor::Cpu), Backend::Native);
         // The tests run under WEIGHT_SURGEON_GPU=none (.cargo/config.toml).
         assert_eq!(machine_vendor(), Vendor::Cpu);
@@ -469,8 +376,8 @@ mod tests {
         assert_eq!(resolve_auto(Backend::Auto, false, &none), Backend::Native);
         assert_eq!(
             resolve_auto(Backend::Auto, true, &none),
-            Backend::Llama,
-            "a GGUF on the CPU"
+            Backend::MistralRs,
+            "a GGUF on the CPU: mistral.rs reads it"
         );
         assert_eq!(
             resolve_auto(Backend::Hipfire, true, &none),
@@ -479,35 +386,25 @@ mod tests {
     }
 
     #[test]
-    fn auto_prefers_the_rust_engine_then_llama_server_then_the_cpu() {
+    fn auto_is_the_rust_engine_ready_or_not() {
         use Backend::*;
-        // (vendor, Rust engine ready, llama-server found) -> engine.
-        let ladder = [
-            (Vendor::Amd, true, true, Hipfire),
-            (Vendor::Amd, false, true, LlamaServer),
-            (Vendor::Amd, false, false, Hipfire),
-            (Vendor::Nvidia, true, true, MistralRs),
-            (Vendor::Nvidia, false, true, LlamaServer),
-            (Vendor::Nvidia, false, false, MistralRs),
-            (Vendor::Apple, false, true, LlamaServer),
-            (Vendor::Intel, false, true, LlamaServer),
-            (Vendor::Intel, false, false, Native),
-            (Vendor::Cpu, false, true, Native),
-            (Vendor::Cpu, false, false, Native),
-        ];
-        for (vendor, rust, llama, engine) in ladder {
-            assert_eq!(
-                auto_engine(vendor, rust, llama),
-                engine,
-                "{vendor:?} rust={rust} llama={llama}"
-            );
+        for (vendor, engine) in [
+            (Vendor::Amd, Hipfire),
+            (Vendor::Nvidia, MistralRs),
+            (Vendor::Apple, MistralRs),
+            (Vendor::Intel, Native),
+            (Vendor::Cpu, Native),
+        ] {
+            for ready in [true, false] {
+                assert_eq!(auto_engine(vendor, ready), engine, "{vendor:?} {ready}");
+            }
         }
     }
 
     #[test]
     fn a_gpu_is_never_recommended_the_cpu() {
         let bin = Path::new("mistralrs.exe");
-        let pick = |vendor, mistral, up| recommend(vendor, mistral, up, None, Default::default());
+        let pick = |vendor, mistral, up| recommend(vendor, mistral, up, Default::default());
         assert_eq!(
             pick(Vendor::Amd, None, true).0.backend,
             Some(Backend::Hipfire)
@@ -521,41 +418,11 @@ mod tests {
             Some(Backend::MistralRs),
             "hipfire is for AMD GPUs only"
         );
-        let install = crate::backend::llama_cpp::install_hint();
         for vendor in [Vendor::Nvidia, Vendor::Apple, Vendor::Amd] {
-            let (config, why) = pick(vendor, None, false);
+            let (config, _) = pick(vendor, None, false);
             assert_ne!(config.backend, Some(Backend::Native), "{vendor:?}");
             assert_eq!(config.batch_size, Some(1));
-            if !crate::backend::mistralrs::EMBEDDED_GPU {
-                assert!(why.contains(&install), "{why}");
-            }
         }
-        // llama-server stands in for a Rust engine that is not ready, never for a ready one.
-        let server = Path::new("llama-server");
-        let with_llama =
-            |vendor, mistral, up| recommend(vendor, mistral, up, Some(server), Default::default());
-        assert_eq!(
-            with_llama(Vendor::Amd, None, true).0.backend,
-            Some(Backend::Hipfire)
-        );
-        let (config, why) = with_llama(Vendor::Amd, None, false);
-        assert_eq!(config.backend, Some(Backend::LlamaServer));
-        assert!(
-            why.contains("llama-server") && why.contains("Vulkan"),
-            "{why}"
-        );
-        assert_eq!(
-            with_llama(Vendor::Nvidia, Some(bin), false).0.backend,
-            Some(Backend::MistralRs)
-        );
-        assert_eq!(
-            with_llama(Vendor::Intel, None, false).0.backend,
-            Some(Backend::LlamaServer)
-        );
-        // An Intel GPU without llama-server: the CPU, and how to get the GPU.
-        let (config, why) = pick(Vendor::Intel, None, false);
-        assert_eq!(config.backend, Some(Backend::Native));
-        assert!(why.contains(&install), "{why}");
         let cpu = |mistral| pick(Vendor::Cpu, mistral, false).0.backend;
         assert_eq!(cpu(Some(bin)), Some(Backend::MistralRs));
         if !crate::backend::mistralrs::EMBEDDED {
@@ -579,6 +446,5 @@ mod tests {
             true => assert_eq!(backend, Backend::Hipfire),
             false => assert_eq!(backend, Backend::MistralRs),
         }
-        assert!(report.recommended.llama_cpp_dir.is_none());
     }
 }

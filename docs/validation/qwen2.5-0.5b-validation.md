@@ -1,5 +1,8 @@
 # Validation du pipeline sur Qwen2.5-0.5B-Instruct (2026-11-12)
 
+> Note du 2026-12-01 : le support de llama.cpp a été retiré. Les commandes llama.cpp citées ici n'existent plus.
+
+
 Validation réelle de `surgeon pipeline`, de l'outil MCP `surgeon_pipeline` et des métriques
 qu'ils utilisent, sur un vrai modèle, avec correction des écarts révélés. Voir
 [PIPELINE.md](../PIPELINE.md) pour le fonctionnement du pipeline.

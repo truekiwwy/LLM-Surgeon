@@ -14,17 +14,13 @@ pub struct CliLine {
 }
 
 /// Arguments whose CLI option has another name: (command, argument, option).
-const RENAMED: [(&str, &str, &str); 10] = [
+const RENAMED: [(&str, &str, &str); 6] = [
     ("bench refusal-probe", "probe_method", "method"),
     ("bench refusal-probe", "direction_path", "vector"),
     ("inspect", "projections", "proj"),
     ("extract", "pos_prompts_file", "pos-prompts"),
     ("extract", "neg_prompts_file", "neg-prompts"),
     ("eval", "prompts_file", "prompts"),
-    ("bench eval", "n_gpu_layers", "gpu-layers"),
-    ("bench eval", "ctx", "ctx-size"),
-    ("bench refusal", "n_gpu_layers", "gpu-layers"),
-    ("bench refusal", "ctx", "ctx-size"),
 ];
 
 /// Arguments given inline over MCP that the CLI reads from a file: (command, argument, option).
@@ -315,12 +311,13 @@ mod tests {
             .command,
             "surgeon bench eval --model m --backend auto"
         );
+        // ppl has no backend: the configured one is not written.
         let ppl = json!({"mode": "ppl", "model": "copies/copy-1", "text": "builtin:wikitext",
-            "backend": "native", "stride": 256});
+            "stride": 256});
         let line = cli_line("surgeon_bench", &ppl, Some(Backend::Hipfire)).unwrap();
         assert_eq!(
             line.command,
-            "surgeon bench ppl --model copies/copy-1 --backend native --stride 256 --text builtin:wikitext"
+            "surgeon bench ppl --model copies/copy-1 --stride 256 --text builtin:wikitext"
         );
     }
 }

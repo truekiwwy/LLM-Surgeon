@@ -28,14 +28,13 @@ use surgeon_gui::settings::{Lang, Settings};
 use surgeon_gui::studio::project::{self, Project};
 use surgeon_gui::studio::{exec::EngineExecutor, jobs::Manager, results};
 use surgeon_gui::{raster, studio::ledger::Verdict};
-use weight_surgeon::app::{self, AppDeps};
+use weight_surgeon::app::AppDeps;
 use weight_surgeon::mcp::McpConfig;
 
 fn deps() -> AppDeps {
     AppDeps {
         probe: Box::new(weight_surgeon::hardware::SystemProbe::detect()),
-        runner: Box::new(weight_surgeon::eval::SystemCommandRunner),
-        generator_factory: Box::new(app::real_generator),
+        generator_factory: None,
         interrupted: Arc::new(AtomicBool::new(false)),
         ui: weight_surgeon::ui::UiConfig {
             out: weight_surgeon::ui::ColorMode::Off,

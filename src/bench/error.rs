@@ -45,14 +45,8 @@ pub enum BenchError {
         stderr_tail: String,
     },
 
-    #[error("{}", tr!("unreadable perplexity in the llama-perplexity output ({reason}):\n{stderr_tail}", "perplexité illisible dans la sortie de llama-perplexity ({reason}) :\n{stderr_tail}"))]
-    PplParse { reason: String, stderr_tail: String },
-
     #[error("{}", tr!("timed out after {after_ms} ms, process stopped", "délai dépassé après {after_ms} ms, processus arrêté"))]
     Timeout { after_ms: u128 },
-
-    #[error("{}", tr!("GGUF conversion: {0}", "conversion GGUF : {0}", .0))]
-    Conversion(String),
 
     #[error("{}", tr!("generation failed: {0}", "génération impossible : {0}", .0))]
     Generation(String),
@@ -82,9 +76,7 @@ impl BenchError {
             Self::ShapeMismatch { .. } => "shape_mismatch",
             Self::NonFiniteLogits { .. } => "non_finite_logits",
             Self::ProcessFailed { .. } => "process_failed",
-            Self::PplParse { .. } => "ppl_parse_failed",
             Self::Timeout { .. } => "timeout",
-            Self::Conversion(_) => "conversion_failed",
             Self::Generation(_) => "generation_failed",
             Self::Model(_) => "model_error",
             Self::Compute(_) | Self::Io { .. } => "bench_failed",

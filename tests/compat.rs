@@ -170,6 +170,18 @@
 //!   the MCP tool schemas list (two enums gained it, additive); `candidates.grid` and
 //!   `results.search` live in pipeline.json and its reports, which no tool schema embeds.
 //!   No CLI entry changed; only the tool schema hash moved.
+//! - llama.cpp and Vulkan removed, one deliberate removal: the subcommand `backend
+//!   install`; the values `llama`, `llama-completion` and `llama-server` of `--backend`
+//!   (`auto` is now its default value) and of the `backend` of `surgeon_bench`;
+//!   `--llama-cpp-dir` (env `LLAMA_CPP_DIR`) everywhere; `--gpu-layers`, `--ctx-size` and
+//!   `--gguf-dtype` of `bench eval` / `bench refusal`, `--gpu-layers` of `pipeline plan` /
+//!   `pipeline run`; `--llama-arg`, `--n-gpu-layers`, `--threads` and `--backend` of `bench
+//!   ppl` (native only); `--export-gguf` and `--quant` of `eval`, which gained the backend
+//!   options. Added: `--judge-backend` with the judge options, the engine locations of
+//!   `bench judge-eval`. MCP: `llama_cpp_dir` and `n_gpu_layers` of `surgeon_bench` gone, `ctx`
+//!   is for ppl only, `judge_backend` added; `surgeon_eval` lost `export_gguf`, `quant` and
+//!   `llama_cpp_dir` and gained `backend`. Only the tool schema hash moved: every reference
+//!   output is unchanged.
 //!
 //! Apart from that value, no entry changed or disappeared, and the only output hashes that moved are the two
 //! schemas, which list those properties; every extraction file is still byte for byte what

@@ -37,15 +37,15 @@ JSON envelope (`--json`, MCP results).
   patch    patch.json, validation, backup, rollback, autotune; patch::gguf (GGUF in place)
   engine   SafeTensors mmap, row offsets; kernel: SIMD kernels, prefetch, I/O
   surgery  .surgery v1, randomized SVD; lora: PEFT merge / extraction
-  bench    KL and top-k between dumps, perplexity (llama-perplexity), Pass@1 and refusal rate
-           (native batched generator, llama-completion or llama-server), per-prompt
+  bench    KL and top-k between dumps, perplexity (native, sliding windows), Pass@1 and refusal rate
+           (native batched generator, mistralrs, hipfire or a remote OpenAI-compatible server), per-prompt
            statistics, optional LLM judge and its calibration; ref_cache: reference answers
            kept on disk, keyed by the SHA-256 of the model and of the inputs;
            refusal-probe: refusal estimated without generation (first token, direction);
-           eval: llama.cpp (process or local server), sampling, local HTTP client
+           eval: generation through the backends, sampling, local HTTP client
   pipeline atomic decision on a patch: candidates on the Dev sets, paired gates,
            one Test Set consultation; resumable worker (docs/PIPELINE.md)
-  backend  inference engines (native, mistralrs, llama-server, hipfire), user
+  backend  inference engines (native, mistralrs, hipfire, openai), user
            configuration; hipfire::validate_hipfire_target, the single rule that refuses a
            working copy to hipfire except under the alias ws-<copy>-<sha8> of its current
            weights (CLI, pipeline, MCP), hipfire::requantize which registers it
@@ -80,7 +80,7 @@ between files of different modules): `app -> patch` 64, `mcp -> app` 62,
 | LoRA merge and extraction | `lora` | `W += scale · (alpha / r) · B A`, rank `r` extraction | No: internal, not replaceable by a third party so far | none |
 | Low-rank diff | `surgery` | `.surgery` patch between two checkpoints | No: internal, not replaceable by a third party so far | none |
 | Measurement | `bench` | KL, top-k, perplexity, Pass@1, logits dumps; best-effort reading of `.npy` and `.pt`/`.pth` for logits dumps only | No: internal, not replaceable by a third party so far | Roadmap |
-| Evaluation | `eval` | Generation through llama.cpp (`llama-completion` or `llama-server` on an allowlist, local HTTP/1.1 client in std), reproducible sampling (`eval::sampling`), loop detection, GGUF export | No: internal, not replaceable by a third party so far | none |
+| Evaluation | `eval` | Generation through the backends (native, mistralrs, hipfire, openai; local HTTP/1.1 client in std), reproducible sampling (`eval::sampling`), loop detection | No: internal, not replaceable by a third party so far | none |
 | Decision pipeline | `pipeline` | Configuration (schema), plan, resumable worker, gates (paired Newcombe, bootstrap), Test Set registry, promotion without applying | No: internal | none |
 | Hardware budget | `hardware` | RAM, VRAM (NVML), verdict | No: internal, not replaceable by a third party so far | none |
 | Linear algebra | `linalg` | QR, Cholesky, Jacobi, Gram, in pure Rust | No: internal, not replaceable by a third party so far | none |
@@ -146,7 +146,7 @@ twenty engine tools and three session tools. The schemas are frozen by
 | `surgeon_inspect` | MLP matrices per layer, and on request `o_proj` and `embed_tokens`: dtype, shape, statistics. Read only. | `model`, `layers`, `projections`, `show_stats`, `arch_spec` |
 | `surgeon_apply` | Applies a patch (shift, `project_out`, `add_direction`) in place on SafeTensors or GGUF; verified backup, rollback. | `model`, `patch`, `dry_run`, `gguf`, `backup_dir`, `arch_spec` |
 | `surgeon_restore` | Puts a model back byte for byte from the backups of `apply` or from the origin, SHA-256 verified. | `model`, `backup`, `backup_dir`, `from_origin` |
-| `surgeon_eval` | Non-regression by llama.cpp generation (loops, unmet expectations), GGUF export if the model is sound. | `model`, `prompts` or `prompts_file`, `max_new_tokens`, `export_gguf`, `quant` |
+| `surgeon_eval` | Non-regression by generation (loops, unmet expectations); writes nothing. | `model`, `prompts` or `prompts_file`, `max_new_tokens`, `backend` |
 | `surgeon_extract` | Direction vector from the activations of a layer, with a method of the registry. | `model`, `out`, `layer`, `method`, `pos_prompts` / `neg_prompts` (or `*_file`), `rank`, `site`, `pooling` |
 | `surgeon_bench` | Measures a surgery according to `mode`: `dump`, `logits`, `ppl`, `eval`, `refusal`, `judge_sample`, `judge_eval`. hipfire never measures a working copy there. | `mode`, `model`, `baseline_model`, `dataset` or `prompts`, `backend`, `max_new_tokens`, `temperature`, `samples`, `judge` |
 | `surgeon_autotune` | Per-layer coefficients fitted by ridge on the response of a readout layer; `patch.json` as output. | `model`, `vector`, `target_layer_range`, `readout_layer`, `objective`, `out` |

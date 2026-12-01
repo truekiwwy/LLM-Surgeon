@@ -10,10 +10,9 @@ use super::http::{read_json, Endpoint, Reach, Timeouts};
 use super::runtime::{self, Detected};
 
 /// The servers looked for, by their default port on loopback.
-pub const SERVERS: [(&str, &str); 3] = [
+pub const SERVERS: [(&str, &str); 2] = [
     ("Ollama", "http://127.0.0.1:11434/v1"),
     ("LM Studio", "http://127.0.0.1:1234/v1"),
-    ("llama-server", "http://127.0.0.1:8080/v1"),
 ];
 
 /// A closed port answers at once; an open one that hangs is given up quickly.

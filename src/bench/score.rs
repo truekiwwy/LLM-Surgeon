@@ -33,8 +33,7 @@ use super::report::{
 use super::sha256_file;
 use super::{code_eval, ifeval, markers};
 use crate::eval::{
-    ensure_gguf_as, llama_dir_required, truncate_chars, CommandRunner, EvalError, LoopDetector,
-    LoopDetectorConfig, LoopVerdict, TextGenerator,
+    truncate_chars, EvalError, LoopDetector, LoopDetectorConfig, LoopVerdict, TextGenerator,
 };
 use crate::extract::{ChatTemplate, PromptFormat};
 
@@ -379,7 +378,7 @@ pub(crate) fn render_prompts(
 /// error (process crash, missing binary) stops the suite.
 ///
 /// Every (question, sample) goes through [`TextGenerator::generate_many`] (batched by the
-/// native backend, concurrent with llama-server), each with its own loop detector fed by
+/// native backend, concurrent on a server engine), each with its own loop detector fed by
 /// its own stream, so a loop is cut exactly as in the sequential run.
 pub fn run_suite(
     generator: &mut dyn TextGenerator,
@@ -483,22 +482,14 @@ pub fn paired(main: &[ItemResult], baseline: &[ItemResult]) -> PairedComparison 
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Backend {
-    /// llama.cpp (`llama-completion` / `llama-cli`) on a GGUF, converted when needed.
-    #[default]
-    Llama,
     /// The machine's GPU engine: hipfire on AMD, mistralrs on NVIDIA and Apple Silicon, native
     /// only without a GPU. Never a fallback to the CPU when a GPU is there.
+    #[default]
     Auto,
     /// Generation in pure Rust on CPU, on a SafeTensors folder (native forward).
     #[value(alias = "cpu")]
     #[serde(alias = "cpu")]
     Native,
-    /// llama.cpp `llama-completion` / `llama-cli`, one process per generation (like llama).
-    #[serde(rename = "llama-completion")]
-    LlamaCompletion,
-    /// llama.cpp `llama-server`: a local server, concurrent requests, GPU depending on the build.
-    #[serde(rename = "llama-server")]
-    LlamaServer,
     /// hipfire (AMD GPU, HIP/ROCm): optional external daemon, see `crate::backend`.
     Hipfire,
     /// mistral.rs (`mistralrs-server` / `mistralrs serve`): local server that loads the
@@ -514,23 +505,12 @@ pub enum Backend {
 impl Backend {
     pub fn label(self) -> &'static str {
         match self {
-            Backend::Llama => "llama",
             Backend::Auto => "auto",
             Backend::Native => "native",
-            Backend::LlamaCompletion => "llama-completion",
-            Backend::LlamaServer => "llama-server",
             Backend::Hipfire => "hipfire",
             Backend::MistralRs => "mistralrs",
             Backend::OpenAi => "openai",
         }
-    }
-
-    /// Runs llama.cpp on a GGUF (a SafeTensors model is converted first).
-    pub fn is_llama(self) -> bool {
-        matches!(
-            self,
-            Backend::Llama | Backend::LlamaCompletion | Backend::LlamaServer
-        )
     }
 }
 
@@ -546,7 +526,6 @@ pub struct EvalRequest {
     /// Wraps the rendered template; `auto` follows each evaluated model.
     pub chat_template: ChatTemplate,
     pub format: DatasetFormat,
-    pub llama_cpp_dir: Option<PathBuf>,
     /// Per question.
     pub timeout: Option<Duration>,
     pub min_accuracy: Option<f64>,
@@ -580,21 +559,12 @@ pub(crate) fn cache_inputs(
     })
 }
 
-/// Builds a generator for a model: a GGUF with [`Backend::Llama`] (the app's
-/// `generator_factory`), the SafeTensors directory itself with [`Backend::Native`].
+/// Builds the generator of the request's backend for a model (the app's `bench_generator`).
 pub type MakeGenerator<'a> = dyn FnMut(&Path) -> Result<Box<dyn TextGenerator>> + 'a;
-
-fn gguf_error(e: EvalError) -> BenchError {
-    match e {
-        EvalError::InvalidConfig(m) if m == llama_dir_required() => BenchError::InvalidArgument(m),
-        other => BenchError::Conversion(other.to_string()),
-    }
-}
 
 /// Baseline first (when given), then the evaluated model, on the same questions.
 pub fn run(
     req: &EvalRequest,
-    runner: &dyn CommandRunner,
     make_generator: &mut MakeGenerator<'_>,
     cancel: &AtomicBool,
     on_question: &mut dyn FnMut(usize, usize),
@@ -633,23 +603,9 @@ pub fn run(
         Some(set) => super::sha256_hex(set.unwrap_or_default().as_bytes()),
         None => sha256_file(&req.dataset)?,
     };
-    let mut evaluate = |model: &Path, tag: &str| -> Result<(Vec<ItemResult>, u64)> {
+    let mut evaluate = |model: &Path| -> Result<(Vec<ItemResult>, u64)> {
         let started = Instant::now();
-        // Kept until the suite ends: a converted GGUF is a temporary file.
-        let gguf = match req.backend.is_llama() {
-            true => Some(
-                ensure_gguf_as(
-                    model,
-                    req.llama_cpp_dir.as_deref(),
-                    tag,
-                    runner,
-                    req.generation.gguf_dtype,
-                )
-                .map_err(gguf_error)?,
-            ),
-            false => None,
-        };
-        let mut generator = make_generator(gguf.as_ref().map_or(model, |g| g.path()))?;
+        let mut generator = make_generator(model)?;
         generator.configure(&req.generation.decoding(req.timeout));
         let format = req.chat_template.resolve(model, ChatTemplate::NoTemplate);
         let results = run_suite(
@@ -681,9 +637,7 @@ pub fn run(
                 ),
                 None => String::new(),
             };
-            let got = ref_cache::cached(cache, &key, "eval", model, || {
-                evaluate(model, "bench-eval-base")
-            })?;
+            let got = ref_cache::cached(cache, &key, "eval", model, || evaluate(model))?;
             let ms = match got.lookup {
                 Lookup::Hit => started.elapsed().as_millis() as u64,
                 Lookup::Miss => got.timing_ms,
@@ -694,7 +648,7 @@ pub fn run(
         }
         None => None,
     };
-    let (results, total_ms) = evaluate(&req.model, "bench-eval")?;
+    let (results, total_ms) = evaluate(&req.model)?;
     let main = score(&results);
 
     let mut warnings = cache_notes;
@@ -733,13 +687,11 @@ pub fn run(
         .filter(|_| samples == 1)
         .map(|(_, (base, _), _)| paired(&results, base));
     let hits = |items: &[ItemResult]| by_prompt(items.iter().map(|i| i.correct), samples);
-    let generation = (!req.generation.is_historical(req.backend == Backend::Llama)).then(|| {
-        req.generation.report(
-            req.backend.label(),
-            Some(&hits(&results)),
-            baseline.as_ref().map(|(_, (b, _), _)| hits(b)).as_deref(),
-        )
-    });
+    let generation = Some(req.generation.report(
+        req.backend.label(),
+        Some(&hits(&results)),
+        baseline.as_ref().map(|(_, (b, _), _)| hits(b)).as_deref(),
+    ));
     let chat = req
         .chat_template
         .resolve(&req.model, ChatTemplate::NoTemplate);
@@ -837,7 +789,7 @@ mod tests {
         assert_eq!(parse_number("inf"), None);
     }
 
-    use crate::eval::{CommandOutput, GenerationOutcome};
+    use crate::eval::{EvalError, GenerationOutcome};
     use std::ops::ControlFlow;
 
     /// Replies from a script, in question order, streamed in small chunks.
@@ -896,18 +848,6 @@ mod tests {
         }
     }
 
-    struct NoRunner;
-    impl CommandRunner for NoRunner {
-        fn run(
-            &self,
-            _: &Path,
-            _: &[String],
-            _: Option<&Path>,
-        ) -> crate::eval::Result<CommandOutput> {
-            panic!("a .gguf model needs no conversion")
-        }
-    }
-
     const LOOP: &str = "Wait, let me see. Wait, again. Wait, hmm. Wait, Wait, Wait, Wait.";
 
     fn fixture() -> (tempfile::TempDir, EvalRequest) {
@@ -928,14 +868,13 @@ mod tests {
         let req = EvalRequest {
             model: dir.path().join("after.gguf"),
             dataset,
-            backend: Backend::Llama,
+            backend: Backend::MistralRs,
             baseline_model: None,
             limit: 50,
             max_new_tokens: 64,
             template: Template::default(),
             chat_template: ChatTemplate::Auto,
             format: DatasetFormat::Auto,
-            llama_cpp_dir: None,
             timeout: None,
             min_accuracy: None,
             generation: Default::default(),
@@ -964,9 +903,7 @@ mod tests {
         };
         let never = AtomicBool::new(false);
         let mut progress = Vec::new();
-        let run = run(req, &NoRunner, &mut make, &never, &mut |d, t| {
-            progress.push((d, t))
-        });
+        let run = run(req, &mut make, &never, &mut |d, t| progress.push((d, t)));
         if run.is_ok() {
             assert_eq!(progress.last(), Some(&(5, 5)));
         }
@@ -1153,7 +1090,7 @@ mod tests {
     fn broken_generator_stops_and_inputs_are_checked() {
         let (_dir, req) = fixture();
         let crash = vec![Err(EvalError::CommandFailed {
-            step: "llama-cli".into(),
+            step: "mistralrs".into(),
             code: 1,
             stderr_tail: "model load failed".into(),
         })];

@@ -1,9 +1,9 @@
-//! SafeTensors -> GGUF in pure Rust, so a GPU llama.cpp build (Vulkan, HIP...) can run a
-//! model on a machine with no python / torch. Families: Qwen2, Llama (2, 3, 3.1, 3.2) and
-//! Mistral, Gemma and Gemma 2, Phi-3. Other architectures still go through llama.cpp's
-//! `convert_hf_to_gguf.py` (see `export_gguf`).
+//! SafeTensors -> GGUF in pure Rust, for the GGUF runtimes that load a model file (the
+//! desktop app's Ollama export) on a machine with no python / torch. Families: Qwen2, Llama
+//! (2, 3, 3.1, 3.2) and Mistral, Gemma and Gemma 2, Phi-3; any other architecture is
+//! refused.
 //!
-//! Same layout as that script: llama.cpp tensor names, GGUF dims (reversed), the Q/K rows of
+//! The layout the GGUF format expects: its tensor names, GGUF dims (reversed), the Q/K rows of
 //! Llama regrouped per rotary pair, Gemma norms stored as `1 + w`, the rope factor tensors of
 //! Llama 3.1 and Phi-3 LongRoPE, 1-D tensors in f32. The vocabulary comes from
 //! `tokenizer.json`, padded to the rows of the embedding: a byte-level BPE (Qwen2, Llama 3)
@@ -52,26 +52,6 @@ const SUPPORTED: &str = "qwen2, llama, mistral, gemma, gemma2, phi3";
 const LLAMA3_SPLIT: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
 /// ggml type of the matrices (1-D tensors are always f32).
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Default,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-    clap::ValueEnum,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum WeightType {
-    #[default]
-    F16,
-    /// Lossless from bf16 / f16 sources, twice the size.
-    F32,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GgufQuant {
     #[serde(rename = "f32")]
@@ -82,15 +62,6 @@ pub enum GgufQuant {
     Q8_0,
     #[serde(rename = "q4_k_m")]
     Q4KM,
-}
-
-impl From<WeightType> for GgufQuant {
-    fn from(weights: WeightType) -> Self {
-        match weights {
-            WeightType::F16 => Self::F16,
-            WeightType::F32 => Self::F32,
-        }
-    }
 }
 
 impl GgufQuant {
@@ -169,10 +140,8 @@ impl Arch {
             Some("gemma2") => Ok(Self::Gemma2),
             Some("phi3") => Ok(Self::Phi3),
             _ => Err(invalid(tr!(
-                "native conversion: model_type {} not handled ({SUPPORTED}); pass \
-                 --llama-cpp-dir to a llama.cpp that has convert_hf_to_gguf.py",
-                "conversion native : model_type {} non géré ({SUPPORTED}) ; passez \
-                 --llama-cpp-dir vers un llama.cpp qui contient convert_hf_to_gguf.py",
+                "GGUF conversion: model_type {} not handled ({SUPPORTED})",
+                "conversion GGUF : model_type {} non géré ({SUPPORTED})",
                 config["model_type"]
             ))),
         }
@@ -486,10 +455,9 @@ fn bpe_pre(arch: Arch, tokenizer: &Value) -> Result<&'static str> {
     match llama3 {
         true => Ok("llama-bpe"),
         false => Err(invalid(tr!(
-            "tokenizer.json: byte-level BPE whose pre-tokenization is not the Llama 3 one ({}); \
-             pass --llama-cpp-dir to a llama.cpp that has convert_hf_to_gguf.py",
+            "tokenizer.json: byte-level BPE whose pre-tokenization is not the Llama 3 one ({})",
             "tokenizer.json : BPE byte-level dont le pré-découpage n'est pas celui de Llama 3 \
-             ({}) ; passez --llama-cpp-dir vers un llama.cpp qui contient convert_hf_to_gguf.py",
+             ({})",
             arch.name()
         ))),
     }
@@ -569,10 +537,8 @@ fn rope_tensors(arch: Arch, config: &Value, heads: &Heads) -> Result<Vec<(String
             ])
         }
         (_, kind) => Err(invalid(tr!(
-            "native conversion: rope_scaling \"{kind}\" not handled for {}; pass --llama-cpp-dir \
-             to a llama.cpp that has convert_hf_to_gguf.py",
-            "conversion native : rope_scaling « {kind} » non géré pour {} ; passez \
-             --llama-cpp-dir vers un llama.cpp qui contient convert_hf_to_gguf.py",
+            "GGUF conversion: rope_scaling \"{kind}\" not handled for {}",
+            "conversion GGUF : rope_scaling « {kind} » non géré pour {}",
             arch.name()
         ))),
     }
@@ -870,23 +836,8 @@ fn pad_to_alignment(out: &mut impl Write, written: u64) -> std::io::Result<()> {
     out.write_all(&vec![0; pad as usize])
 }
 
-/// Whether `dir` holds a `config.json` of a family converted natively.
-pub(crate) fn is_convertible_dir(dir: &Path) -> bool {
-    read_json(&dir.join("config.json")).is_ok_and(|c| Arch::from_config(&c).is_ok())
-}
-
 /// Writes `output` from the SafeTensors directory `dir` (Qwen2, Llama, Mistral, Gemma,
-/// Gemma 2 or Phi-3). The model is only read.
-pub fn convert_safetensors(dir: &Path, output: &Path, weights: WeightType) -> Result<()> {
-    quantize_safetensors(
-        dir,
-        output,
-        weights.into(),
-        &AtomicBool::new(false),
-        &mut |_, _| {},
-    )
-}
-
+/// Gemma 2 or Phi-3) in `quant`. The model is only read.
 pub fn quantize_safetensors(
     dir: &Path,
     output: &Path,
@@ -1046,9 +997,19 @@ mod tests {
         })
     }
 
+    fn convert_f16(dir: &Path, output: &Path) -> Result<()> {
+        quantize_safetensors(
+            dir,
+            output,
+            GgufQuant::F16,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        )
+    }
+
     fn convert(dir: &Path) -> (Vec<u8>, GgufFile) {
         let out = dir.join("m.gguf");
-        convert_safetensors(dir, &out, WeightType::F16).unwrap();
+        convert_f16(dir, &out).unwrap();
         let bytes = std::fs::read(&out).unwrap();
         let gguf = parse(&bytes).unwrap();
         (bytes, gguf)
@@ -1588,7 +1549,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let shapes = vec![("model.embed_tokens.weight".to_owned(), vec![5, 4])];
             write_model(dir.path(), &config, &tokenizer, &shapes);
-            match convert_safetensors(dir.path(), &dir.path().join("m.gguf"), WeightType::F16) {
+            match convert_f16(dir.path(), &dir.path().join("m.gguf")) {
                 Err(EvalError::InvalidConfig(m)) => m,
                 other => panic!("{other:?}"),
             }

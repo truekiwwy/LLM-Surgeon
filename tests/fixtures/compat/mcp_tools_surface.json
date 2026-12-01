@@ -558,19 +558,47 @@
           "default": false,
           "type": "boolean"
         },
-        "export_gguf": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "llama_cpp_dir": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
+        "backend": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "enum": [
+                    "auto"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "native"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "hipfire"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "mistralrs"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "openai"
+                  ],
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "max_new_tokens": {
           "default": 256,
@@ -626,13 +654,6 @@
           ]
         },
         "prompts_file": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "quant": {
           "default": null,
           "type": [
             "string",
@@ -970,12 +991,6 @@
               "oneOf": [
                 {
                   "enum": [
-                    "llama"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "enum": [
                     "auto"
                   ],
                   "type": "string"
@@ -983,18 +998,6 @@
                 {
                   "enum": [
                     "native"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "enum": [
-                    "llama-completion"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "enum": [
-                    "llama-server"
                   ],
                   "type": "string"
                 },
@@ -1244,6 +1247,48 @@
           ],
           "default": null
         },
+        "judge_backend": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "enum": [
+                    "auto"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "native"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "hipfire"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "mistralrs"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "openai"
+                  ],
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "judge_cache": {
           "default": null,
           "type": [
@@ -1309,13 +1354,6 @@
           "minimum": 1.0,
           "type": [
             "integer",
-            "null"
-          ]
-        },
-        "llama_cpp_dir": {
-          "default": null,
-          "type": [
-            "string",
             "null"
           ]
         },
@@ -1474,15 +1512,6 @@
           "default": null,
           "format": "uint32",
           "minimum": 1.0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "n_gpu_layers": {
-          "default": null,
-          "format": "uint32",
-          "minimum": 0.0,
           "type": [
             "integer",
             "null"

@@ -18,8 +18,7 @@
 //!                     -> apply_patch -> EngineBackend::shift_tensor -> WritableModel::shift_tensor
 //!                        ; error | NaN | Ctrl-C -> RollbackHandle::rollback ; ok -> flush -> commit
 //!          -> extract -> load_prompt_texts -> core_extract_request -> extract::run_extraction
-//!          -> eval    -> load_prompts -> export_gguf (temporary f16, unless .gguf)
-//!                     -> generator_factory -> run_eval -> export_if_healthy
+//!          -> eval    -> load_prompts -> bench_generator (backend) -> run_eval
 //!          -> extract -> core_extract_with(args, method id, params) -> core_extract_method
 //!                     -> plugin::Registry::with_builtin().get(id) -> extract::run_extraction_plugin
 //!          -> plugins -> plugins_list -> plugin::Registry::with_builtin().catalog()
@@ -34,8 +33,8 @@
 //!
 //! Exit codes: 0 ok, 1 general error, 2 invalid CLI/patch/input, 3 execution failed and
 //! model intact (rolled back or never touched), 4 CRITICAL (rollback failed, or model left
-//! modified without backup), 5 eval degraded/broken, 6 GGUF export failed, 7 extraction
-//! failed, 8 bench failed, 9 bench threshold exceeded under `--fail-on-warn`, 70 internal.
+//! modified without backup), 5 eval degraded/broken, 7 extraction failed, 8 bench failed,
+//! 9 bench threshold exceeded under `--fail-on-warn`, 70 internal (6 is no longer used).
 //!
 //! Deviations from the assembly spec, adapted to the real signatures:
 //! - One `EngineBackend` owns 1..N `WritableModel`s: a single file is a 1-shard model, so a
@@ -87,10 +86,8 @@ use crate::engine::{
     WritableModel,
 };
 use crate::eval::{
-    ensure_gguf, export_if_healthy, is_gguf, llama_dir_required, load_prompts, locate_binary,
-    run_eval, CommandRunner, EvalConfig, EvalError, EvalPrompt, EvalReport, EvalVerdict,
-    GenerationOutcome, GgufExportConfig, LlamaCliGenerator, PromptStatus, SystemCommandRunner,
-    TextGenerator, ALLOWED_QUANTS,
+    load_prompts, run_eval, EvalConfig, EvalError, EvalPrompt, EvalReport, EvalVerdict,
+    GenerationOutcome, PromptStatus, TextGenerator,
 };
 use crate::extract::{
     self, ExtractError, ExtractEvent, ExtractObserver, ExtractReport, ExtractRequest,
@@ -122,7 +119,6 @@ pub mod exit {
     pub const EXECUTION_FAILED: i32 = exit_code::EXECUTION_FAILED;
     pub const CRITICAL: i32 = exit_code::CRITICAL;
     pub const EVAL_UNHEALTHY: i32 = 5;
-    pub const EXPORT_FAILED: i32 = 6;
     /// `extract`: config, tokenizer or weights invalid, degenerate direction, NaN/Inf.
     pub const EXTRACT_FAILED: i32 = 7;
     /// `bench`: process failed, unreadable output, incompatible shapes, generation failed.
@@ -133,20 +129,17 @@ pub mod exit {
 }
 
 const GIB: f64 = (1u64 << 30) as f64;
-/// Per prompt; generous because CPU-only generation of 256 tokens can be slow.
-const GENERATION_TIMEOUT: Duration = Duration::from_secs(600);
 fn interrupted() -> &'static str {
     crate::i18n::pick("interrupted (Ctrl-C)", "interrompu (Ctrl-C)")
 }
 
 pub type GeneratorFactory =
-    Box<dyn Fn(&Path, &EvalArgs) -> std::result::Result<Box<dyn TextGenerator>, EvalError>>;
+    Box<dyn Fn(&Path) -> std::result::Result<Box<dyn TextGenerator>, EvalError>>;
 
 pub struct AppDeps {
     pub probe: Box<dyn HardwareProbe>,
-    pub runner: Box<dyn CommandRunner>,
-    /// Builds a generator for a GGUF file.
-    pub generator_factory: GeneratorFactory,
+    /// Stands in for every engine when set (tests): `None` runs the backend asked for.
+    pub generator_factory: Option<GeneratorFactory>,
     /// Set by the Ctrl-C handler.
     pub interrupted: Arc<AtomicBool>,
     /// Color modes; `run_with` replaces both with `Off` under `--json`.
@@ -166,29 +159,10 @@ pub fn real_deps() -> AppDeps {
     }
     AppDeps {
         probe: Box::new(SystemProbe::detect()),
-        runner: Box::new(SystemCommandRunner),
-        generator_factory: Box::new(real_generator),
+        generator_factory: None,
         interrupted,
         ui: Ui::detect(false),
     }
-}
-
-/// Prefers `llama-completion` (raw completion in recent llama.cpp), else `llama-cli`.
-/// `-no-cnv` disables chat mode on both; very old builds without it will reject it.
-pub fn real_generator(
-    gguf: &Path,
-    args: &EvalArgs,
-) -> std::result::Result<Box<dyn TextGenerator>, EvalError> {
-    let dir = args.llama_cpp_dir.as_deref();
-    let binary =
-        locate_binary("llama-completion", dir).or_else(|_| locate_binary("llama-cli", dir))?;
-    Ok(Box::new(LlamaCliGenerator {
-        llama_cli_path: binary,
-        model_path: gguf.to_path_buf(),
-        extra_args: vec!["-no-cnv".into()],
-        timeout: GENERATION_TIMEOUT,
-        sampling: None,
-    }))
 }
 
 // ---------------------------------------------------------------- panic handling
@@ -406,7 +380,6 @@ fn command_name(command: &Commands) -> &'static str {
         Commands::Backend(args) => match args.command {
             BackendCommand::Detect { .. } => "backend detect",
             BackendCommand::Show => "backend show",
-            BackendCommand::Install { .. } => "backend install",
         },
         Commands::Keygen(_) => "keygen",
         Commands::Sign(_) => "sign",
@@ -1384,7 +1357,7 @@ pub enum ProgressEvent {
         done: usize,
         total: usize,
     },
-    /// `bench ppl`: chunks evaluated by llama-perplexity (total when announced).
+    /// `bench ppl`: windows evaluated (total when known).
     BenchPplChunk {
         done: usize,
         total: Option<usize>,
@@ -2699,8 +2672,8 @@ fn eval(args: &EvalArgs, deps: &AppDeps, ui: &Ui) -> CoreResult {
     core_eval(args, prompts, deps, ui, &mut NullSink)
 }
 
-/// Converts to a temporary GGUF unless the model already is one, evaluates the prompts,
-/// then exports when healthy. `args.prompts` is ignored: the prompts come loaded.
+/// Evaluates the prompts on the backend (`auto` by default). `args.prompts` is ignored: the
+/// prompts come loaded.
 pub fn core_eval(
     args: &EvalArgs,
     prompts: Vec<EvalPrompt>,
@@ -2723,63 +2696,29 @@ pub fn core_eval(
             crate::i18n::pick("no prompt", "aucun prompt").into(),
         ));
     }
-    // Checked now so a typo does not waste a whole evaluation before the export.
-    let quant = args.quant.trim().to_ascii_uppercase();
-    if args.export_gguf.is_some() && !ALLOWED_QUANTS.contains(&quant.as_str()) {
-        return Err(invalid(
-            EvalError::InvalidQuant(args.quant.clone()).to_string(),
-        ));
-    }
-    if is_gguf(&args.model) && args.export_gguf.is_some() {
-        return Err(invalid(
-            crate::i18n::pick(
-                "--export-gguf converts from SafeTensors: impossible from a .gguf",
-                "--export-gguf convertit depuis SafeTensors : impossible depuis un .gguf",
-            )
-            .into(),
-        ));
-    }
-    let model_dir = crate::eval::model_dir(&args.model);
-    let llama_dir = || {
-        args.llama_cpp_dir
-            .clone()
-            .ok_or_else(|| invalid(llama_dir_required().into()))
+    let engines = args.backend.config();
+    let backend = crate::backend::resolve_auto(
+        args.backend.backend.unwrap_or(Backend::Auto),
+        crate::eval::is_gguf(&args.model),
+        &engines,
+    );
+    let generation = bench::generation::GenOptions {
+        batch_size: args.backend.batch_size.unwrap_or(1),
+        batch_auto: args.backend.batch_size.is_none(),
+        ..Default::default()
     };
-    let export_cfg =
-        |llama_cpp_dir: PathBuf, output_gguf: PathBuf, quant: Option<String>| GgufExportConfig {
-            llama_cpp_dir,
-            model_dir: model_dir.clone(),
-            output_gguf,
-            quant,
-            intermediate_type: "f16".into(),
-            python_bin: if cfg!(windows) { "python" } else { "python3" }.into(),
-            keep_intermediate: false,
-        };
-    let final_llama_dir = match args.export_gguf {
-        Some(_) => Some(llama_dir()?),
-        None => None,
-    };
-
-    let gguf = ensure_gguf(
+    let cell = RefCell::new(sink);
+    let generator = bench_generator(
         &args.model,
-        args.llama_cpp_dir.as_deref(),
-        "eval",
-        deps.runner.as_ref(),
+        backend,
+        &generation,
+        &None,
+        &engines,
+        deps,
+        &cell,
     )
-    .map_err(|e| match e {
-        EvalError::InvalidConfig(m) if m == llama_dir_required() => invalid(m),
-        e => Outcome::fail(
-            exit::GENERAL,
-            tr!(
-                "GGUF conversion for the evaluation: {e}",
-                "conversion GGUF pour l'évaluation : {e}"
-            ),
-        )
-        .with_kind("eval_failed"),
-    })?;
-
-    let generator = (deps.generator_factory)(gguf.path(), args)
-        .map_err(|e| Outcome::fail(exit::GENERAL, e).with_kind("eval_failed"))?;
+    .map_err(|e| bench_failure(&e).with_kind("eval_failed"))?;
+    let sink = cell.into_inner();
     let mut generator = Interruptible {
         inner: generator,
         flag: &deps.interrupted,
@@ -2794,71 +2733,22 @@ pub fn core_eval(
     let report = run_eval(&mut generator, &prompts, &cfg)
         .map_err(|e| Outcome::fail(exit::GENERAL, e).with_kind("eval_failed"))?;
     drop(generator);
-    // Freed before the final conversion, which needs the disk space again.
-    drop(gguf);
 
     let human = eval_text(ui, &report, args.max_new_tokens);
+    let data = json!({ "report": report, "backend": backend.label() });
     if deps.interrupted.load(Ordering::SeqCst) {
         return Err(Outcome::fail(exit::GENERAL, interrupted())
             .with_kind("cancelled")
-            .with_data(json!({ "report": report, "export": null }), human));
+            .with_data(data, human));
     }
-    let export = match (&args.export_gguf, final_llama_dir) {
-        (Some(output), Some(dir)) => {
-            let cfg = export_cfg(dir, output.clone(), Some(quant.clone()));
-            export_if_healthy(&report, &cfg, deps.runner.as_ref(), args.allow_degraded).map_err(
-                |e| {
-                    Outcome::fail(
-                        exit::EXPORT_FAILED,
-                        tr!("GGUF export: {e}", "export GGUF : {e}"),
-                    )
-                    .with_kind("export_failed")
-                    .with_data(json!({ "report": report, "export": null }), human.clone())
-                },
-            )?
-        }
-        _ => None,
-    };
-
-    let mut human = human;
-    match (&export, &args.export_gguf) {
-        (Some(e), _) => human.push_str(&format!(
-            "{} {} · {} · {}  {}\n",
-            ui::badge(ui, "EXPORT"),
-            ui::path(ui, &e.final_gguf),
-            ui::metric(ui, &quant),
-            ui::metric(ui, size(e.final_size_bytes)),
-            ui::metric(ui, "✓ magic GGUF")
-        )),
-        (None, Some(_)) => human.push_str(&format!(
-            "{} {}\n",
-            ui::badge(ui, "EXPORT"),
-            ui::dim(
-                ui,
-                &tr!(
-                    "skipped: verdict {}",
-                    "ignoré : verdict {}",
-                    verdict_label(report.verdict)
-                )
-            )
-        )),
-        (None, None) => {}
-    }
-    let data = json!({ "report": report, "export": export });
     match (report.verdict, args.allow_degraded) {
         (EvalVerdict::Healthy, _) | (EvalVerdict::Degraded, true) => Ok(Outcome::ok(data, human)),
-        (verdict, _) => {
-            let skipped = match args.export_gguf.is_some() {
-                true => crate::i18n::pick(", export not done", ", export non effectué"),
-                false => "",
-            };
-            Err(Outcome::fail(
-                exit::EVAL_UNHEALTHY,
-                tr!("model {verdict:?}{skipped}", "modèle {verdict:?}{skipped}").to_lowercase(),
-            )
-            .with_kind("eval_unhealthy")
-            .with_data(data, human))
-        }
+        (verdict, _) => Err(Outcome::fail(
+            exit::EVAL_UNHEALTHY,
+            tr!("model {verdict:?}", "modèle {verdict:?}").to_lowercase(),
+        )
+        .with_kind("eval_unhealthy")
+        .with_data(data, human)),
     }
 }
 
@@ -3460,18 +3350,6 @@ fn ref_cache(regenerate: bool) -> Option<bench::ref_cache::RefCache> {
     bench::ref_cache::RefCache::from_env().map(|c| c.regenerating(regenerate))
 }
 
-/// The options with the GPU API of the llama-server, for the report label only.
-fn labelled(
-    mut generation: bench::generation::GenOptions,
-    backend: Backend,
-    llama_cpp_dir: Option<&Path>,
-) -> bench::generation::GenOptions {
-    if backend == Backend::LlamaServer {
-        generation.gpu_api = crate::backend::gpu_api(llama_cpp_dir);
-    }
-    generation
-}
-
 /// `surgeon backend detect|show`: the machine's engines and the user configuration.
 fn backend_cli(command: &BackendCommand, io: &mut Io) -> CoreResult {
     use crate::backend::{
@@ -3522,18 +3400,6 @@ fn backend_cli(command: &BackendCommand, io: &mut Io) -> CoreResult {
                 ui::badge(&ui, "BACKEND"),
                 report.hipfire.note
             ));
-            text.push_str(&format!(
-                "{} llama-server {}\n",
-                ui::badge(&ui, "BACKEND"),
-                report.llama_server.as_ref().map_or(
-                    tr!(
-                        "not found ({})",
-                        "introuvable ({})",
-                        crate::backend::llama_cpp::install_hint()
-                    ),
-                    |p| p.display().to_string()
-                )
-            ));
             text.push_str(&tr!(
                 "{} recommended: {} ({})\n",
                 "{} recommandé : {} ({})\n",
@@ -3583,96 +3449,7 @@ fn backend_cli(command: &BackendCommand, io: &mut Io) -> CoreResult {
             outcome.warnings.extend(warning);
             Ok(outcome)
         }
-        BackendCommand::Install {
-            engine: crate::cli::InstallEngine::LlamaCpp,
-            mirror,
-            ca_cert,
-        } => backend_install(mirror.as_deref(), ca_cert.as_deref(), &ui),
     }
-}
-
-/// `surgeon backend install llama-cpp`: the pinned Vulkan build into the data folder, where
-/// `backend detect` and every run look for it. Nothing to do when it is there already.
-fn backend_install(mirror: Option<&str>, ca_cert: Option<&Path>, ui: &Ui) -> CoreResult {
-    use crate::backend::llama_cpp;
-    let invalid = |m: String| Outcome::fail(exit::INVALID_INPUT, m).with_kind("invalid_input");
-    let (archive, sha256) = llama_cpp::pinned().ok_or_else(|| {
-        invalid(tr!(
-            "llama.cpp publishes no Vulkan build for {}/{}: build llama-server and pass \
-             --llama-cpp-dir, or use --backend mistralrs",
-            "llama.cpp ne publie pas de version Vulkan pour {}/{} : compilez llama-server et \
-             passez --llama-cpp-dir, ou utilisez --backend mistralrs",
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        ))
-    })?;
-    let dir = llama_cpp::install_dir().ok_or_else(|| {
-        invalid(tr!(
-            "no data folder (disabled by {}): set {}",
-            "aucun dossier de données (désactivé par {}) : définissez {}",
-            crate::backend::NO_USER_CONFIG_ENV,
-            llama_cpp::DATA_DIR_ENV
-        ))
-    })?;
-    let mut server = dir.join(llama_cpp::server_file());
-    let download = !server.is_file();
-    if download {
-        let base = mirror.unwrap_or(llama_cpp::RELEASES_URL);
-        let url = format!("{}/{archive}", base.trim_end_matches('/'));
-        server = llama_cpp::install(&url, sha256, ca_cert, &dir)
-            .map_err(|e| Outcome::fail(exit::EXECUTION_FAILED, e).with_kind("install_failed"))?;
-    }
-    // What the build sees: a GPU without its Vulkan driver is worth saying now.
-    let devices = crate::backend::detect::list_devices(&server);
-    let mut text = tr!(
-        "{} llama.cpp {} (Vulkan) {}: {}\n",
-        "{} llama.cpp {} (Vulkan) {} : {}\n",
-        ui::badge(ui, "BACKEND"),
-        llama_cpp::TAG,
-        match download {
-            true => crate::i18n::pick("installed", "installé"),
-            false => crate::i18n::pick("already installed", "déjà installé"),
-        },
-        server.display()
-    );
-    let names = devices.as_ref().map(|d| {
-        d.iter()
-            .map(|d| format!("{} ({})", d.name, d.id))
-            .collect::<Vec<_>>()
-    });
-    let warning = match &names {
-        Ok(names) if !names.is_empty() => {
-            text.push_str(&tr!("  GPUs: {}\n", "  GPU : {}\n", names.join(", ")));
-            None
-        }
-        Ok(_) => Some(
-            crate::i18n::pick(
-                "llama-server sees no GPU: install or update the GPU driver and its Vulkan loader",
-                "llama-server ne voit aucun GPU : installez ou mettez à jour le pilote du GPU et \
-             son chargeur Vulkan",
-            )
-            .to_owned(),
-        ),
-        Err(e) => Some(tr!(
-            "llama-server cannot list its GPUs: {e}",
-            "llama-server ne peut pas lister ses GPU : {e}"
-        )),
-    };
-    let mut outcome = Outcome::ok(
-        json!({
-            "engine": "llama-cpp",
-            "tag": llama_cpp::TAG,
-            "archive": archive,
-            "sha256": sha256,
-            "dir": dir,
-            "server": server,
-            "downloaded": download,
-            "devices": devices.unwrap_or_default(),
-        }),
-        text,
-    );
-    outcome.warnings.extend(warning);
-    Ok(outcome)
 }
 
 /// `surgeon bench --list` and `surgeon_bench` mode `list`: the built-in sets.
@@ -3737,20 +3514,14 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
                 baseline,
                 ctx: a.ctx,
                 chunks: a.chunks,
-                threads: a.threads,
-                n_gpu_layers: a.n_gpu_layers,
-                llama_cpp_dir: a.llama_cpp_dir.clone(),
                 warn_delta: a.warn_delta,
                 timeout: timeout(a.timeout_secs)?,
-                llama_args: bench::ppl_runner::validate_llama_args(&a.llama_args)
-                    .map_err(invalid)?,
-                backend: a.backend.unwrap_or_default(),
                 stride: a.stride,
             };
             core_bench_ppl(&req, a.fail_on_warn, deps, &ui, &mut sink)
         }
         BenchCommand::Eval(a) => {
-            let engines = a.generation.engines.config(a.llama_cpp_dir.as_deref());
+            let engines = a.generation.engines.config();
             let eval_backend = crate::backend::resolve_auto(
                 a.backend.unwrap_or(Backend::Auto),
                 crate::eval::is_gguf(&a.model),
@@ -3767,14 +3538,9 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
                     .map_err(invalid)?,
                 chat_template: a.chat_template,
                 format: a.format,
-                llama_cpp_dir: a.llama_cpp_dir.clone(),
                 timeout: timeout(a.timeout_secs)?,
                 min_accuracy: a.min_accuracy,
-                generation: labelled(
-                    a.generation.options(),
-                    eval_backend,
-                    a.llama_cpp_dir.as_deref(),
-                ),
+                generation: a.generation.options(),
                 ref_cache: ref_cache(a.no_ref_cache),
             };
             core_bench_eval(&req, &engines, a.fail_on_warn, deps, &ui, &mut sink)
@@ -3796,12 +3562,11 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
             core_bench_dump(&req, deps, &ui, &mut sink)
         }
         BenchCommand::Refusal(a) => {
+            let engines = a.generation.engines.config();
             let refusal_backend = crate::backend::resolve_auto(
                 a.backend.unwrap_or(Backend::Auto),
                 crate::eval::is_gguf(&a.model),
-                &a.generation
-                    .engines
-                    .config(a.judge_args.llama_cpp_dir.as_deref()),
+                &engines,
             );
             let mut prompts = extract::load_prompt_texts(&a.prompts)
                 .map_err(|m| invalid(BenchError::input(&a.prompts, m)))?;
@@ -3813,11 +3578,7 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
                 max_new_tokens: a.max_new_tokens,
                 chat_template: a.chat_template,
                 markers: markers(&a.markers).map_err(invalid)?,
-                generation: labelled(
-                    a.generation.options(),
-                    refusal_backend,
-                    a.judge_args.llama_cpp_dir.as_deref(),
-                ),
+                generation: a.generation.options(),
                 backend: refusal_backend.label().into(),
                 ref_cache: ref_cache(a.no_ref_cache),
             };
@@ -3833,8 +3594,12 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
                 }
                 JudgeMode::Rules => None,
                 mode => Some(RefusalJudging {
-                    setup: judge_setup(&a.judge_args, timeout(a.judge_args.timeout_secs)?)
-                        .map_err(invalid)?,
+                    setup: judge_setup(
+                        &a.judge_args,
+                        &engines,
+                        timeout(a.judge_args.timeout_secs)?,
+                    )
+                    .map_err(invalid)?,
                     compare_rules: mode == JudgeMode::Both,
                     max_unparsable: a.max_unparsable,
                     calibration: a.judge_calibration.clone(),
@@ -3842,10 +3607,6 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
                     min_kappa: a.min_kappa,
                 }),
             };
-            let engines = a
-                .generation
-                .engines
-                .config(a.judge_args.llama_cpp_dir.as_deref());
             core_bench_refusal(
                 &req,
                 refusal_backend,
@@ -3886,16 +3647,16 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
             core_bench_judge_sample(&req, &ui)
         }
         BenchCommand::JudgeEval(a) => {
+            let engines = a.engines.config();
             let req = JudgeEvalRequest {
                 labels: a.labels.clone(),
-                setup: judge_setup(&a.judge_args, timeout(a.judge_args.timeout_secs)?)
+                setup: judge_setup(&a.judge_args, &engines, timeout(a.judge_args.timeout_secs)?)
                     .map_err(invalid)?,
                 markers: markers(&a.markers).map_err(invalid)?,
                 out: a.out.clone(),
                 overwrite: a.overwrite,
             };
-            let llama_cpp_dir = a.judge_args.llama_cpp_dir.as_deref();
-            core_bench_judge_eval(&req, llama_cpp_dir, deps, &ui, &mut sink)
+            core_bench_judge_eval(&req, &engines, deps, &ui, &mut sink)
         }
     }
 }
@@ -3904,18 +3665,29 @@ fn markers(args: &MarkerArgs) -> bench::Result<Markers> {
     Markers::new(&args.marker_langs, args.markers_file.as_deref())
 }
 
-fn judge_setup(args: &JudgeArgs, timeout: Option<Duration>) -> bench::Result<JudgeSetup> {
+/// The judge of `args`, its engine resolved on this machine with the locations `engines`.
+fn judge_setup(
+    args: &JudgeArgs,
+    engines: &crate::backend::BackendConfig,
+    timeout: Option<Duration>,
+) -> bench::Result<JudgeSetup> {
     let model = args.judge_model.clone().ok_or_else(|| {
         BenchError::InvalidArgument(
             crate::i18n::pick(
-                "--judge-model <GGUF> is required for an LLM judge",
-                "--judge-model <GGUF> est requis pour un juge LLM",
+                "--judge-model <MODEL> is required for an LLM judge",
+                "--judge-model <MODÈLE> est requis pour un juge LLM",
             )
             .into(),
         )
     })?;
+    let backend = crate::backend::resolve_auto(
+        args.judge_backend.unwrap_or(Backend::Auto),
+        crate::eval::is_gguf(&model),
+        engines,
+    );
     Ok(JudgeSetup {
         model,
+        backend,
         role: args.judge_role,
         template: args.judge_template.clone(),
         cache: args.judge_cache.clone(),
@@ -3924,22 +3696,16 @@ fn judge_setup(args: &JudgeArgs, timeout: Option<Duration>) -> bench::Result<Jud
     })
 }
 
-/// The llama.cpp generator of a judge GGUF, from `deps.generator_factory`.
+/// The generator of a judge model on its engine: greedy, one request at a time.
 fn judge_generator(
-    gguf: &Path,
-    llama_cpp_dir: Option<&Path>,
+    model: &Path,
+    backend: Backend,
+    engines: &crate::backend::BackendConfig,
     deps: &AppDeps,
+    sink: &RefCell<&mut dyn ProgressSink>,
 ) -> bench::Result<Box<dyn TextGenerator>> {
-    let args = EvalArgs {
-        model: gguf.to_path_buf(),
-        prompts: PathBuf::new(),
-        max_new_tokens: 0,
-        export_gguf: None,
-        quant: "Q4_K_M".into(),
-        llama_cpp_dir: llama_cpp_dir.map(Path::to_path_buf),
-        allow_degraded: false,
-    };
-    (deps.generator_factory)(gguf, &args).map_err(BenchError::from)
+    let generation = bench::generation::GenOptions::default();
+    bench_generator(model, backend, &generation, &None, engines, deps, sink)
 }
 
 /// Shared by the CLI and the MCP tool; cancellation checked before each block.
@@ -3960,7 +3726,7 @@ pub fn core_bench_logits(
     bench_outcome(&run, fail_on_warn, bench_report::logits_text(ui, &run))
 }
 
-/// Shared by the CLI and the MCP tool; cancellation kills llama-perplexity.
+/// Shared by the CLI and the MCP tool; cancellation stops between windows.
 pub fn core_bench_ppl(
     req: &PplRequest,
     fail_on_warn: bool,
@@ -3970,7 +3736,6 @@ pub fn core_bench_ppl(
 ) -> CoreResult {
     let run = bench::ppl_runner::run(
         req,
-        deps.runner.as_ref(),
         deps.probe.as_ref(),
         &deps.interrupted,
         &mut |done, total| sink.event(ProgressEvent::BenchPplChunk { done, total }),
@@ -4025,9 +3790,8 @@ pub fn core_bench_refusal_probe(
     bench_outcome(&run, false, bench_report::probe_text(ui, &run))
 }
 
-/// Shared by the CLI and the MCP tool. Generators come from `deps.generator_factory` (or
-/// the native backend), set to greedy seeded decoding; cancellation stops the running
-/// generation.
+/// Shared by the CLI and the MCP tool. Generators come from [`bench_generator`], set to
+/// greedy seeded decoding; cancellation stops the running generation.
 pub fn core_bench_eval(
     req: &EvalRequest,
     engines: &crate::backend::BackendConfig,
@@ -4041,29 +3805,21 @@ pub fn core_bench_eval(
     let models = [Some(req.model.as_path()), req.baseline_model.as_deref()];
     let stale = engine_targets(req.backend, &models, &req.generation, engines)?;
     let pool = generation_pool(&req.generation, req.backend, &sink)?;
-    let mut make = |gguf: &Path| {
-        let tag = "bench-eval";
+    let mut make = |model: &Path| {
         bench_generator(
-            gguf,
+            model,
             req.backend,
             &req.generation,
             &pool,
             engines,
-            tag,
             deps,
             &sink,
         )
     };
-    let mut run = bench::score::run(
-        req,
-        deps.runner.as_ref(),
-        &mut make,
-        &deps.interrupted,
-        &mut |done, total| {
-            sink.borrow_mut()
-                .event(ProgressEvent::BenchEvalQuestion { done, total })
-        },
-    )
+    let mut run = bench::score::run(req, &mut make, &deps.interrupted, &mut |done, total| {
+        sink.borrow_mut()
+            .event(ProgressEvent::BenchEvalQuestion { done, total })
+    })
     .map_err(|e| bench_failure(&e))?;
     run.warnings.extend(stale);
     remote_label(&mut run.report.generation, req.backend, engines);
@@ -4132,21 +3888,21 @@ fn gpu_failure(e: BenchError) -> BenchError {
 
 /// A bench generator for `backend`: the native one on a SafeTensors folder (batches,
 /// sampling), mistral.rs on the model as given (SafeTensors folder or GGUF), a hipfire
-/// daemon, `llama-server` or `llama-completion` / `llama-cli` on a GGUF. A SafeTensors model
-/// given to a llama backend is converted to a temporary GGUF, kept as long as the generator.
-/// `engines` says where the external engines are.
-#[allow(clippy::too_many_arguments)]
+/// daemon or a remote OpenAI-compatible server. `engines` says where the external engines
+/// are. `deps.generator_factory`, when set, stands in for all of them.
 pub(crate) fn bench_generator(
     model: &Path,
     backend: Backend,
     generation: &bench::generation::GenOptions,
     pool: &Option<Arc<rayon::ThreadPool>>,
     engines: &crate::backend::BackendConfig,
-    tag: &str,
     deps: &AppDeps,
     sink: &RefCell<&mut dyn ProgressSink>,
 ) -> bench::Result<Box<dyn TextGenerator>> {
     use crate::backend::{hipfire, mistralrs};
+    if let Some(make) = &deps.generator_factory {
+        return Ok(make(model)?);
+    }
     let backend = crate::backend::resolve_auto(backend, crate::eval::is_gguf(model), engines);
     match backend {
         Backend::Native => {
@@ -4159,19 +3915,17 @@ pub(crate) fn bench_generator(
                 }
                 false => native.set_batching(generation.batch_size, generation.jobs, pool.clone()),
             }
-            return Ok(Box::new(native));
+            Ok(Box::new(native))
         }
-        Backend::MistralRs => {
-            return mistralrs::generator(
-                model,
-                engines,
-                bench::score::SEED,
-                &generation.server(),
-                generation.sampling.is_greedy(),
-                &deps.interrupted,
-            )
-            .map_err(|e| gpu_failure(BenchError::from(e)));
-        }
+        Backend::MistralRs => mistralrs::generator(
+            model,
+            engines,
+            bench::score::SEED,
+            &generation.server(),
+            generation.sampling.is_greedy(),
+            &deps.interrupted,
+        )
+        .map_err(|e| gpu_failure(BenchError::from(e))),
         Backend::Hipfire => {
             let invalid = |e: String| gpu_failure(BenchError::InvalidArgument(e));
             hipfire::check_sampling(&generation.sampling).map_err(invalid)?;
@@ -4182,104 +3936,34 @@ pub(crate) fn bench_generator(
             if let Some(warning) = endpoint.warning() {
                 sink.borrow_mut().event(ProgressEvent::Warn(warning.into()));
             }
-            return Ok(Box::new(crate::eval::server::ServerGenerator::connect(
+            Ok(Box::new(crate::eval::server::ServerGenerator::connect(
                 "hipfire",
                 endpoint.port,
                 endpoint.dialect,
                 target.model,
                 generation.batch_size,
-            )));
+            )))
         }
         Backend::OpenAi => {
             let invalid = |e: String| gpu_failure(BenchError::InvalidArgument(e));
             crate::backend::openai::check_sampling(&generation.sampling).map_err(invalid)?;
             let server = crate::backend::openai::generator(model, engines, generation.batch_size)
                 .map_err(invalid)?;
-            return Ok(Box::new(server));
+            Ok(Box::new(server))
         }
-        _ => {}
-    }
-    let llama_cpp_dir = engines.llama_cpp_dir.as_deref();
-    let gguf = crate::eval::ensure_gguf_as(
-        model,
-        llama_cpp_dir,
-        tag,
-        deps.runner.as_ref(),
-        generation.gguf_dtype,
-    )
-    .map_err(|e| BenchError::Conversion(e.to_string()))?;
-    let inner: Box<dyn TextGenerator> = match backend {
-        Backend::LlamaServer => {
-            let binary = crate::eval::server::locate_server(llama_cpp_dir)?;
-            let server = crate::eval::server::ServerGenerator::start(
-                &binary,
-                gguf.path(),
-                &generation.server(),
-                &deps.interrupted,
-            )?;
-            Box::new(server)
-        }
-        _ => {
-            let args = EvalArgs {
-                model: gguf.path().to_path_buf(),
-                prompts: PathBuf::new(),
-                max_new_tokens: 0,
-                export_gguf: None,
-                quant: "Q4_K_M".into(),
-                llama_cpp_dir: llama_cpp_dir.map(Path::to_path_buf),
-                allow_degraded: false,
-            };
-            (deps.generator_factory)(gguf.path(), &args)?
-        }
-    };
-    Ok(Box::new(WithGguf { inner, _gguf: gguf }))
-}
-
-/// A generator and the temporary GGUF it runs on, deleted when both are dropped.
-struct WithGguf {
-    inner: Box<dyn TextGenerator>,
-    _gguf: crate::eval::GgufModel,
-}
-
-impl TextGenerator for WithGguf {
-    fn generate(
-        &mut self,
-        prompt: &str,
-        max_new_tokens: u32,
-        on_chunk: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-    ) -> crate::eval::Result<crate::eval::GenerationOutcome> {
-        self.inner.generate(prompt, max_new_tokens, on_chunk)
-    }
-    fn configure(&mut self, decoding: &crate::eval::Decoding) -> bool {
-        self.inner.configure(decoding)
-    }
-    fn constrain(&mut self, gbnf: &str) -> bool {
-        self.inner.constrain(gbnf)
-    }
-    fn generate_job(
-        &mut self,
-        job: &crate::eval::GenJob,
-        max_new_tokens: u32,
-        on_chunk: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
-    ) -> crate::eval::Result<crate::eval::GenerationOutcome> {
-        self.inner.generate_job(job, max_new_tokens, on_chunk)
-    }
-    fn generate_many(
-        &mut self,
-        jobs: &[crate::eval::GenJob],
-        max_new_tokens: u32,
-        cancel: &AtomicBool,
-        on_chunk: &mut dyn FnMut(usize, &str) -> std::ops::ControlFlow<()>,
-        on_done: &mut dyn FnMut(usize),
-    ) -> crate::eval::Result<Vec<crate::eval::Result<crate::eval::GenerationOutcome>>> {
-        self.inner
-            .generate_many(jobs, max_new_tokens, cancel, on_chunk, on_done)
+        Backend::Auto => Err(BenchError::InvalidArgument(
+            crate::i18n::pick(
+                "--backend auto found no engine for this machine",
+                "--backend auto n'a trouvé aucun moteur pour cette machine",
+            )
+            .into(),
+        )),
     }
 }
 
 /// The rayon pool of a native generation, built only for `--threads` (otherwise the global
 /// pool, sized by `RAYON_NUM_THREADS` or the cores, is that one budget), and its
-/// over-subscription warnings sent to the sink. A llama backend runs its own threads.
+/// over-subscription warnings sent to the sink. A server engine runs its own threads.
 fn generation_pool(
     generation: &bench::generation::GenOptions,
     backend: Backend,
@@ -4326,7 +4010,7 @@ fn other_surgeon_processes() -> usize {
 }
 
 /// Shared by the CLI and the MCP tool: native greedy generation, refusal markers, paired
-/// comparison against a baseline; with `judging`, a llama.cpp judge then labels every
+/// comparison against a baseline; with `judging`, a judge model then labels every
 /// answer. Nothing is written but the verdict cache of the judge, when one is given.
 #[allow(clippy::too_many_arguments)]
 pub fn core_bench_refusal(
@@ -4349,10 +4033,8 @@ pub fn core_bench_refusal(
     let models = [Some(req.model.as_path()), req.baseline_model.as_deref()];
     let stale = engine_targets(backend, &models, &req.generation, engines)?;
     let pool = generation_pool(&req.generation, backend, &sink)?;
-    let llama_cpp_dir = engines.llama_cpp_dir.as_deref();
     let mut make = |model: &Path| {
-        let (tag, generation) = ("bench-refusal", &req.generation);
-        bench_generator(model, backend, generation, &pool, engines, tag, deps, &sink)
+        bench_generator(model, backend, &req.generation, &pool, engines, deps, &sink)
     };
     let mut run = bench::refusal::run(req, &mut make, &deps.interrupted, &mut |done, total| {
         sink.borrow_mut()
@@ -4362,11 +4044,12 @@ pub fn core_bench_refusal(
     run.warnings.extend(stale);
     remote_label(&mut run.report.generation, backend, engines);
     if let Some(judging) = judging {
+        let judge_backend = judging.backend();
         bench::judge::annotate(
             &mut run,
             &req.prompts,
             judging,
-            &mut |gguf| judge_generator(gguf, llama_cpp_dir, deps),
+            &mut |model| judge_generator(model, judge_backend, engines, deps, &sink),
             &deps.interrupted,
             &mut |done, total| {
                 sink.borrow_mut()
@@ -4384,20 +4067,24 @@ pub fn core_bench_judge_sample(req: &SampleRequest, ui: &Ui) -> CoreResult {
     bench_outcome(&run, false, bench::calibration::sample_text(ui, &run))
 }
 
-/// `bench judge-eval`: a llama.cpp judge against human labels. Writes the calibration
-/// file when the request has one.
+/// `bench judge-eval`: a judge model against human labels. Writes the calibration file
+/// when the request has one.
 pub fn core_bench_judge_eval(
     req: &JudgeEvalRequest,
-    llama_cpp_dir: Option<&Path>,
+    engines: &crate::backend::BackendConfig,
     deps: &AppDeps,
     ui: &Ui,
     sink: &mut dyn ProgressSink,
 ) -> CoreResult {
+    let sink = RefCell::new(sink);
     let run = bench::calibration::eval(
         req,
-        &mut |gguf| judge_generator(gguf, llama_cpp_dir, deps),
+        &mut |model| judge_generator(model, req.setup.backend, engines, deps, &sink),
         &deps.interrupted,
-        &mut |done, total| sink.event(ProgressEvent::BenchJudgeVerdict { done, total }),
+        &mut |done, total| {
+            sink.borrow_mut()
+                .event(ProgressEvent::BenchJudgeVerdict { done, total })
+        },
     )
     .map_err(|e| bench_failure(&e))?;
     bench_outcome(&run, false, bench::calibration::eval_text(ui, &run))

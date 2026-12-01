@@ -5,9 +5,9 @@
 //! cargo run --example make_fake_gguf -- <file.gguf>
 //! ```
 //!
-//! Tensor names follow llama.cpp (`blk.{i}.ffn_{gate,up,down}.weight`); the weights are
-//! N(0, 0.02²) from a fixed LCG, so a run is reproducible. The file is not loadable by
-//! llama.cpp (no real vocabulary or attention tensors): it only feeds the patcher.
+//! Tensor names follow the GGUF convention (`blk.{i}.ffn_{gate,up,down}.weight`); the
+//! weights are N(0, 0.02²) from a fixed LCG, so a run is reproducible. The file is not a
+//! loadable model (no real vocabulary or attention tensors): it only feeds the patcher.
 
 use std::error::Error;
 

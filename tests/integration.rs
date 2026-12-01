@@ -4,19 +4,15 @@
 #[path = "support/mcp_client.rs"]
 mod mcp_client;
 
-use std::cell::RefCell;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 use weight_surgeon::app::{self, exit, AppDeps, EngineBackend};
-use weight_surgeon::eval::{
-    CommandOutput, CommandRunner, EvalError, GenerationOutcome, TextGenerator,
-};
+use weight_surgeon::eval::{EvalError, GenerationOutcome, TextGenerator};
 use weight_surgeon::hardware::{GpuInfo, HardwareProbe, MemoryInfo};
 use weight_surgeon::patch::{Axis, OperationKind, PatchBackend};
 use weight_surgeon::ui::{ColorMode, UiConfig};
@@ -118,40 +114,6 @@ impl HardwareProbe for FakeProbe {
     }
 }
 
-/// Writes the GGUF each tool would produce and records the calls.
-#[derive(Default)]
-struct MockRunner {
-    calls: Rc<RefCell<Vec<Vec<String>>>>,
-    fail_call: Option<usize>,
-}
-
-impl CommandRunner for MockRunner {
-    fn run(
-        &self,
-        _program: &Path,
-        args: &[String],
-        _cwd: Option<&Path>,
-    ) -> weight_surgeon::eval::Result<CommandOutput> {
-        let index = self.calls.borrow().len();
-        self.calls.borrow_mut().push(args.to_vec());
-        let status_code = if self.fail_call == Some(index) {
-            1
-        } else {
-            let out = match args.iter().position(|a| a == "--outfile") {
-                Some(i) => &args[i + 1],
-                None => &args[1],
-            };
-            std::fs::write(out, b"GGUF\x03\x00\x00\x00").unwrap();
-            0
-        };
-        Ok(CommandOutput {
-            status_code,
-            stdout: String::new(),
-            stderr: "boom".into(),
-        })
-    }
-}
-
 struct Repeat(&'static str, usize);
 
 impl TextGenerator for Repeat {
@@ -182,13 +144,12 @@ impl TextGenerator for Repeat {
     }
 }
 
-fn deps_with(runner: MockRunner, generator: fn() -> Box<dyn TextGenerator>) -> AppDeps {
+fn deps_with(generator: fn() -> Box<dyn TextGenerator>) -> AppDeps {
     AppDeps {
         probe: Box::new(FakeProbe {
             available: 64 << 30,
         }),
-        runner: Box::new(runner),
-        generator_factory: Box::new(move |_, _| Ok(generator())),
+        generator_factory: Some(Box::new(move |_| Ok(generator()))),
         interrupted: Arc::new(AtomicBool::new(false)),
         ui: UiConfig {
             out: ColorMode::Plain,
@@ -203,7 +164,7 @@ fn healthy() -> Box<dyn TextGenerator> {
 }
 
 fn deps() -> AppDeps {
-    deps_with(MockRunner::default(), healthy)
+    deps_with(healthy)
 }
 
 /// Runs a command line in process; returns (exit code, stdout, stderr). The engine folders
@@ -212,9 +173,7 @@ fn deps() -> AppDeps {
 fn run(deps: &AppDeps, args: &[&str]) -> (i32, String, String) {
     static CLEAN_ENV: std::sync::Once = std::sync::Once::new();
     CLEAN_ENV.call_once(|| {
-        for name in ["LLAMA_CPP_DIR", "MISTRALRS_DIR"] {
-            std::env::remove_var(name);
-        }
+        std::env::remove_var("MISTRALRS_DIR");
     });
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let argv = std::iter::once("weight-surgeon").chain(args.iter().copied());
@@ -297,7 +256,7 @@ fn panic_becomes_code_70_with_an_envelope() {
     std::fs::write(dir.path().join("m.gguf"), "GGUF").unwrap();
     std::fs::write(dir.path().join("p.txt"), "Bonjour").unwrap();
     let mut deps = deps();
-    deps.generator_factory = Box::new(|_, _| panic!("factory exploded"));
+    deps.generator_factory = Some(Box::new(|_| panic!("factory exploded")));
     let (code, v) = run_json(
         &deps,
         &[
@@ -604,7 +563,6 @@ fn sharded_model_backs_up_only_touched_shards() {
 
 struct EvalFixture {
     dir: tempfile::TempDir,
-    llama: PathBuf,
 }
 
 fn eval_fixture() -> EvalFixture {
@@ -615,18 +573,7 @@ fn eval_fixture() -> EvalFixture {
         "Capitale de la France ?\nBonjour\n",
     )
     .unwrap();
-    let llama = dir.path().join("llama.cpp");
-    std::fs::create_dir_all(llama.join("build/bin")).unwrap();
-    std::fs::write(llama.join("convert_hf_to_gguf.py"), "").unwrap();
-    std::fs::write(
-        llama.join(format!(
-            "build/bin/llama-quantize{}",
-            std::env::consts::EXE_SUFFIX
-        )),
-        "",
-    )
-    .unwrap();
-    EvalFixture { dir, llama }
+    EvalFixture { dir }
 }
 
 impl EvalFixture {
@@ -638,8 +585,6 @@ impl EvalFixture {
             s(&d.join("model.safetensors")),
             "--prompts",
             s(&d.join("prompts.txt")),
-            "--llama-cpp-dir",
-            s(&self.llama),
         ]
         .map(String::from)
         .to_vec();
@@ -652,100 +597,38 @@ fn run_args(deps: &AppDeps, args: &[String]) -> (i32, Value) {
     run_json(deps, &args.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
-/// The temporary GGUF of the evaluation lives in the temp dir under a unique name; it was
-/// written by the conversion (the `--outfile` of a call) and is gone with the generator.
-fn temp_gguf_removed(calls: &RefCell<Vec<Vec<String>>>) -> bool {
-    let outfiles: Vec<PathBuf> = calls
-        .borrow()
-        .iter()
-        .filter_map(|args| {
-            let at = args.iter().position(|a| a == "--outfile")?;
-            Some(PathBuf::from(&args[at + 1]))
-        })
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("weight-surgeon-eval-"))
-        })
-        .collect();
-    !outfiles.is_empty()
-        && outfiles
-            .iter()
-            .all(|p| p.parent() == Some(std::env::temp_dir().as_path()) && !p.exists())
-}
-
 #[test]
-fn eval_healthy_model_converts_evaluates_and_exports() {
+fn eval_healthy_model_is_code_0_and_names_its_backend() {
     let f = eval_fixture();
-    let out = f.dir.path().join("final.gguf");
-    let runner = MockRunner::default();
-    let calls = Rc::clone(&runner.calls);
-    let deps = deps_with(runner, healthy);
-    let (code, v) = run_args(
-        &deps,
-        &f.args(&["--export-gguf", s(&out), "--quant", "q4_k_m"]),
-    );
+    let (code, v) = run_args(&deps(), &f.args(&["--backend", "native"]));
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["data"]["report"]["verdict"], "healthy");
-    assert_eq!(v["data"]["export"]["final_gguf"], s(&out));
-    assert!(std::fs::read(&out).unwrap().starts_with(b"GGUF"));
-    assert!(temp_gguf_removed(&calls), "temporary f16 GGUF removed");
+    assert_eq!(v["data"]["backend"], "native");
+    assert!(v["data"].get("export").is_none(), "no GGUF export any more");
 }
 
 #[test]
-fn eval_broken_model_is_code_5_and_never_exported() {
+fn eval_broken_model_is_code_5_even_with_allow_degraded() {
     let f = eval_fixture();
-    let out = f.dir.path().join("final.gguf");
-    let runner = MockRunner::default();
-    let calls = Rc::clone(&runner.calls);
-    let deps = deps_with(runner, || Box::new(Repeat("Wait... ", 10_000)));
-    let (code, v) = run_args(
-        &deps,
-        &f.args(&["--export-gguf", s(&out), "--allow-degraded"]),
-    );
+    let deps = deps_with(|| Box::new(Repeat("Wait... ", 10_000)));
+    let (code, v) = run_args(&deps, &f.args(&["--allow-degraded"]));
     assert_eq!(code, exit::EVAL_UNHEALTHY);
     assert_eq!(v["data"]["report"]["verdict"], "broken");
-    assert_eq!(v["data"]["export"], Value::Null);
-    assert!(!out.exists());
-    assert!(temp_gguf_removed(&calls));
 }
 
 #[test]
-fn eval_export_failure_is_code_6() {
+fn eval_input_errors_are_code_2_and_the_export_flags_are_gone() {
     let f = eval_fixture();
-    let runner = MockRunner {
-        fail_call: Some(1),
-        ..Default::default()
-    };
-    let deps = deps_with(runner, healthy);
-    let (code, v) = run_args(
-        &deps,
-        &f.args(&["--export-gguf", s(&f.dir.path().join("final.gguf"))]),
-    );
-    assert_eq!(code, exit::EXPORT_FAILED, "{v}");
-    assert_eq!(
-        v["data"]["report"]["verdict"], "healthy",
-        "the report survives the failure"
-    );
-}
-
-#[test]
-fn eval_input_errors_are_code_2_before_any_command() {
-    let f = eval_fixture();
-    let runner = MockRunner::default();
-    let calls = Rc::clone(&runner.calls);
-    let deps = deps_with(runner, healthy);
-    let (code, _) = run_args(
-        &deps,
-        &f.args(&["--export-gguf", "x.gguf", "--quant", "Q4_K_M;rm -rf /"]),
-    );
-    assert_eq!(code, exit::INVALID_INPUT);
-
+    let deps = deps();
+    for removed in [
+        &["--export-gguf", "x.gguf"][..],
+        &["--quant", "Q4_K_M"],
+        &["--llama-cpp-dir", "llama"],
+    ] {
+        let (code, _) = run_args(&deps, &f.args(removed));
+        assert_eq!(code, exit::INVALID_INPUT, "{removed:?}");
+    }
     let d = f.dir.path();
-    let (model, prompts) = (d.join("model.safetensors"), d.join("prompts.txt"));
-    let no_llama = ["eval", "--model", s(&model), "--prompts", s(&prompts)];
-    let (code, v) = run_json(&deps, &no_llama);
-    assert_eq!(code, exit::INVALID_INPUT, "{v}");
-
     std::fs::write(d.join("empty.txt"), "").unwrap();
     let (code, _) = run_json(
         &deps,
@@ -758,14 +641,10 @@ fn eval_input_errors_are_code_2_before_any_command() {
         ],
     );
     assert_eq!(code, exit::INVALID_INPUT);
-    assert!(
-        calls.borrow().is_empty(),
-        "nothing converted for invalid input"
-    );
 }
 
 #[test]
-fn eval_gguf_model_skips_conversion_and_ctrl_c_aborts() {
+fn eval_gguf_model_runs_and_ctrl_c_aborts() {
     let f = eval_fixture();
     let gguf = f.dir.path().join("m.gguf");
     std::fs::write(&gguf, "GGUF").unwrap();
@@ -773,6 +652,8 @@ fn eval_gguf_model_skips_conversion_and_ctrl_c_aborts() {
     let args = ["eval", "--model", s(&gguf), "--prompts", s(&prompts)];
     let (code, v) = run_json(&deps(), &args);
     assert_eq!(code, 0, "{v}");
+    // A GGUF on a machine without a GPU goes to mistral.rs, never to the native engine.
+    assert_eq!(v["data"]["backend"], "mistralrs");
 
     let deps = deps();
     deps.interrupted.store(true, Ordering::SeqCst);
@@ -782,32 +663,22 @@ fn eval_gguf_model_skips_conversion_and_ctrl_c_aborts() {
 }
 
 #[test]
-fn generator_factory_errors_are_general_errors() {
+fn generator_errors_stop_the_eval() {
     let f = eval_fixture();
-    let gguf = f.dir.path().join("m.gguf");
-    std::fs::write(&gguf, "GGUF").unwrap();
     let mut deps = deps();
-    deps.generator_factory = Box::new(|_, _| {
+    deps.generator_factory = Some(Box::new(|_| {
         Err(EvalError::BinaryNotFound {
-            name: "llama-cli".into(),
-            hint: "LLAMA_CPP_DIR".into(),
+            name: "mistralrs-server".into(),
+            hint: "MISTRALRS_DIR".into(),
         })
-    });
-    let (code, v) = run_json(
-        &deps,
-        &[
-            "eval",
-            "--model",
-            s(&gguf),
-            "--prompts",
-            s(&f.dir.path().join("prompts.txt")),
-        ],
-    );
-    assert_eq!(code, exit::GENERAL);
+    }));
+    let (code, v) = run_args(&deps, &f.args(&[]));
+    assert_ne!(code, 0, "{v}");
+    assert_eq!(v["error"]["kind"], "eval_failed");
     assert!(v["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("llama-cli"));
+        .contains("mistralrs-server"));
 }
 
 // ------------------------------------------------------------------ real binary
@@ -838,7 +709,7 @@ fn binary_smoke() {
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["data"]["tensors"].as_array().unwrap().len(), 2);
 
-    // No llama.cpp anywhere: a clear error, not a hang.
+    // A GGUF on a machine without mistral.rs: a clear error, not a hang.
     std::fs::write(dir.path().join("m.gguf"), "GGUF").unwrap();
     std::fs::write(dir.path().join("p.txt"), "Bonjour").unwrap();
     let out = binary()
@@ -850,7 +721,7 @@ fn binary_smoke() {
             s(&dir.path().join("p.txt")),
         ])
         .env("PATH", "")
-        .env_remove("LLAMA_CPP_DIR")
+        .env_remove("MISTRALRS_DIR")
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
@@ -1100,11 +971,7 @@ fn progress_bar_redraws_in_place_only_on_a_tty() {
 #[test]
 fn eval_golden_in_truecolor() {
     let f = eval_fixture();
-    let out_gguf = f.dir.path().join("final.gguf");
-    let (code, colored, _) = run_args_raw(
-        &ui_deps(ColorMode::TrueColor, false),
-        &f.args(&["--export-gguf", s(&out_gguf), "--quant", "q4_k_m"]),
-    );
+    let (code, colored, _) = run_args_raw(&ui_deps(ColorMode::TrueColor, false), &f.args(&[]));
     assert_eq!(code, 0);
     let text = strip_ansi(&colored);
     let lines: Vec<&str> = text.lines().collect();
@@ -1125,24 +992,18 @@ fn eval_golden_in_truecolor() {
             "█".repeat(20)
         )
     );
-    assert!(
-        lines[6].starts_with("[EXPORT]   ") && lines[6].ends_with(" · Q4_K_M · 8 B  ✓ magic GGUF"),
-        "{}",
-        lines[6]
-    );
+    assert_eq!(lines.len(), 6, "no export line any more: {text}");
 
-    let mut broken = deps_with(MockRunner::default(), || {
-        Box::new(Repeat("Wait... ", 10_000))
-    });
+    let mut broken = deps_with(|| Box::new(Repeat("Wait... ", 10_000)));
     broken.ui = UiConfig {
         out: ColorMode::Plain,
         err: ColorMode::Plain,
         err_is_tty: false,
     };
-    let (code, out, _) = run_args_raw(&broken, &f.args(&["--export-gguf", s(&out_gguf)]));
+    let (code, out, _) = run_args_raw(&broken, &f.args(&[]));
     assert_eq!(code, exit::EVAL_UNHEALTHY);
     assert!(out.contains("LOOP     MarkerRepetition"), "{out}");
-    assert!(out.contains("[EXPORT]   skipped: verdict BROKEN"), "{out}");
+    assert!(!out.contains("[EXPORT]"), "{out}");
 }
 
 #[test]
@@ -1970,13 +1831,13 @@ fn mcp_read_only_refuses_writes_only() {
             call(
                 3,
                 "surgeon_eval",
-                json!({"model": "model.safetensors", "prompts": [{"text": "x"}], "export_gguf": "out.gguf"}),
+                json!({"model": "model.safetensors", "prompts": [{"text": "x"}]}),
             ),
         ],
     );
     assert_eq!(envelope(&responses, 1).1["error"]["kind"], "read_only");
     assert!(!envelope(&responses, 2).0);
-    assert_eq!(envelope(&responses, 3).1["error"]["kind"], "read_only");
+    assert!(!envelope(&responses, 3).0, "an evaluation writes nothing");
     assert_eq!(std::fs::read(&m).unwrap(), original);
 }
 
@@ -2052,7 +1913,7 @@ fn mcp_panic_in_a_tool_is_internal_error_and_server_lives_on() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("m.gguf"), "GGUF").unwrap();
     let mut deps = deps();
-    deps.generator_factory = Box::new(|_, _| panic!("tool exploded"));
+    deps.generator_factory = Some(Box::new(|_| panic!("tool exploded")));
     let (code, out, err) = serve_bytes(
         &deps,
         &mcp_cfg(dir.path()),
@@ -4076,10 +3937,6 @@ impl EventSource for IdleEvents {
 
 // ------------------------------------------------------------------ bench (prompt 10)
 
-use std::collections::VecDeque;
-
-use weight_surgeon::eval::StreamControl;
-
 /// `logits` [rows, 8] in F32 (no `prompt_offsets`).
 fn logits_dump(dir: &Path, name: &str, rows: &[[f32; 8]]) -> PathBuf {
     let path = dir.join(name);
@@ -4170,7 +4027,7 @@ fn bench_logits_cli_json_thresholds_and_exit_codes() {
     assert_eq!(code, exit::INVALID_INPUT, "k above the vocabulary");
 
     let mut panicking = deps();
-    panicking.generator_factory = Box::new(|_, _| panic!("factory exploded"));
+    panicking.generator_factory = Some(Box::new(|_| panic!("factory exploded")));
     std::fs::write(dir.path().join("m.gguf"), b"GGUF").unwrap();
     std::fs::write(
         dir.path().join("d.json"),
@@ -4219,43 +4076,9 @@ fn bench_human_output_golden_in_truecolor() {
          [VERDICT]  warning: mean KL 0.0429 > 0.01\n"
     );
 
-    let f = ppl_fixture();
-    let deps = ppl_deps(
-        ColorMode::TrueColor,
-        vec![ppl_output("7.2000"), ppl_output("7.2500")],
-    )
-    .0;
-    let (code, out, err) = run(
-        &deps,
-        &[
-            "bench",
-            "ppl",
-            "--model",
-            s(&f.after),
-            "--text",
-            s(&f.text),
-            "--baseline-model",
-            s(&f.before),
-            "--llama-cpp-dir",
-            s(&f.llama),
-        ],
-    );
-    assert_eq!(code, 0, "{err}");
-    let text = strip_ansi(&out);
-    let lines: Vec<&str> = text.lines().collect();
-    assert!(
-        lines[0].starts_with("[BENCH]    ppl · llama · ctx 512  "),
-        "{text}"
-    );
-    assert_eq!(
-        lines[1],
-        "[PPL]      7.2000 ± 0.04 → 7.2500 ± 0.04 · Δ +0.0500 (within noise) · +0.69 %"
-    );
-    assert_eq!(lines[2], "[VERDICT]  ok · thresholds met");
-
     let e = eval_fixture_bench();
     let mut deps = ui_deps(ColorMode::TrueColor, false);
-    deps.generator_factory = Box::new(answer_by_model);
+    deps.generator_factory = Some(Box::new(answer_by_model));
     let (code, out, err) = run(
         &deps,
         &[
@@ -4569,275 +4392,8 @@ fn bench_dump_before_and_after_an_apply_on_a_copy() {
 
 // -------------------------------------------------------------- bench ppl
 
-/// Writes the GGUF a conversion would produce, otherwise replays perplexity outputs.
-struct PplRunner {
-    calls: Calls,
-    outputs: RefCell<VecDeque<CommandOutput>>,
-}
-
-impl CommandRunner for PplRunner {
-    fn run(
-        &self,
-        program: &Path,
-        args: &[String],
-        _cwd: Option<&Path>,
-    ) -> weight_surgeon::eval::Result<CommandOutput> {
-        self.calls
-            .borrow_mut()
-            .push((program.to_path_buf(), args.to_vec()));
-        if let Some(i) = args.iter().position(|a| a == "--outfile") {
-            std::fs::write(&args[i + 1], b"GGUF\x03\x00\x00\x00").unwrap();
-            return Ok(CommandOutput {
-                status_code: 0,
-                stdout: String::new(),
-                stderr: String::new(),
-            });
-        }
-        Ok(self.outputs.borrow_mut().pop_front().unwrap())
-    }
-}
-
-fn ppl_output(ppl: &str) -> CommandOutput {
-    CommandOutput {
-        status_code: 0,
-        stdout: String::new(),
-        stderr: format!(
-            "perplexity: calculating perplexity over 2 chunks, n_ctx=512\n[1]6.1000,\n[2]{ppl},\nFinal estimate: PPL = {ppl} +/- 0.04000\n"
-        ),
-    }
-}
-
-type Calls = Rc<RefCell<Vec<(PathBuf, Vec<String>)>>>;
-
-fn ppl_deps(mode: ColorMode, outputs: Vec<CommandOutput>) -> (AppDeps, Calls) {
-    let mut deps = ui_deps(mode, false);
-    let calls = Calls::default();
-    deps.runner = Box::new(PplRunner {
-        calls: Rc::clone(&calls),
-        outputs: RefCell::new(outputs.into()),
-    });
-    (deps, calls)
-}
-
-struct PplFixture {
-    dir: tempfile::TempDir,
-    after: PathBuf,
-    before: PathBuf,
-    text: PathBuf,
-    llama: PathBuf,
-}
-
-fn ppl_fixture() -> PplFixture {
-    let dir = tempfile::tempdir().unwrap();
-    let llama = dir.path().join("llama.cpp");
-    std::fs::create_dir_all(&llama).unwrap();
-    let exe = format!("llama-perplexity{}", std::env::consts::EXE_SUFFIX);
-    std::fs::write(llama.join(exe), "").unwrap();
-    std::fs::write(llama.join("convert_hf_to_gguf.py"), "").unwrap();
-    let (after, before, text) = (
-        dir.path().join("after.gguf"),
-        dir.path().join("before.gguf"),
-        dir.path().join("text.txt"),
-    );
-    for f in [&after, &before] {
-        std::fs::write(f, b"GGUF").unwrap();
-    }
-    std::fs::write(&text, "Le texte de référence pour la perplexité.\n").unwrap();
-    PplFixture {
-        dir,
-        after,
-        before,
-        text,
-        llama,
-    }
-}
-
-fn ppl_args<'a>(f: &'a PplFixture, extra: &[&'a str]) -> Vec<&'a str> {
-    let mut args = vec![
-        "bench",
-        "ppl",
-        "--model",
-        s(&f.after),
-        "--text",
-        s(&f.text),
-        "--llama-cpp-dir",
-        s(&f.llama),
-    ];
-    args.extend_from_slice(extra);
-    args
-}
-
 #[test]
-fn bench_ppl_baselines_rounded_delta_and_exact_arguments() {
-    let f = ppl_fixture();
-    let (deps, calls) = ppl_deps(ColorMode::Plain, vec![ppl_output("7.4000")]);
-    let (code, v) = run_json(&deps, &ppl_args(&f, &[]));
-    assert_eq!(code, 0, "{v}");
-    assert_eq!(v["data"]["ppl"], 7.4);
-    assert_eq!(v["data"]["ppl_err"], 0.04);
-    assert!(v["data"]["delta"].is_null() && v["data"]["baseline"].is_null());
-    assert_eq!(v["data"]["verdict"], "none");
-    let recorded = calls.borrow();
-    assert_eq!(recorded.len(), 1);
-    let args = &recorded[0].1;
-    assert_eq!(args.len(), 6);
-    assert_eq!((args[0].as_str(), args[2].as_str()), ("-m", "-f"));
-    assert!(Path::new(&args[1]).is_absolute() && Path::new(&args[3]).is_absolute());
-    assert_eq!(&args[4..], ["-c", "512"]);
-    drop(recorded);
-
-    let (deps, _) = ppl_deps(ColorMode::Plain, vec![ppl_output("7.4000")]);
-    let (code, v) = run_json(&deps, &ppl_args(&f, &["--baseline-ppl", "7.2"]));
-    assert_eq!(code, 0);
-    assert_eq!(v["data"]["delta"]["delta"], 0.2);
-    assert_eq!(
-        v["data"]["delta"]["exceeded"], false,
-        "7.4 - 7.2 is not above 0.2"
-    );
-    assert!(v["warnings"].as_array().unwrap().is_empty());
-
-    let (deps, _) = ppl_deps(ColorMode::Plain, vec![ppl_output("7.4001")]);
-    let (code, v) = run_json(
-        &deps,
-        &ppl_args(&f, &["--baseline-ppl", "7.2", "--fail-on-warn"]),
-    );
-    assert_eq!(code, 9);
-    assert_eq!(v["data"]["delta"]["exceeded"], true);
-
-    let (deps, calls) = ppl_deps(
-        ColorMode::Plain,
-        vec![ppl_output("7.2000"), ppl_output("7.2500")],
-    );
-    let (code, v) = run_json(
-        &deps,
-        &ppl_args(
-            &f,
-            &[
-                "--baseline-model",
-                s(&f.before),
-                "--llama-arg",
-                "--batch-size=64",
-            ],
-        ),
-    );
-    assert_eq!(code, 0, "{v}");
-    let order: Vec<String> = calls.borrow().iter().map(|(_, a)| a[1].clone()).collect();
-    assert_eq!(order.len(), 2);
-    assert!(
-        order[0].ends_with("before.gguf") && order[1].ends_with("after.gguf"),
-        "baseline first"
-    );
-    assert_eq!(v["data"]["baseline"]["source"], "model");
-    assert_eq!(v["data"]["delta"]["within_noise"], true);
-    assert!(calls.borrow()[1]
-        .1
-        .ends_with(&["--batch-size".to_owned(), "64".to_owned()]));
-
-    let (code, _) = run_json(
-        &deps,
-        &ppl_args(
-            &f,
-            &["--baseline-model", s(&f.before), "--baseline-ppl", "7"],
-        ),
-    );
-    assert_eq!(code, exit::INVALID_INPUT, "conflicting baselines");
-    let (code, v) = run_json(&deps, &ppl_args(&f, &["--llama-arg", "--log-file=x.txt"]));
-    assert_eq!(code, exit::INVALID_INPUT);
-    assert!(v["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("--log-file"));
-}
-
-#[test]
-fn bench_ppl_failures_are_typed_and_the_temporary_gguf_is_removed() {
-    let f = ppl_fixture();
-    let noisy: String = (1..=30).map(|i| format!("log line {i}\n")).collect();
-    let failing = CommandOutput {
-        status_code: 1,
-        stdout: String::new(),
-        stderr: noisy,
-    };
-    let (deps, _) = ppl_deps(ColorMode::Plain, vec![failing.clone()]);
-    let (code, v) = run_json(&deps, &ppl_args(&f, &[]));
-    assert_eq!(code, 8);
-    assert_eq!(v["error"]["kind"], "process_failed");
-    let message = v["error"]["message"].as_str().unwrap();
-    assert!(
-        message.contains("log line 30") && !message.contains("log line 10\n"),
-        "{message}"
-    );
-
-    let truncated = CommandOutput {
-        status_code: 0,
-        stdout: String::new(),
-        stderr: "[1]6.1,[2]6.4,".into(),
-    };
-    let (deps, _) = ppl_deps(ColorMode::Plain, vec![truncated, ppl_output("nan")]);
-    for _ in 0..2 {
-        let (code, v) = run_json(&deps, &ppl_args(&f, &[]));
-        assert_eq!(code, 8);
-        assert_eq!(v["error"]["kind"], "ppl_parse_failed");
-    }
-
-    // A SafeTensors directory: converted to a temporary GGUF, removed on success and error.
-    let model_dir = f.dir.path().join("hf");
-    std::fs::create_dir_all(&model_dir).unwrap();
-    bf16_model(&model_dir);
-    // The temporary GGUF is in the temp dir (unique name), never next to the model.
-    let leftovers = || -> Vec<String> {
-        std::fs::read_dir(&model_dir)
-            .unwrap()
-            .filter_map(|e| e.ok()?.file_name().into_string().ok())
-            .filter(|n| n.ends_with(".gguf"))
-            .collect()
-    };
-    let temp_gguf = |calls: &Calls| -> PathBuf {
-        let path = PathBuf::from(&calls.borrow()[1].1[1]);
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        assert!(name.starts_with("weight-surgeon-bench-ppl-"), "{name}");
-        assert_eq!(path.parent(), Some(std::env::temp_dir().as_path()));
-        path
-    };
-    let hf = ppl_args(&f, &[]);
-    let hf: Vec<&str> = hf
-        .iter()
-        .map(|a| if *a == s(&f.after) { s(&model_dir) } else { *a })
-        .collect();
-    let (deps, calls) = ppl_deps(ColorMode::Plain, vec![ppl_output("8.0")]);
-    assert_eq!(run_json(&deps, &hf).0, 0);
-    assert_eq!(calls.borrow().len(), 2, "convert, then perplexity");
-    let converted = temp_gguf(&calls);
-    assert!(!converted.exists() && leftovers().is_empty());
-    let (deps, calls) = ppl_deps(ColorMode::Plain, vec![failing]);
-    assert_eq!(run_json(&deps, &hf).0, 8);
-    assert!(
-        !temp_gguf(&calls).exists() && leftovers().is_empty(),
-        "removed after an error too"
-    );
-    let (code, v) = run_json(
-        &deps,
-        &[
-            "bench",
-            "ppl",
-            "--model",
-            s(&model_dir),
-            "--text",
-            s(&f.text),
-        ],
-    );
-    if std::env::var_os("LLAMA_CPP_DIR").is_none() {
-        assert_eq!(code, exit::GENERAL, "{v}");
-        assert_eq!(v["error"]["kind"], "binary_not_found");
-        assert!(v["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("--llama-cpp-dir"));
-    }
-}
-
-#[test]
-fn bench_ppl_native_scores_the_safetensors_folder_without_any_process() {
+fn bench_ppl_scores_the_safetensors_folder_natively() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let model = write_fake_qwen2_dir(root, "F32", false);
@@ -4849,7 +4405,6 @@ fn bench_ppl_native_scores_the_safetensors_folder_without_any_process() {
     .unwrap();
     let weights = std::fs::read(model.join("model.safetensors")).unwrap();
     let native = |extra: &[&str]| -> (i32, Value) {
-        let (deps, calls) = ppl_deps(ColorMode::Plain, vec![]);
         let mut args = vec![
             "bench",
             "ppl",
@@ -4857,22 +4412,18 @@ fn bench_ppl_native_scores_the_safetensors_folder_without_any_process() {
             s(&model),
             "--text",
             s(&text),
-            "--backend",
-            "native",
             "--ctx",
             "8",
         ];
         args.extend_from_slice(extra);
-        let out = run_json(&deps, &args);
-        assert!(calls.borrow().is_empty(), "no llama.cpp process");
-        out
+        run_json(&deps(), &args)
     };
 
     let (code, v) = native(&[]);
     assert_eq!(code, 0, "{v}");
     let data = &v["data"];
     assert_eq!(data["backend"], "native");
-    assert!(data["binary"].is_null() && data["args"].as_array().unwrap().is_empty());
+    assert!(data.get("binary").is_none() && data.get("args").is_none());
     assert_eq!(
         (data["stride"].as_u64(), data["tokens"].as_u64()),
         (Some(4), Some(32))
@@ -4888,14 +4439,28 @@ fn bench_ppl_native_scores_the_safetensors_folder_without_any_process() {
     assert_eq!(v["data"]["baseline"]["source"], "model");
     assert_eq!(v["data"]["delta"]["delta"], 0.0);
 
-    let (code, v) = native(&["--threads", "2"]);
+    for removed in [
+        &["--threads", "2"][..],
+        &["--backend", "native"],
+        &["--n-gpu-layers", "1"],
+        &["--llama-cpp-dir", "llama"],
+    ] {
+        let (code, v) = native(removed);
+        assert_eq!(code, exit::INVALID_INPUT, "{removed:?} {v}");
+    }
+    let gguf = root.join("m.gguf");
+    std::fs::write(&gguf, "GGUF").unwrap();
+    let (code, v) = run_json(
+        &deps(),
+        &["bench", "ppl", "--model", s(&gguf), "--text", s(&text)],
+    );
     assert_eq!(code, exit::INVALID_INPUT, "{v}");
     assert_eq!(
         std::fs::read(model.join("model.safetensors")).unwrap(),
         weights
     );
 
-    let (deps, calls) = ppl_deps(ColorMode::Plain, vec![]);
+    let deps = deps();
     let read_only = McpConfig::new(&[root.to_path_buf()], true, false).unwrap();
     let responses = session(
         &deps,
@@ -4905,12 +4470,12 @@ fn bench_ppl_native_scores_the_safetensors_folder_without_any_process() {
             call(
                 1,
                 "surgeon_bench",
-                json!({"mode": "ppl", "model": "qwen2-mini", "text": "builtin:wikitext", "backend": "native", "ctx": 16, "chunks": 2}),
+                json!({"mode": "ppl", "model": "qwen2-mini", "text": "builtin:wikitext", "ctx": 16, "chunks": 2}),
             ),
             call(
                 2,
                 "surgeon_bench",
-                json!({"mode": "ppl", "model": "qwen2-mini", "text": "builtin:wikitext"}),
+                json!({"mode": "ppl", "model": "qwen2-mini", "text": "builtin:wikitext", "backend": "native"}),
             ),
         ],
     );
@@ -4921,9 +4486,8 @@ fn bench_ppl_native_scores_the_safetensors_folder_without_any_process() {
     assert_eq!(env["data"]["text_sha256"].as_str().unwrap().len(), 64);
     assert!(
         envelope(&responses, 2).0,
-        "builtin text needs the native backend"
+        "ppl takes no backend: it always runs the native forward"
     );
-    assert!(calls.borrow().is_empty());
 }
 
 // -------------------------------------------------------------- bench eval
@@ -4948,11 +4512,8 @@ impl TextGenerator for Fixed {
 }
 
 /// "before.gguf" answers 8, any other model answers 5.
-fn answer_by_model(
-    gguf: &Path,
-    _: &weight_surgeon::cli::EvalArgs,
-) -> Result<Box<dyn TextGenerator>, EvalError> {
-    Ok(Box::new(Fixed(match gguf.ends_with("before.gguf") {
+fn answer_by_model(model: &Path) -> Result<Box<dyn TextGenerator>, EvalError> {
+    Ok(Box::new(Fixed(match model.ends_with("before.gguf") {
         true => "So it is 8.\n#### 8",
         false => "So it is 5.\n#### 5",
     })))
@@ -4995,7 +4556,7 @@ fn bench_eval_scores_pairs_and_gates_on_min_accuracy() {
     use sha2::Digest as _;
     let e = eval_fixture_bench();
     let mut deps = deps();
-    deps.generator_factory = Box::new(answer_by_model);
+    deps.generator_factory = Some(Box::new(answer_by_model));
     let base = [
         "bench",
         "eval",
@@ -5044,42 +4605,29 @@ fn bench_eval_scores_pairs_and_gates_on_min_accuracy() {
 
 // -------------------------------------------------------------- bench over MCP
 
-/// Blocks in `run_streaming` until the cancel flag rises, then reports a killed child.
-struct CancelRunner {
-    killed: Rc<RefCell<bool>>,
-}
+/// Streams until the run is cancelled (its chunk callback breaks), then stops early.
+struct UntilCancelled;
 
-impl CommandRunner for CancelRunner {
-    fn run(
-        &self,
-        _: &Path,
-        _: &[String],
-        _: Option<&Path>,
-    ) -> weight_surgeon::eval::Result<CommandOutput> {
-        unreachable!("only streaming runs here")
-    }
-
-    fn run_streaming(
-        &self,
-        _: &Path,
-        _: &[String],
-        _: Option<&Path>,
-        control: StreamControl<'_>,
-        _on_line: &mut dyn FnMut(&str) -> ControlFlow<()>,
-    ) -> weight_surgeon::eval::Result<CommandOutput> {
+impl TextGenerator for UntilCancelled {
+    fn generate(
+        &mut self,
+        _prompt: &str,
+        _max_new_tokens: u32,
+        on_chunk: &mut dyn FnMut(&str) -> ControlFlow<()>,
+    ) -> weight_surgeon::eval::Result<GenerationOutcome> {
         let started = Instant::now();
-        while !control.cancel.unwrap().load(Ordering::SeqCst) {
+        while on_chunk("x ").is_continue() {
             assert!(
                 started.elapsed() < Duration::from_secs(20),
                 "never cancelled"
             );
             std::thread::sleep(Duration::from_millis(5));
         }
-        *self.killed.borrow_mut() = true;
-        Ok(CommandOutput {
-            status_code: -1,
-            stdout: String::new(),
-            stderr: String::new(),
+        Ok(GenerationOutcome {
+            text: String::new(),
+            stopped_early: true,
+            truncated: false,
+            duration_ms: 0,
         })
     }
 }
@@ -5092,15 +4640,17 @@ fn copy_into(src: &Path, dir: &Path) -> PathBuf {
 
 #[test]
 fn mcp_bench_runs_every_mode_and_guards_its_arguments() {
-    let f = ppl_fixture();
-    let root = f.dir.path();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
     let (before, after) = golden_dumps(root);
     let e = eval_fixture_bench();
     copy_into(&e.dataset, root);
+    copy_into(&e.after, root);
     write_fake_qwen2_dir(root, "F32", false);
+    std::fs::write(root.join("text.txt"), "le soleil est une joie ".repeat(4)).unwrap();
     let (prompts, _) = write_prompt_files(root);
-    let (mut deps, _) = ppl_deps(ColorMode::Plain, vec![ppl_output("7.3000")]);
-    deps.generator_factory = Box::new(answer_by_model);
+    let mut deps = deps();
+    deps.generator_factory = Some(Box::new(answer_by_model));
     let lines = [
         init("2025-06-18"),
         call(
@@ -5111,12 +4661,12 @@ fn mcp_bench_runs_every_mode_and_guards_its_arguments() {
         call(
             2,
             "surgeon_bench",
-            json!({"mode": "ppl", "model": "after.gguf", "text": "text.txt", "llama_cpp_dir": "llama.cpp", "baseline_ppl": 7.2}),
+            json!({"mode": "ppl", "model": "qwen2-mini", "text": "text.txt", "ctx": 8, "baseline_ppl": 7.2}),
         ),
         call(
             3,
             "surgeon_bench",
-            json!({"mode": "eval", "model": "after.gguf", "dataset": "dataset.json", "llama_cpp_dir": "llama.cpp"}),
+            json!({"mode": "eval", "model": "after.gguf", "dataset": "dataset.json"}),
         ),
         call(
             4,
@@ -5142,7 +4692,7 @@ fn mcp_bench_runs_every_mode_and_guards_its_arguments() {
         call(
             9,
             "surgeon_bench",
-            json!({"mode": "ppl", "model": "after.gguf", "text": "text.txt", "baseline_ppl_err": 0.1}),
+            json!({"mode": "ppl", "model": "qwen2-mini", "text": "text.txt", "baseline_ppl_err": 0.1}),
         ),
     ];
     let responses = session(&deps, &mcp_cfg(root), &lines);
@@ -5152,7 +4702,8 @@ fn mcp_bench_runs_every_mode_and_guards_its_arguments() {
     assert_eq!(env["data"]["top1_shift_rate"], 0.5);
     let (is_error, env) = envelope(&responses, 2);
     assert!(!is_error, "{env}");
-    assert_eq!(env["data"]["delta"]["delta"], 0.1);
+    assert_eq!(env["data"]["backend"], "native");
+    assert!(env["data"]["delta"]["delta"].is_number(), "{env}");
     let (is_error, env) = envelope(&responses, 3);
     assert!(!is_error, "{env}");
     assert_eq!(env["data"]["correct"], 1);
@@ -5208,15 +4759,16 @@ fn mcp_bench_runs_every_mode_and_guards_its_arguments() {
 }
 
 #[test]
-fn mcp_bench_progress_and_cancellation_kill_the_process() {
-    let f = ppl_fixture();
-    let root = f.dir.path();
-    let (deps, _) = ppl_deps(ColorMode::Plain, vec![ppl_output("7.3000")]);
-    let ppl = json!({"mode": "ppl", "model": "after.gguf", "text": "text.txt", "llama_cpp_dir": "llama.cpp"});
+fn mcp_bench_progress_and_cancellation_stop_the_generation() {
+    let e = eval_fixture_bench();
+    let root = e.dataset.parent().unwrap();
+    let mut deps = deps();
+    deps.generator_factory = Some(Box::new(answer_by_model));
+    let eval = json!({"mode": "eval", "model": "after.gguf", "dataset": "dataset.json"});
     let with_token = rpc(
         json!(1),
         "tools/call",
-        json!({"name": "surgeon_bench", "arguments": ppl, "_meta": {"progressToken": "p"}}),
+        json!({"name": "surgeon_bench", "arguments": eval, "_meta": {"progressToken": "p"}}),
     );
     let responses = session(&deps, &mcp_cfg(root), &[init("2025-06-18"), with_token]);
     let progress: Vec<&Value> = responses
@@ -5228,23 +4780,18 @@ fn mcp_bench_progress_and_cancellation_kill_the_process() {
     assert_eq!(progress[1]["params"]["progress"], 2);
     assert_eq!(progress[1]["params"]["total"], 2);
 
-    let mut deps = deps;
-    let killed = Rc::new(RefCell::new(false));
-    deps.runner = Box::new(CancelRunner {
-        killed: Rc::clone(&killed),
-    });
+    deps.generator_factory = Some(Box::new(|_| Ok(Box::new(UntilCancelled))));
     let cancel =
         json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})
             .to_string();
     let responses = session(
         &deps,
         &mcp_cfg(root),
-        &[init("2025-06-18"), call(1, "surgeon_bench", ppl), cancel],
+        &[init("2025-06-18"), call(1, "surgeon_bench", eval), cancel],
     );
     let (is_error, env) = envelope(&responses, 1);
     assert!(is_error);
     assert_eq!(env["error"]["kind"], "cancelled");
-    assert!(*killed.borrow(), "the llama-perplexity child was stopped");
 }
 
 #[test]

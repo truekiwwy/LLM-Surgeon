@@ -551,7 +551,6 @@ fn selection_inputs(req: &AutotuneRequest, sel: &SelectionRequest) -> Result<Sel
                 template: bench::prompt::Template::for_dataset(path),
                 chat_template: ChatTemplate::Auto,
                 format: dataset::DatasetFormat::default(),
-                llama_cpp_dir: None,
                 timeout: None,
                 min_accuracy: None,
                 generation: bench::generation::GenOptions::default(),

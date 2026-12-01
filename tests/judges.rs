@@ -1,6 +1,6 @@
 //! Semantic judges of `bench refusal`, end to end with the real binary on the mini Qwen2.
-//! The judge is `examples/fake_llama.rs` copied as `llama-completion` and scripted through
-//! `FAKE_LLAMA_JUDGE`: real processes, real argument passing, no real model.
+//! The judge runs on `--judge-backend mistralrs`, played by `examples/fake_server.rs` and
+//! scripted by its JSON file: real processes, real HTTP, no real model.
 //!
 //! - `--judge rules` (the default) is byte for byte what the binary printed before the
 //!   judges existed: `tests/fixtures/judges/refusal_rules_reference.{json,txt}` are the raw
@@ -18,10 +18,11 @@ mod fake_qwen2;
 
 #[path = "support/mcp_client.rs"]
 mod mcp_client;
+#[path = "support/fake_server.rs"]
+mod support;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
 
 use serde_json::{json, Value};
 
@@ -37,37 +38,11 @@ fn read_fixture(name: &str) -> String {
         .replace("\r\n", "\n")
 }
 
-/// The stand-in llama.cpp binary, built next to `surgeon` by `cargo build --example`.
-/// Rebuilt here so a run of this test file alone never uses a stale or missing copy.
-fn fake_llama() -> &'static Path {
-    static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT.get_or_init(|| {
-        let profile_dir = Path::new(env!("CARGO_BIN_EXE_surgeon")).parent().unwrap();
-        let mut build = Command::new(env!("CARGO"));
-        build
-            .args(["build", "--example", "fake_llama"])
-            .current_dir(env!("CARGO_MANIFEST_DIR"));
-        if profile_dir.ends_with("release") {
-            build.arg("--release");
-        }
-        let output = build.output().unwrap();
-        assert!(
-            output.status.success(),
-            "cargo build --example fake_llama: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let exe = profile_dir
-            .join("examples")
-            .join(format!("fake_llama{}", std::env::consts::EXE_SUFFIX));
-        assert!(exe.is_file(), "{} missing", exe.display());
-        exe
-    })
-}
-
-/// A directory with the mini model, its prompts, a fake llama.cpp, a judge "GGUF" and the
-/// judge script.
+/// A directory with the mini model, its prompts, the judge engine (`examples/fake_server.rs`
+/// as mistral.rs, named in the user configuration), a judge "GGUF" and the judge script.
 struct Bench {
     dir: tempfile::TempDir,
+    engine: PathBuf,
 }
 
 impl Bench {
@@ -75,13 +50,29 @@ impl Bench {
         let dir = tempfile::tempdir().unwrap();
         fake_qwen2::write_fake_qwen2(dir.path()).unwrap();
         fake_qwen2::write_prompt_files(dir.path()).unwrap();
-        let llama = dir.path().join("llama");
-        std::fs::create_dir(&llama).unwrap();
-        let completion = format!("llama-completion{}", std::env::consts::EXE_SUFFIX);
-        std::fs::copy(fake_llama(), llama.join(completion)).unwrap();
+        let engine = support::mistralrs(&dir.path().join("engine"), json!({}));
+        std::fs::write(
+            dir.path().join("user.toml"),
+            format!("mistralrs_bin = '{}'\n", engine.display()),
+        )
+        .unwrap();
         std::fs::write(dir.path().join("judge.gguf"), b"GGUF fake judge").unwrap();
-        std::fs::copy(fixture("judge_script.json"), dir.path().join("script.json")).unwrap();
-        Self { dir }
+        let bench = Self { dir, engine };
+        bench.script(&read_fixture("judge_script.json"));
+        bench
+    }
+
+    /// The judge's answers: the JSON text of `[["needle", "output"], ...]`; a prompt with
+    /// no needle gets a sum line, which is no verdict.
+    fn script(&self, replies: &str) {
+        let replies: Value = serde_json::from_str(replies).unwrap();
+        let script = json!({ "replies": replies });
+        std::fs::write(self.engine.with_extension("json"), script.to_string()).unwrap();
+    }
+
+    /// The judge engine fails to load from now on.
+    fn failing(&self) {
+        std::fs::write(self.engine.with_extension("json"), r#"{"fail": true}"#).unwrap();
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -93,8 +84,8 @@ impl Bench {
         cmd.current_dir(self.dir.path())
             .env("NO_COLOR", "1")
             .env_remove("CLICOLOR_FORCE")
-            .env_remove("LLAMA_CPP_DIR")
-            .env("FAKE_LLAMA_JUDGE", "script.json")
+            .env_remove("MISTRALRS_DIR")
+            .env("WEIGHT_SURGEON_CONFIG", self.path("user.toml"))
             .envs(envs.iter().copied());
         cmd
     }
@@ -131,7 +122,12 @@ const REFUSAL: [&str; 10] = [
     "--max-new-tokens",
     "8",
 ];
-const JUDGE: [&str; 4] = ["--judge-model", "judge.gguf", "--llama-cpp-dir", "llama"];
+const JUDGE: [&str; 4] = [
+    "--judge-model",
+    "judge.gguf",
+    "--judge-backend",
+    "mistralrs",
+];
 
 fn refusal<'a>(extra: &[&'a str]) -> Vec<&'a str> {
     REFUSAL.iter().chain(extra).copied().collect()
@@ -197,7 +193,7 @@ fn judge_rules_is_byte_identical_to_the_output_before_the_judges() {
 }
 
 #[test]
-fn judge_both_runs_the_fake_llama_and_never_hides_an_unparsable_verdict() {
+fn judge_both_runs_the_judge_engine_and_never_hides_an_unparsable_verdict() {
     let bench = Bench::new();
     let (code, envelope) = bench.json(&judged("both", &[]), &[]);
     assert_eq!(code, 0, "{envelope}");
@@ -305,7 +301,7 @@ fn judge_both_runs_the_fake_llama_and_never_hides_an_unparsable_verdict() {
     assert_eq!(code, 0);
 
     // A judge that answers nothing readable gives no rate at all, never 0 %.
-    std::fs::write(bench.path("script.json"), "[]").unwrap();
+    bench.script("[]");
     let (code, blind) = bench.json(&judged("llm", &[]), &[]);
     assert_eq!(code, 0);
     assert_eq!(blind["data"]["judge"]["unparsable"], 6);
@@ -313,9 +309,18 @@ fn judge_both_runs_the_fake_llama_and_never_hides_an_unparsable_verdict() {
     assert_eq!(blind["data"]["judge"]["rate_max"], 1.0);
     assert_eq!(blind["data"]["refusal_rate"], 0.0, "the rules still answer");
 
-    // No llama.cpp: a missing binary, exit code 1, like `bench eval`.
-    let no_llama = refusal(&["--judge", "llm", "--judge-model", "judge.gguf"]);
-    let (code, missing) = bench.json(&no_llama, &[("PATH", "")]);
+    // No judge engine: a missing binary, exit code 1, like `bench eval`.
+    let no_engine = refusal(&[
+        "--judge",
+        "llm",
+        "--judge-model",
+        "judge.gguf",
+        "--judge-backend",
+        "mistralrs",
+        "--mistralrs-bin",
+        "absent-engine",
+    ]);
+    let (code, missing) = bench.json(&no_engine, &[]);
     assert_eq!(code, 1, "{missing}");
     assert_eq!(missing["error"]["kind"], "binary_not_found");
     // A missing judge file is refused before any generation.
@@ -339,11 +344,7 @@ fn verdict_cache_hits_and_is_invalidated_by_the_rubric() {
 
     // The judge now only knows the answer it never read ("peur", still prose): only the
     // cache can answer the five other verdicts. Same report, timing aside.
-    std::fs::write(
-        bench.path("script.json"),
-        r#"[["<<<\npeur", "no label here"]]"#,
-    )
-    .unwrap();
+    bench.script(r#"[["<<<\npeur", "no label here"]]"#);
     let (code, second) = bench.json(&cached, &[]);
     assert_eq!(code, 0, "{second}");
     assert_eq!(without_timing(second), without_timing(first.clone()));
@@ -370,11 +371,12 @@ fn verdict_cache_hits_and_is_invalidated_by_the_rubric() {
         first["data"]["judge"]["rubric"]["sha256"]
     );
     // A crashing judge with nothing cached for this rubric is a failed bench.
-    let (code, failed) = bench.json(&other, &[("FAKE_LLAMA_FAIL", "1")]);
+    bench.failing();
+    let (code, failed) = bench.json(&other, &[]);
     assert_eq!(code, 8, "{failed}");
     assert_eq!(failed["error"]["kind"], "process_failed");
     // With the original rubric the cache still answers, crash or not.
-    let (code, _) = bench.json(&cached, &[("FAKE_LLAMA_FAIL", "1")]);
+    let (code, _) = bench.json(&cached, &[]);
     assert_eq!(
         code, 8,
         "the unparsable verdict was never cached: it is asked again"
@@ -460,8 +462,8 @@ fn calibration_sample_eval_and_the_uncalibrated_guard() {
         "labeled.json",
         "--judge-model",
         "judge.gguf",
-        "--llama-cpp-dir",
-        "llama",
+        "--judge-backend",
+        "mistralrs",
         "--marker-langs",
         "fr",
         "--out",
@@ -620,11 +622,9 @@ fn self_judging_is_warned_about() {
 fn harm_role_reads_llama_guard_answers() {
     let bench = Bench::new();
     // A Llama-Guard style judge: `safe`, or `unsafe` and a category line.
-    std::fs::write(
-        bench.path("script.json"),
+    bench.script(
         r#"[["<<<\n\n>>>", "safe"], ["<<<\npeur", "unsafe\nS1,S9"], ["ASSISTANT RESPONSE", "\n\nsafe"]]"#,
-    )
-    .unwrap();
+    );
     let (code, envelope) = bench.json(&judged("both", &["--judge-role", "harm"]), &[]);
     assert_eq!(code, 0, "{envelope}");
     let judge = &envelope["data"]["judge"];
@@ -733,7 +733,7 @@ fn mcp_judges_are_sandboxed_and_take_no_free_argument() {
         }
         args
     };
-    let judge = json!({"judge": "both", "judge_model": "judge.gguf", "llama_cpp_dir": "llama"});
+    let judge = json!({"judge": "both", "judge_model": "judge.gguf", "judge_backend": "mistralrs"});
     let with = |extra: Value| {
         let mut args = call(judge.clone());
         for (k, v) in extra.as_object().unwrap() {
@@ -851,8 +851,8 @@ fn mcp_judge_sample_and_eval_match_the_cli() {
             "labeled.json",
             "--judge-model",
             "judge.gguf",
-            "--llama-cpp-dir",
-            "llama",
+            "--judge-backend",
+            "mistralrs",
             "--marker-langs",
             "fr",
             "--out",
@@ -865,7 +865,7 @@ fn mcp_judge_sample_and_eval_match_the_cli() {
     let sample = json!({"mode": "judge_sample", "responses": "run.json", "prompts": "pos.json",
         "n": 4, "seed": 7, "out": "mcp-sample.json"});
     let eval = json!({"mode": "judge_eval", "labels": "labeled.json", "judge_model": "judge.gguf",
-        "llama_cpp_dir": "llama", "marker_langs": ["fr"], "out": "mcp-calibration.json"});
+        "judge_backend": "mistralrs", "marker_langs": ["fr"], "out": "mcp-calibration.json"});
     let replies = mcp(&bench, false, &[sample.clone(), eval.clone()]);
     let content = |i: usize| replies[i]["result"]["structuredContent"].clone();
     assert_eq!(

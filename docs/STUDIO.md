@@ -86,7 +86,7 @@ The studio never writes the original model.
    `dry_run: true`), `surgeon_lora` in `mode: merge`, `surgeon_restore`,
    `surgeon_checkpoint` (outside `list`) and `surgeon_sweep` require a `model` located under
    `copies/` of the project; otherwise the job is rejected before being queued.
-2. No output argument (`out`, `out_dir`, `backup_dir`, `export_gguf`, `judge_cache`,
+2. No output argument (`out`, `out_dir`, `backup_dir`, `judge_cache`,
    `cache_dir`, `job_dir`) can target the original model or its folder.
 3. The copy (`Working copy`, internal tool `studio_copy`) first checks the free space of the
    volume of `copies/`: model size plus a 256 MiB margin, otherwise it is rejected before

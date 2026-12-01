@@ -4,7 +4,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use weight_surgeon::app::{self, AppDeps};
-use weight_surgeon::eval::SystemCommandRunner;
 use weight_surgeon::hardware::SystemProbe;
 use weight_surgeon::ui::{ColorMode, UiConfig};
 
@@ -13,8 +12,7 @@ use weight_surgeon::ui::{ColorMode, UiConfig};
 pub(crate) fn deps(interrupted: Arc<AtomicBool>) -> AppDeps {
     AppDeps {
         probe: Box::new(SystemProbe::detect()),
-        runner: Box::new(SystemCommandRunner),
-        generator_factory: Box::new(app::real_generator),
+        generator_factory: None,
         interrupted,
         ui: UiConfig {
             out: ColorMode::Off,

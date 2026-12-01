@@ -40,7 +40,7 @@ patching, causal window in the layers format of surgeon_compose), surgeon_bench 
 surgery: mode dump, logits, ppl or eval), surgeon_autotune (per-layer coefficients fitted by \
 ridge, patch.json as output), surgeon_diff (low-rank .surgery patch between two checkpoints), \
 surgeon_lora (merge or extraction of a LoRA adapter), surgeon_backends (inference engines: \
-native CPU, GPU mistral.rs or llama-server, hipfire). Safe approach: surgeon_check first, \
+native CPU, GPU mistral.rs, hipfire, or a remote OpenAI-compatible server). Safe approach: surgeon_check first, \
 work on a copy of the model, dry_run before any apply, keep the backup, measure with \
 surgeon_bench before concluding, surgeon_restore on a regression. Guardrails: paths limited to \
 the allowed folders, verified backup enforced before writing, automatic rollback on error or \
@@ -61,7 +61,7 @@ par restauration d'activation, fenêtre causale au format layers de surgeon_comp
 surgeon_bench (mesure d'une chirurgie : mode dump, logits, ppl ou eval), surgeon_autotune \
 (coefficients par couche ajustés par ridge, patch.json en sortie), surgeon_diff (patch \
 .surgery de faible rang entre deux checkpoints), surgeon_lora (fusion ou extraction d'un \
-adaptateur LoRA), surgeon_backends (moteurs d'inférence : CPU natif, GPU mistral.rs ou llama-server, hipfire). Démarche sûre : surgeon_check d'abord, travailler sur une copie du modèle, \
+adaptateur LoRA), surgeon_backends (moteurs d'inférence : CPU natif, GPU mistral.rs, hipfire, ou un serveur distant compatible OpenAI). Démarche sûre : surgeon_check d'abord, travailler sur une copie du modèle, \
 dry_run avant tout apply, garder la sauvegarde, mesurer avec surgeon_bench avant de conclure, \
 surgeon_restore en cas de régression. \
 Garde-fous : chemins limités aux dossiers autorisés, sauvegarde vérifiée imposée avant \
@@ -643,7 +643,7 @@ impl<W: Write> ProgressSink for McpProgress<'_, W> {
             ProgressEvent::GraphNode { id, done, total } => {
                 (done, total, format!("{id} ({done}/{total})"))
             }
-            // llama-perplexity announces its total late, or never: `total` is then omitted.
+            // A total that is not known yet is omitted.
             ProgressEvent::BenchPplChunk { done, total } => {
                 let mut params = json!({ "progressToken": token, "progress": done, "message": format!("chunk {done}") });
                 if let Some(total) = total {

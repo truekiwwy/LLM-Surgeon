@@ -1016,12 +1016,7 @@ impl SurgeonApp {
     pub fn backend_label(&self) -> String {
         let saved: &BackendConfig = self.dialog.saved();
         let kind = saved.backend.unwrap_or(Backend::Auto);
-        backend::describe(
-            kind.label(),
-            None,
-            saved.gpu_layers,
-            saved.batch_size.unwrap_or(1),
-        )
+        backend::describe(kind.label(), saved.batch_size.unwrap_or(1))
     }
 
     /// A selection made by tensor name (a run's `node_id`) becomes the graph id.

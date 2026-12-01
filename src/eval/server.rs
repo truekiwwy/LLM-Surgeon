@@ -1,29 +1,27 @@
-//! Local inference servers behind one client: `llama-server` (llama.cpp, started here),
-//! mistral.rs (started by `crate::backend::mistralrs`) and a hipfire daemon already running
-//! (`crate::backend::hipfire`). One server for a whole bench, requests sent concurrently up
-//! to its slots. Whether it uses a GPU (Vulkan, HIP, CUDA...) depends on how the engine was
-//! built (and on `--gpu-layers` for llama.cpp); surgeon builds nothing. GPU runs are not
+//! Inference servers behind one client: mistral.rs (started by `crate::backend::mistralrs`),
+//! a hipfire daemon already running (`crate::backend::hipfire`) and a remote
+//! OpenAI-compatible server (`crate::backend::openai`). One server for a whole bench,
+//! requests sent concurrently up to its slots. Whether it uses a GPU (CUDA, Metal, HIP...)
+//! depends on how the engine was built; surgeon builds nothing. GPU runs are not
 //! reproducible bit for bit (reduction order of the kernels), CPU runs of the same build
 //! usually are.
 //!
 //! ```text
-//! start   -> flags checked against the binary's `--help` (no free argument, ever)
-//!         -> free loopback port, random API key -> spawn (ChildGuard: killed on drop)
+//! spawn   -> flags checked against the binary's `--help` (no free argument, ever)
+//!         -> free loopback port -> spawn (ChildGuard: killed on drop)
 //!         -> stderr tail kept -> GET /health until 200 (503, refused or reset while the
 //!            server loads), child alive -> retry on another port when the bind failed
 //! connect -> a server run by someone else: no child, no key
-//! generate_job  -> POST by dialect: /completion (llama.cpp), /v1/completions or
-//!                  /v1/chat/completions (OpenAI), {"stream": true, sampling...}
+//! generate_job  -> POST by dialect: /v1/completions or /v1/chat/completions (OpenAI),
+//!                  {"stream": true, sampling...}
 //!                  -> SSE `data:` events -> on_chunk(content); `Break` drops the connection
 //! generate_many -> `slots` workers, callbacks on the calling thread through a channel
 //! ```
 
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hasher};
 use std::io::Read;
 use std::net::TcpListener;
 use std::ops::ControlFlow;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -47,24 +45,15 @@ const HELP_TIMEOUT: Duration = Duration::from_secs(30);
 /// The structured options of the server; nothing else reaches its command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerOptions {
-    /// `-ngl`: layers offloaded to the GPU (0: CPU only; `None`: the build's default).
-    pub gpu_layers: Option<u32>,
-    /// `-c`: context size of the server (shared by its slots).
-    pub ctx_size: Option<u32>,
-    /// `-np` (`--max-seqs` for mistral.rs): parallel slots, the most concurrent requests.
+    /// `--max-seqs` for mistral.rs: parallel slots, the most concurrent requests.
     pub slots: usize,
-    /// `-t`: CPU threads.
-    pub threads: Option<usize>,
     pub startup_timeout: Duration,
 }
 
 impl Default for ServerOptions {
     fn default() -> Self {
         Self {
-            gpu_layers: None,
-            ctx_size: None,
             slots: 1,
-            threads: None,
             startup_timeout: Duration::from_secs(300),
         }
     }
@@ -72,18 +61,13 @@ impl Default for ServerOptions {
 
 /// The flags surgeon may pass, each with the spellings the engines have used: the first one
 /// the installed `--help` lists is used, none listed is an error.
-const WHITELIST: [(&str, &[&str]); 11] = [
+const WHITELIST: [(&str, &[&str]); 6] = [
     (
         "model",
         &["-m", "--model", "--model-id", "--quantized-model-id"],
     ),
     ("host", &["--host", "--serve-ip"]),
     ("port", &["--port"]),
-    ("api-key", &["--api-key"]),
-    ("slots", &["-np", "--parallel"]),
-    ("ctx", &["-c", "--ctx-size"]),
-    ("gpu", &["-ngl", "--gpu-layers", "--n-gpu-layers"]),
-    ("threads", &["-t", "--threads"]),
     ("seed", &["--seed"]),
     ("max-seqs", &["--max-seqs"]),
     (
@@ -129,17 +113,6 @@ pub fn resolve_flags(help: &str, needed: &[&str]) -> Result<Vec<(&'static str, &
         .collect()
 }
 
-/// 128 random bits as hex, from the OS-seeded keys of the standard hasher.
-fn random_key() -> String {
-    (0..2)
-        .map(|i| {
-            let mut h = RandomState::new().build_hasher();
-            h.write_u64(i);
-            format!("{:016x}", h.finish())
-        })
-        .collect()
-}
-
 /// A free loopback port (another process may take it before the server binds it: the
 /// start retries on another one).
 fn free_port() -> Result<u16> {
@@ -154,7 +127,7 @@ fn free_port() -> Result<u16> {
         })
 }
 
-/// Output of `binary args` (stdout and stderr together: llama.cpp prints usage on both),
+/// Output of `binary args` (stdout and stderr together: some engines print usage on both),
 /// killed after [`HELP_TIMEOUT`].
 pub(crate) fn capture(binary: &Path, args: &[&str]) -> Result<String> {
     let mut child = ChildGuard(
@@ -213,8 +186,6 @@ pub(crate) fn capture(binary: &Path, args: &[&str]) -> Result<String> {
 /// How a server is asked for a completion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dialect {
-    /// llama.cpp's own `/completion`: the raw prompt and its sampler fields.
-    LlamaCpp,
     /// OpenAI `/v1/completions`: the raw prompt, the bench's template stays the only one.
     Completions,
     /// OpenAI `/v1/chat/completions` (hipfire): the turns of the rendered prompt as messages,
@@ -226,21 +197,16 @@ pub enum Dialect {
 impl Dialect {
     pub fn path(self) -> &'static str {
         match self {
-            Dialect::LlamaCpp => "/completion",
             Dialect::Completions => "/v1/completions",
             Dialect::Chat => "/v1/chat/completions",
         }
     }
 
     /// The text of one streamed event, and why the generation ended there when it did
-    /// (`limit` for llama.cpp, `length` for OpenAI: the token budget).
+    /// (`length`: the token budget).
     fn chunk(self, event: &Value) -> (&str, Option<&str>) {
         let choice = &event["choices"][0];
         let (content, end) = match self {
-            Dialect::LlamaCpp => (
-                &event["content"],
-                (event["stop"] == true).then(|| event["stop_type"].as_str().unwrap_or("eos")),
-            ),
             Dialect::Completions => (&choice["text"], choice["finish_reason"].as_str()),
             Dialect::Chat => (
                 &choice["delta"]["content"],
@@ -252,14 +218,14 @@ impl Dialect {
 }
 
 /// A server surgeon starts: its name in messages, how it is asked, and its command line for
-/// a given port and API key.
+/// a given port.
 pub(crate) struct Launch<'a> {
     pub name: &'static str,
     pub binary: &'a Path,
     pub dialect: Dialect,
     /// The OpenAI `model` field.
     pub model: String,
-    pub command: &'a mut dyn FnMut(u16, &str) -> Command,
+    pub command: &'a mut dyn FnMut(u16) -> Command,
 }
 
 /// A running local server and its client.
@@ -279,54 +245,6 @@ pub struct ServerGenerator {
 }
 
 impl ServerGenerator {
-    /// Starts `llama-server` on `model` (a GGUF) and waits until it is healthy.
-    pub fn start(
-        binary: &Path,
-        model: &Path,
-        opts: &ServerOptions,
-        cancel: &AtomicBool,
-    ) -> Result<Self> {
-        let mut needed = vec!["model", "host", "port", "api-key", "slots"];
-        needed.extend(opts.ctx_size.map(|_| "ctx"));
-        needed.extend(opts.gpu_layers.map(|_| "gpu"));
-        needed.extend(opts.threads.map(|_| "threads"));
-        let flags = resolve_flags(&capture(binary, &["--help"])?, &needed)?;
-        let flag = |key: &str| {
-            flags
-                .iter()
-                .find(|(k, _)| *k == key)
-                .map(|(_, f)| *f)
-                .unwrap_or_default()
-        };
-        let mut command = |port: u16, api_key: &str| {
-            let mut cmd = crate::process::command(binary);
-            cmd.arg(flag("model"))
-                .arg(model)
-                .args([flag("host"), "127.0.0.1", flag("port")])
-                .arg(port.to_string())
-                .args([flag("api-key"), api_key, flag("slots")])
-                .arg(opts.slots.to_string());
-            if let Some(c) = opts.ctx_size {
-                cmd.args([flag("ctx"), &c.to_string()]);
-            }
-            if let Some(n) = opts.gpu_layers {
-                cmd.args([flag("gpu"), &n.to_string()]);
-            }
-            if let Some(t) = opts.threads {
-                cmd.args([flag("threads"), &t.to_string()]);
-            }
-            cmd
-        };
-        let launch = Launch {
-            name: "llama-server",
-            binary,
-            dialect: Dialect::LlamaCpp,
-            model: String::new(),
-            command: &mut command,
-        };
-        Self::spawn(launch, opts, cancel)
-    }
-
     /// Starts a server on free loopback ports until one binds, and waits for its health.
     pub(crate) fn spawn(
         launch: Launch<'_>,
@@ -341,9 +259,8 @@ impl ServerGenerator {
         let mut last = None;
         for _ in 0..PORT_ATTEMPTS {
             let port = free_port()?;
-            let api_key = random_key();
-            let cmd = (launch.command)(port, &api_key);
-            match Self::launch(cmd, &launch, port, api_key, opts, cancel) {
+            let cmd = (launch.command)(port);
+            match Self::launch(cmd, &launch, port, opts, cancel) {
                 Ok(server) => return Ok(server),
                 Err((e, port_taken)) if port_taken => last = Some(e),
                 Err((e, _)) => return Err(e),
@@ -407,7 +324,6 @@ impl ServerGenerator {
         mut cmd: Command,
         launch: &Launch<'_>,
         port: u16,
-        api_key: String,
         opts: &ServerOptions,
         cancel: &AtomicBool,
     ) -> std::result::Result<Self, (EvalError, bool)> {
@@ -439,7 +355,6 @@ impl ServerGenerator {
         let mut server = Self {
             child: Some(child),
             stderr,
-            api_key: Some(api_key),
             ..Self::connect(name, port, launch.dialect, launch.model.clone(), opts.slots)
         };
         loop {
@@ -506,25 +421,10 @@ impl ServerGenerator {
         self.endpoint.port
     }
 
-    /// The last lines the server wrote on stderr (offload lines, errors).
+    /// The last lines the server wrote on stderr (load lines, errors).
     pub fn stderr_tail(&self) -> String {
         let tail = self.stderr.lock().unwrap_or_else(|e| e.into_inner());
         last_lines(&String::from_utf8_lossy(&tail), 40)
-    }
-
-    /// `GET /props` (llama.cpp): the server's own view of its settings (slots, model, build).
-    pub fn props(&self) -> Result<Value> {
-        let (_, body) = http::send(
-            &self.endpoint,
-            "GET",
-            "/props",
-            self.api_key.as_deref(),
-            None,
-            self.timeout,
-        )
-        .map_err(|e| self.failed(e))?;
-        serde_json::from_str(&body.text().map_err(|e| self.failed(e))?)
-            .map_err(|e| EvalError::Generator(tr!("{} /props: {e}", "{} /props : {e}", self.name)))
     }
 
     /// `message` with the server's stderr tail, when it has one.
@@ -577,20 +477,6 @@ fn request_body(
         true => seed,
         false => sampling::sequence_seed(p.seed, job.sequence_id),
     };
-    if dialect == Dialect::LlamaCpp {
-        return json!({
-            "prompt": job.prompt,
-            "n_predict": max_new_tokens,
-            "stream": true,
-            "temperature": p.temperature,
-            "top_k": p.top_k,
-            "top_p": p.top_p,
-            "min_p": p.min_p,
-            "repeat_penalty": p.repetition_penalty,
-            "seed": seed,
-        })
-        .to_string();
-    }
     let mut body = json!({
         "model": model,
         "max_tokens": max_new_tokens,
@@ -670,7 +556,7 @@ fn complete(
                 return Ok(false);
             }
         }
-        limit |= matches!(end, Some("limit" | "length"));
+        limit |= end == Some("length");
         Ok(end.is_none())
     })?;
     Ok((text, stopped, limit))
@@ -872,82 +758,60 @@ pub fn models(
         .unwrap_or_default())
 }
 
-/// `llama-server` next to the other llama.cpp binaries.
-pub fn locate_server(hint_dir: Option<&Path>) -> Result<PathBuf> {
-    super::generator::locate_binary("llama-server", hint_dir)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// mistral.rs `serve --help`: its flags, and a longer one that contains `--port`.
     const HELP: &str = "\
--m,    --model FNAME          model path
--c,    --ctx-size N           size of the prompt context
--cd,   --ctx-size-draft N     draft context
--np,   --parallel N           number of parallel sequences
--ngl,  --gpu-layers, --n-gpu-layers N
---host HOST                   ip address to listen
---port PORT                   port to listen
---api-key KEY                 API key
--t,    --threads N            threads";
+-p, --port <PORT>          port to listen
+    --port-range <RANGE>   ports to try
+    --serve-ip <IP>        ip address to listen
+    --seed <SEED>          seed
+    --max-seqs <N>         parallel sequences
+-m, --model-id <ID>        model";
 
     #[test]
     fn flags_come_from_the_help_of_the_installed_build() {
-        let all = [
-            "model", "host", "port", "api-key", "slots", "ctx", "gpu", "threads",
-        ];
-        let flags = resolve_flags(HELP, &all).unwrap();
+        let flags = resolve_flags(HELP, &["model", "host", "port", "seed", "max-seqs"]).unwrap();
         assert_eq!(
             flags,
             [
                 ("model", "-m"),
-                ("host", "--host"),
+                ("host", "--serve-ip"),
                 ("port", "--port"),
-                ("api-key", "--api-key"),
-                ("slots", "-np"),
-                ("ctx", "-c"),
-                ("gpu", "-ngl"),
-                ("threads", "-t"),
+                ("seed", "--seed"),
+                ("max-seqs", "--max-seqs"),
             ]
         );
-        // Only whole options: `-c` is not found inside `-cd` or `--ctx-size-draft`.
-        assert!(!listed("-cd, --ctx-size-draft N", "-c"));
-        assert!(!listed("-cd, --ctx-size-draft N", "--ctx-size"));
-        assert!(listed(
-            "-ngl, --gpu-layers, --n-gpu-layers N",
-            "--gpu-layers"
-        ));
+        // Only whole options: `--port` is not found inside `--port-range`.
+        assert!(!listed("--port-range <RANGE>", "--port"));
         // An older build spelling a flag otherwise: the next spelling of the whitelist.
-        let older = HELP.replace("-np,   --parallel", "--parallel");
+        let older = HELP.replace("--serve-ip <IP>", "--host <IP>");
         assert_eq!(
-            resolve_flags(&older, &["slots"]).unwrap(),
-            [("slots", "--parallel")]
+            resolve_flags(&older, &["host"]).unwrap(),
+            [("host", "--host")]
         );
     }
 
     #[test]
     fn nothing_outside_the_whitelist() {
-        for name in ["", "chat-template", "--model", "rpc", "../model"] {
+        for name in ["", "chat-template", "--model", "api-key", "../model"] {
             assert!(matches!(
                 resolve_flags(HELP, &[name]),
                 Err(EvalError::InvalidConfig(m)) if m.contains("not in the allow list")
             ));
         }
         // A whitelisted option the build does not know is an error, never guessed.
-        let without = HELP.replace("--api-key KEY", "");
+        let without = HELP.replace("--seed <SEED>", "");
         assert!(matches!(
-            resolve_flags(&without, &["api-key"]),
-            Err(EvalError::InvalidConfig(m)) if m.contains("--api-key")
+            resolve_flags(&without, &["seed"]),
+            Err(EvalError::InvalidConfig(m)) if m.contains("--seed")
         ));
     }
 
     #[test]
-    fn keys_are_random_and_ports_free() {
-        let (a, b) = (random_key(), random_key());
-        assert_eq!(a.len(), 32);
-        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
-        assert_ne!(a, b);
+    fn ports_are_free() {
         let port = free_port().unwrap();
         assert!(TcpListener::bind(("127.0.0.1", port)).is_ok());
     }
@@ -975,24 +839,6 @@ mod tests {
     }
 
     #[test]
-    fn sampling_reaches_the_request_as_is() {
-        // The body only: no process is needed for it.
-        let greedy = fields(Dialect::LlamaCpp, SamplingParams::default(), 1234);
-        assert_eq!(greedy["seed"], 1234);
-        assert_eq!(greedy["temperature"], 0.0);
-        assert_eq!(greedy["prompt"], "p");
-        assert_eq!(greedy["n_predict"], 9);
-        assert_eq!(greedy["stream"], true);
-        let drawn = fields(Dialect::LlamaCpp, drawn(), 1234);
-        assert_eq!(drawn["seed"], sampling::sequence_seed(7, job().sequence_id));
-        assert_eq!(drawn["temperature"], 0.75);
-        assert_eq!(drawn["top_k"], 40);
-        assert_eq!(drawn["top_p"], 0.5);
-        assert_eq!(drawn["min_p"], 0.25);
-        assert_eq!(drawn["repeat_penalty"], 1.5);
-    }
-
-    #[test]
     fn openai_requests_are_greedy_and_seeded_by_default() {
         let greedy = fields(Dialect::Completions, SamplingParams::default(), 1234);
         assert_eq!(
@@ -1009,6 +855,10 @@ mod tests {
         assert_eq!(drawn["min_p"], 0.25);
         assert_eq!(drawn["repetition_penalty"], 1.5);
         assert_eq!(drawn["seed"], sampling::sequence_seed(7, job().sequence_id));
+        assert_eq!(
+            (drawn["temperature"].as_f64(), drawn["top_p"].as_f64()),
+            (Some(0.75), Some(0.5))
+        );
     }
 
     #[test]
@@ -1051,17 +901,6 @@ mod tests {
             let (text, end) = d.chunk(&event);
             (text.to_owned(), end.map(str::to_owned))
         };
-        assert_eq!(
-            read(Dialect::LlamaCpp, json!({"content": "a", "stop": false})),
-            ("a".into(), None)
-        );
-        assert_eq!(
-            read(
-                Dialect::LlamaCpp,
-                json!({"content": "", "stop": true, "stop_type": "limit"})
-            ),
-            (String::new(), Some("limit".into()))
-        );
         assert_eq!(
             read(
                 Dialect::Completions,

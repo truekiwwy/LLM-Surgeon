@@ -40,8 +40,8 @@ pub fn main_vendor<'a>(gpus: impl IntoIterator<Item = &'a str>) -> Vendor {
 }
 
 /// Whether the app picks the backend: always while the choice is automatic, and over a file
-/// that names none or a backend the app no longer offers (llama.cpp). A Rust engine saved by
-/// hand stays, and so does the operator's remote OpenAI server.
+/// that names none (or `auto`). A Rust engine saved by hand stays, and so does the operator's
+/// remote OpenAI server.
 pub fn automatic(saved: Option<Backend>, auto: bool) -> bool {
     auto || !matches!(
         saved,
@@ -134,12 +134,9 @@ mod tests {
     }
 
     #[test]
-    fn llama_cpp_and_an_empty_file_are_taken_over_a_rust_choice_by_hand_is_kept() {
+    fn an_empty_file_is_taken_over_a_rust_choice_by_hand_is_kept() {
         assert!(automatic(None, false), "first launch");
-        assert!(
-            automatic(Some(Backend::LlamaServer), false),
-            "llama.cpp is not offered"
-        );
+        assert!(automatic(Some(Backend::Auto), false), "auto is the app's");
         assert!(!automatic(Some(Backend::Native), false), "saved by hand");
         assert!(
             !automatic(Some(Backend::OpenAi), false),
@@ -165,14 +162,17 @@ mod tests {
     #[test]
     fn an_automatic_configuration_keeps_the_user_keys_and_points_amd_at_its_daemon() {
         let saved = BackendConfig {
-            gpu_layers: Some(12),
+            models_dir: Some(PathBuf::from("C:/models")),
             ..Default::default()
         };
         let bin = PathBuf::from("C:/m/mistralrs.exe");
         let amd = config(&saved, Backend::MistralRs, Vendor::Amd, Some(bin.clone()));
         assert_eq!(amd.backend, Some(Backend::MistralRs));
         assert_eq!(amd.hipfire_url.as_deref(), Some("http://127.0.0.1:11435"));
-        assert_eq!((amd.mistralrs_bin, amd.gpu_layers), (Some(bin), Some(12)));
+        assert_eq!(
+            (amd.mistralrs_bin, amd.models_dir),
+            (Some(bin), Some(PathBuf::from("C:/models")))
+        );
         let cpu = config(&saved, Backend::Native, Vendor::Other, None);
         assert_eq!(cpu.hipfire_url, None);
         assert_eq!(

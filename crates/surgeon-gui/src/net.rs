@@ -366,8 +366,8 @@ mod tests {
     fn the_allow_list_is_strict() {
         let p = Policy::production();
         for ok in [
-            "https://api.github.com/repos/ggml-org/llama.cpp/releases",
-            "https://github.com/ggml-org/llama.cpp/releases/download/b1/x.zip",
+            "https://api.github.com/repos/EricLBuehler/mistral.rs/releases",
+            "https://github.com/EricLBuehler/mistral.rs/releases/download/v1/x.zip",
             "https://release-assets.githubusercontent.com/x",
             "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/resolve/main/config.json",
             "https://cas-bridge.xethub.hf.co/x",

@@ -677,7 +677,7 @@ mod tests {
         config::save_to(
             &cfg,
             &BackendConfig {
-                gpu_layers: Some(33),
+                batch_size: Some(3),
                 ..Default::default()
             },
         )
@@ -704,6 +704,6 @@ mod tests {
             saved.backend, None,
             "the automatic choice picks the backend"
         );
-        assert_eq!(saved.gpu_layers, Some(33));
+        assert_eq!(saved.batch_size, Some(3));
     }
 }

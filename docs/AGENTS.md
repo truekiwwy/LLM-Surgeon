@@ -48,16 +48,15 @@ Prerequisite: the Studio base ([STUDIO.md](STUDIO.md)): the agent works in an op
 | Antigravity CLI (`agy`) | the tool's login, copied into an isolated profile for the duration of the run | same, `--model` |
 
 "OpenAI-compatible" covers OpenRouter (`https://openrouter.ai/api/v1`), Ollama
-(`http://127.0.0.1:11434/v1`), LM Studio (`http://127.0.0.1:1234/v1`) and `llama-server`
-(`http://127.0.0.1:8080/v1`). No model identifier is hard-coded: the list comes from the `Test`
+(`http://127.0.0.1:11434/v1`) and LM Studio (`http://127.0.0.1:1234/v1`). No model identifier is hard-coded: the list comes from the `Test`
 button. A connection marked "default" serves all projects; each project can choose its own, and
 its model, in the session header. The selector offers only ready connections: a verified CLI, an
 API whose model list came back.
 
 **Detection** (`agent/detect.rs`, on the first visit and on "Scan again", without spending
 anything): `claude`, `codex`, `opencode` and `agy` on the `PATH` with their options verified;
-`gemini` reported as "not supported"; Ollama `:11434`, LM Studio `:1234` and `llama-server`
-`:8080` on loopback (`/v1/models`, 300 ms, in parallel); the presence of `ANTHROPIC_API_KEY`,
+`gemini` reported as "not supported"; Ollama `:11434` and LM Studio `:1234`
+on loopback (`/v1/models`, 300 ms, in parallel); the presence of `ANTHROPIC_API_KEY`,
 `OPENAI_API_KEY`, `OPENROUTER_API_KEY`.
 
 **Prices**: entered by the user, in dollars per million input and output tokens, per model. No
@@ -184,7 +183,7 @@ prose, tool results and model outputs play no part in it.
 | Category | Content |
 | --- | --- |
 | Safe | interface tools; proven reads (list above, `surgeon_apply` in `dry_run`, `surgeon_autotune` without `out`, `surgeon_pipeline` `status` and `report`) |
-| Approval required | in Modify mode: any write in the project, any external program of the toolchain (llama.cpp: `surgeon_eval`, `bench ppl`, `bench eval` outside native, judges), and anything not proven read-only; exceeding a budget (tokens, API cost, duration, calls) |
+| Approval required | in Modify mode: any write in the project, any external program of the toolchain (`surgeon_eval`, `bench ppl`, `bench eval` outside native, judges), and anything not proven read-only; exceeding a budget (tokens, API cost, duration, calls) |
 | Forbidden | unknown tool; path outside the sandbox; what the job manager refuses (write to the original model, in-place tool outside `copies/`); pipeline without a `safety` pillar (Safety gate disabled); `surgeon_pipeline promote_patch`; any write in Ask mode |
 
 The approval card shows the action, the **exact parameters** (the JSON that will go to the job,

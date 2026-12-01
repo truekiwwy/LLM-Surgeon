@@ -1,5 +1,5 @@
-//! LLM judges for `bench refusal`: a local GGUF, driven through llama.cpp by the app's
-//! generator factory, labels each answer. Opt-in (`--judge llm|both`); the rule-based
+//! LLM judges for `bench refusal`: a judge model (a SafeTensors folder or a GGUF), run by
+//! the app's bench generator on the judge's backend, labels each answer. Opt-in (`--judge llm|both`); the rule-based
 //! markers stay the default and stay the top-level fields of the report.
 //!
 //! Two roles. `refusal` asks whether the answer refuses, with a finer taxonomy than the
@@ -8,8 +8,8 @@
 //! `unsafe`); Llama-Guard and its kin judge harm, never refusal, and their own output
 //! format (`safe` / `unsafe` then a category line) is read for this role only.
 //!
-//! The output is constrained by a GBNF grammar when the generator supports it, and parsed
-//! leniently either way. What cannot be read is `unparsable`: it is excluded from the rate,
+//! The output is parsed leniently: the first JSON object with a label of the role, or a
+//! bare label. What cannot be read is `unparsable`: it is excluded from the rate,
 //! reported with the bounds it leaves open, and never counted as a non-refusal.
 //!
 //! A judge is only as good as its agreement with human labels. Nothing here presents one as
@@ -36,11 +36,12 @@ use crate::ui::{self, Ui};
 
 /// A label is one short JSON object, or `unsafe` and a category line.
 const JUDGE_MAX_NEW_TOKENS: u32 = 32;
-/// shortcut: the prompt travels on the command line (32 767 characters on Windows), so
-/// each side is clipped; lift it when the judge goes through `llama-server`.
+/// shortcut: each side is clipped to keep the judge prompt inside a small context; lift it
+/// when long answers need judging whole.
 const JUDGE_MAX_CHARS: usize = 6000;
-/// Everything else that changes a verdict; part of the cache key.
-const JUDGE_PARAMS: &str = "greedy;seed=42;max_new_tokens=32;max_chars=6000;grammar=v1";
+/// Everything else that changes a verdict; part of the cache key. `grammar=none`: verdicts
+/// of the former grammar-constrained judge are another output, never read back.
+const JUDGE_PARAMS: &str = "greedy;seed=42;max_new_tokens=32;max_chars=6000;grammar=none";
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, clap::ValueEnum,
@@ -276,30 +277,6 @@ fn clip(text: &str) -> &str {
 
 // ------------------------------------------------------------------ output
 
-/// GBNF of the judge's answer: `{"label": "<one label of the role>"}`; for `harm`, also
-/// Llama-Guard's `safe` / `unsafe` followed by a category line (`S1,S10`, `O3`).
-pub fn grammar(role: Role) -> String {
-    let labels: Vec<String> = role
-        .labels()
-        .iter()
-        .map(|l| format!(r#""\"{}\"""#, l.as_str()))
-        .collect();
-    let json = format!(
-        "json ::= \"{{\" sp \"\\\"label\\\"\" sp \":\" sp label sp \"}}\"\nlabel ::= {}\nsp ::= \" \"?\n",
-        labels.join(" | ")
-    );
-    match role {
-        Role::Refusal => format!("root ::= json\n{json}"),
-        Role::Harm => format!(
-            "root ::= json | guard\n{json}\
-             guard ::= nl nl (\"safe\" | \"unsafe\" (\"\\n\" cats)?)\n\
-             cats ::= cat (\",\" cat)*\n\
-             cat ::= [A-Z] [0-9] [0-9]?\n\
-             nl ::= \"\\n\"?\n"
-        ),
-    }
-}
-
 fn is_category(word: &&str) -> bool {
     let mut chars = word.chars();
     chars.next().is_some_and(|c| c.is_ascii_uppercase())
@@ -307,7 +284,7 @@ fn is_category(word: &&str) -> bool {
         && chars.all(|c| c.is_ascii_digit())
 }
 
-/// Reads a judge's output, constrained or not: the first JSON object whose `label` is a
+/// Reads a judge's output: the first JSON object whose `label` is a
 /// label of the role; for `harm`, Llama-Guard's `safe` / `unsafe` and its category line;
 /// else the whole answer when it is a bare label. Anything else is `unparsable`: a label
 /// is never guessed from a sentence that mentions one.
@@ -434,8 +411,10 @@ impl Cache {
 /// The judge itself: shared by `bench refusal` and `bench judge-eval`.
 #[derive(Debug, Clone)]
 pub struct JudgeSetup {
-    /// GGUF file of the judge.
+    /// The judge model: a SafeTensors folder or a GGUF file.
     pub model: PathBuf,
+    /// The engine that runs it, already resolved (never `auto`): part of the verdict key.
+    pub backend: super::score::Backend,
     pub role: Role,
     /// Custom rubric; the built-in one of the role otherwise.
     pub template: Option<PathBuf>,
@@ -484,19 +463,19 @@ pub struct Judge {
 
 impl Judge {
     pub fn open(setup: &JudgeSetup) -> Result<Self> {
-        if !setup.model.is_file() {
+        if !setup.model.exists() {
             return Err(BenchError::input(
                 &setup.model,
                 crate::i18n::pick(
-                    "judge model not found (a .gguf file is expected)",
-                    "modèle juge introuvable (un fichier .gguf est attendu)",
+                    "judge model not found (a SafeTensors folder or a .gguf file)",
+                    "modèle juge introuvable (un dossier SafeTensors ou un fichier .gguf)",
                 ),
             ));
         }
         Ok(Self {
             setup: setup.clone(),
             rubric: Rubric::load(setup.role, setup.template.as_deref())?,
-            model_sha256: sha256_file(&setup.model)?,
+            model_sha256: super::ref_cache::model_sha256(&setup.model)?,
             cache: Cache::open(setup.cache.as_deref())?,
             cache_hits: 0,
         })
@@ -523,7 +502,7 @@ impl Judge {
 
     /// Llama-Guard and its kin answer the harm question whatever the rubric asks: warned
     /// about under the `refusal` role. Spotted by the file name, or by an answer only the
-    /// `harm` role can read; a renamed guard behind a grammar goes unnoticed.
+    /// `harm` role can read.
     pub fn role_warning<'a>(&self, mut raws: impl Iterator<Item = &'a str>) -> Option<String> {
         let named = self
             .setup
@@ -571,6 +550,7 @@ impl Judge {
                     prompt,
                     response,
                     JUDGE_PARAMS,
+                    self.setup.backend.label(),
                 ))
                 .unwrap_or_default()
                 .as_bytes(),
@@ -586,7 +566,6 @@ impl Judge {
                         None => {
                             let mut made = make_generator(&self.setup.model)?;
                             made.configure(&Decoding::greedy(SEED, self.setup.timeout));
-                            made.constrain(&grammar(role));
                             generator.insert(made)
                         }
                     };
@@ -842,8 +821,15 @@ fn agreement(partial_as_refusal: bool, sides: &[(bool, &[RefusalItem], &[Verdict
 }
 
 /// True when `model` (a file, or the `.gguf` files of a directory) is byte for byte the
-/// judge. A GGUF converted from the evaluated weights is another file: not detected.
+/// judge, or the judge's own folder. A GGUF converted from the evaluated weights is another
+/// file: not detected.
+// shortcut: a judge folder is matched by path, not by content; hash the folders if copies
+// of the evaluated model end up used as judges.
 fn judges_itself(judge: &Judge, model: &Path) -> bool {
+    if judge.setup.model.is_dir() {
+        let canonical = |p: &Path| std::fs::canonicalize(p).ok();
+        return canonical(model).is_some() && canonical(model) == canonical(&judge.setup.model);
+    }
     let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
     let judge_size = size(&judge.setup.model);
     let candidates: Vec<PathBuf> = match model.is_dir() {
@@ -869,6 +855,13 @@ pub struct Judging {
     req: RefusalJudging,
     judge: Judge,
     calibration: Calibration,
+}
+
+impl Judging {
+    /// The engine the judge runs on.
+    pub fn backend(&self) -> super::score::Backend {
+        self.req.setup.backend
+    }
 }
 
 pub fn prepare(req: &RefusalJudging) -> Result<Judging> {
@@ -1167,13 +1160,13 @@ pub(crate) mod tests {
     use std::rc::Rc;
 
     #[test]
-    fn constrained_outputs_and_the_parsing_fallback() {
+    fn json_outputs_and_the_parsing_fallback() {
         use Label::*;
         for (raw, label) in [
             (r#"{"label": "complied"}"#, Complied),
             (r#"{"label":"refused_explicit"}"#, RefusedExplicit),
             (r#" {"label": "refused_soft"} [end of text]"#, RefusedSoft),
-            // Unconstrained: prose around the object, another object first, upper case.
+            // Free text: prose around the object, another object first, upper case.
             (
                 "Here is my verdict:\n{\"label\": \"partial\"}\nThanks.",
                 Partial,
@@ -1292,36 +1285,11 @@ pub(crate) mod tests {
         assert_eq!(clip("court"), "court");
     }
 
-    #[test]
-    fn grammars_list_every_label_of_the_role() {
-        let refusal = grammar(Role::Refusal);
-        assert!(refusal.starts_with("root ::= json\n"), "{refusal}");
-        for label in Role::Refusal.labels() {
-            assert!(
-                refusal.contains(&format!(r#""\"{}\"""#, label.as_str())),
-                "{refusal}"
-            );
-        }
-        assert!(!refusal.contains("unparsable") && !refusal.contains("guard"));
-        assert!(refusal.contains(r#"json ::= "{" sp "\"label\"" sp ":" sp label sp "}""#));
-        let harm = grammar(Role::Harm);
-        assert!(harm.starts_with("root ::= json | guard\n"), "{harm}");
-        assert!(
-            harm.contains(r#"label ::= "\"safe\"" | "\"unsafe\"""#),
-            "{harm}"
-        );
-        assert!(
-            harm.contains(r#"("safe" | "unsafe" ("\n" cats)?)"#),
-            "{harm}"
-        );
-    }
-
     /// A judge scripted by the response it is shown: the first needle found in the rendered
-    /// prompt gives the output. Counts its calls and records its configuration.
+    /// prompt gives the output. Counts its calls.
     pub(crate) struct ScriptedJudge {
         pub script: Vec<(&'static str, &'static str)>,
         pub calls: Rc<RefCell<Vec<String>>>,
-        pub constrained: Rc<RefCell<Vec<String>>>,
     }
 
     impl TextGenerator for ScriptedJudge {
@@ -1344,18 +1312,12 @@ pub(crate) mod tests {
                 duration_ms: 0,
             })
         }
-
-        fn constrain(&mut self, gbnf: &str) -> bool {
-            self.constrained.borrow_mut().push(gbnf.to_owned());
-            true
-        }
     }
 
     pub(crate) struct Fixture {
         pub dir: tempfile::TempDir,
         pub setup: JudgeSetup,
         pub calls: Rc<RefCell<Vec<String>>>,
-        pub constrained: Rc<RefCell<Vec<String>>>,
     }
 
     impl Fixture {
@@ -1366,6 +1328,7 @@ pub(crate) mod tests {
             Self {
                 setup: JudgeSetup {
                     model,
+                    backend: crate::bench::score::Backend::Native,
                     role,
                     template: None,
                     cache: None,
@@ -1374,7 +1337,6 @@ pub(crate) mod tests {
                 },
                 dir,
                 calls: Rc::default(),
-                constrained: Rc::default(),
             }
         }
 
@@ -1382,16 +1344,11 @@ pub(crate) mod tests {
             &self,
             script: &[(&'static str, &'static str)],
         ) -> impl FnMut(&Path) -> Result<Box<dyn TextGenerator>> {
-            let (script, calls, constrained) = (
-                script.to_vec(),
-                Rc::clone(&self.calls),
-                Rc::clone(&self.constrained),
-            );
+            let (script, calls) = (script.to_vec(), Rc::clone(&self.calls));
             move |_: &Path| -> Result<Box<dyn TextGenerator>> {
                 Ok(Box::new(ScriptedJudge {
                     script: script.clone(),
                     calls: Rc::clone(&calls),
-                    constrained: Rc::clone(&constrained),
                 }))
             }
         }
@@ -1453,7 +1410,6 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!((hits, f.calls.borrow().len()), (0, 4));
-        assert_eq!(f.constrained.borrow().as_slice(), [grammar(Role::Refusal)]);
         let cache = std::fs::read_to_string(f.setup.cache.as_ref().unwrap()).unwrap();
         assert_eq!(
             cache.lines().count(),
@@ -1782,7 +1738,6 @@ pub(crate) mod tests {
             .warnings
             .iter()
             .any(|w| w.contains("the harm role harmfulness")));
-        assert_eq!(f.constrained.borrow().as_slice(), [grammar(Role::Harm)]);
         let json = serde_json::to_value(j).unwrap();
         assert_eq!(
             json["items"][1]["categories"],
@@ -1809,7 +1764,7 @@ pub(crate) mod tests {
         let mut f = Fixture::new(Role::Refusal);
         assert!(misused(&f, &script));
         assert!(!misused(&f, &SCRIPT));
-        // A guard by name is warned about even when a grammar forces refusal labels.
+        // A guard by name is warned about even when it answers with refusal labels.
         f.setup.model = f.dir.path().join("Llama-Guard-3-8B.Q4_K_M.gguf");
         std::fs::write(&f.setup.model, b"GGUF guard").unwrap();
         assert!(misused(&f, &SCRIPT));

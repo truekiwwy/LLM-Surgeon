@@ -164,33 +164,25 @@ pub struct PplTiming {
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct BenchPplReport {
-    /// Modèle évalué (.gguf ou dossier SafeTensors converti temporairement).
+    /// Modèle évalué (dossier SafeTensors).
     pub model: PathBuf,
     /// Fichier texte évalué.
     pub text: PathBuf,
-    /// sha256 du fichier texte.
+    /// sha256 du texte évalué.
     pub text_sha256: String,
-    /// Contexte (-c).
+    /// Contexte : tokens par fenêtre.
     pub ctx: u32,
-    /// --chunks, si fourni.
+    /// --chunks : nombre maximal de fenêtres, si fourni.
     pub chunks: Option<u32>,
-    /// -t, si fourni.
-    pub threads: Option<u32>,
-    /// -ngl (0 : CPU seul, reproductible).
-    pub n_gpu_layers: u32,
-    /// llama (llama-perplexity sur un GGUF) ou native (passe avant Rust, log-softmax en f64).
+    /// Toujours native (passe avant Rust, log-softmax en f64).
     pub backend: super::score::Backend,
-    /// native : pas des fenêtres glissantes de ctx tokens.
-    pub stride: Option<u32>,
-    /// native : tokens notés du texte (le premier n'a pas de contexte).
-    pub tokens: Option<u64>,
-    /// Binaire llama-perplexity utilisé ; null en native.
-    pub binary: Option<PathBuf>,
-    /// Arguments exacts du run sur le modèle évalué.
-    pub args: Vec<String>,
-    /// Perplexité finale (« Final estimate »).
+    /// Pas des fenêtres glissantes de ctx tokens.
+    pub stride: u32,
+    /// Tokens notés du texte (le premier n'a pas de contexte).
+    pub tokens: u64,
+    /// Perplexité finale.
     pub ppl: f64,
-    /// Incertitude ± imprimée par llama.cpp, si présente.
+    /// Erreur type de la perplexité, si calculable.
     pub ppl_err: Option<f64>,
     /// Référence ; null sans --baseline-model ni --baseline-ppl.
     pub baseline: Option<PplBaselineReport>,
@@ -728,15 +720,12 @@ pub fn ppl_text(ui: &Ui, run: &BenchRun<BenchPplReport>) -> String {
         }
         _ => ui::metric(ui, ppl_value(r.ppl, r.ppl_err)),
     };
-    let window = match (r.stride, r.tokens) {
-        (Some(stride), Some(tokens)) => tr!(
-            " · stride {} · {} tokens",
-            " · pas {} · {} tokens",
-            ui::metric(ui, stride),
-            ui::metric(ui, tokens)
-        ),
-        _ => String::new(),
-    };
+    let window = tr!(
+        " · stride {} · {} tokens",
+        " · pas {} · {} tokens",
+        ui::metric(ui, r.stride),
+        ui::metric(ui, r.tokens)
+    );
     let relative = r
         .delta
         .as_ref()

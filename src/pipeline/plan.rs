@@ -2,7 +2,7 @@
 //! written to a model or generated at length. Disk: the working copy, the logits dumps and,
 //! for `restore-from-backup`, the backups. Time: work units (tokens generated or evaluated,
 //! an upper estimate since generation may stop early) over the decoding rate measured on the
-//! engine that does them: the job's backend (llama-server on the GPU) for the binary pillars,
+//! engine that does them: the job's backend (its GPU engine) for the binary pillars,
 //! the native CPU engine for the drift pillars and for a native job. Power: the smallest Dev
 //! and Test sizes at which a non-inferiority gate can be GO at all.
 
@@ -75,14 +75,14 @@ pub struct Plan {
     pub units_total: u64,
     /// Chargements du modèle prévus (un par mesure).
     pub model_loads: u64,
-    /// Le moteur des piliers binaires : native-cpu, llama-server (Vulkan, ngl=99, batch=1).
+    /// Le moteur des piliers binaires : native-cpu, mistralrs (batch=1), hipfire...
     #[serde(default)]
     pub backend: String,
     /// Moteur natif (CPU) : piliers kl et logits, et tous les piliers d'un job native. null
     /// sans calibration ou si rien ne tourne en natif.
     pub calibration: Option<Calibration>,
-    /// Backend du job (llama-server sur le GPU) pour les piliers binaires : chargement
-    /// (conversion GGUF et démarrage du serveur compris) et débit. null pour un job native.
+    /// Backend du job (son moteur GPU) pour les piliers binaires : chargement (démarrage du
+    /// serveur compris) et débit. null pour un job native.
     #[serde(default)]
     pub backend_calibration: Option<Calibration>,
     /// Estimation haute de la durée, en secondes, chaque moteur à son débit ; null sans
@@ -191,8 +191,8 @@ fn dump_bytes(
 }
 
 /// Loads the model on `backend` (native CPU without one) and decodes a few tokens: the rate
-/// the estimate rests on. On llama-server the load includes the GGUF conversion and the
-/// server start, which every measurement of the run pays too.
+/// the estimate rests on. On a server engine the load includes the server start, which every
+/// measurement of the run pays too.
 fn calibrate(
     config: &PipelineConfig,
     backend: Option<&BackendConfig>,

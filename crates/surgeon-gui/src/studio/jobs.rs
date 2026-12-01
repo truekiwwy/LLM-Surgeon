@@ -36,11 +36,10 @@ const IN_PLACE: [&str; 5] = [
     "surgeon_sweep",
 ];
 /// Arguments a tool writes to: never inside the source model.
-const WRITE_KEYS: [&str; 7] = [
+const WRITE_KEYS: [&str; 6] = [
     "out",
     "out_dir",
     "backup_dir",
-    "export_gguf",
     "judge_cache",
     "cache_dir",
     "job_dir",

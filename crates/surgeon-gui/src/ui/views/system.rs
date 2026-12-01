@@ -377,7 +377,7 @@ fn health(ui: &mut Ui, app: &mut SurgeonApp) {
     c::separator(ui);
 }
 
-/// The machine in key / value rows: OS, GPUs, Vulkan, memory, disk, notes.
+/// The machine in key / value rows: OS, GPUs, memory, disk, notes.
 pub(crate) fn machine_facts(ui: &mut Ui, app: &SurgeonApp) {
     let Some(s) = &app.desktop.system else {
         c::empty(ui, Icon::Chip, t("diag.no_probe"), t("diag.no_probe.hint"));
@@ -395,12 +395,6 @@ pub(crate) fn machine_facts(ui: &mut Ui, app: &SurgeonApp) {
             }
         }
     }
-    let vulkan = match s.vulkan {
-        Some(true) => t("diag.yes"),
-        Some(false) => t("diag.no"),
-        None => t("diag.unknown"),
-    };
-    c::kv(ui, "Vulkan", vulkan);
     c::kv(
         ui,
         t("diag.ram"),

@@ -28,18 +28,17 @@ Exit codes:
 | Code | Meaning |
 | --- | --- |
 | 0 | Success |
-| 1 | General failure: insufficient resources, unreadable model, missing llama.cpp binary, Ctrl-C, `tui` without an interactive terminal |
+| 1 | General failure: insufficient resources, unreadable model, Ctrl-C, `tui` without an interactive terminal |
 | 2 | Invalid input: arguments, patch, prompts, paths; nothing was touched |
 | 3 | Execution failed; the model is intact (never touched, or restored from the backup) |
 | 4 | Critical: rollback failed, or no backup and the model was left partially patched |
-| 5 | `eval`: unhealthy model (loops, failed expectations); no export |
-| 6 | `eval`: GGUF export failed |
+| 5 | `eval`: unhealthy model (loops, failed expectations) |
 | 7 | `extract` or `autotune`: invalid config, tokenizer or weights, degenerate direction, NaN/Inf, singular or ill-conditioned system |
-| 8 | `bench`: run failed (llama.cpp process, unreadable output, incompatible dumps, generation) |
+| 8 | `bench`: run failed (engine, unreadable output, incompatible dumps, generation) |
 | 9 | `bench --fail-on-warn`: a threshold was exceeded (the report is still in `data`) |
 | 70 | Internal error (panic), reported after the terminal is restored |
 
-Environment variables: `NO_COLOR` (plain output), `CLICOLOR_FORCE` (colors even when piped), `LLAMA_CPP_DIR` (llama.cpp folder), `SURGEON_KERNEL` (`scalar`, `avx2`, `avx512` or `neon`), `SURGEON_MCP_ALLOW_DIRS` (allowed folders of `surgeon mcp`), `SURGEON_LANG` (`en` or `fr`, the same as `--lang`).
+Environment variables: `NO_COLOR` (plain output), `CLICOLOR_FORCE` (colors even when piped), `SURGEON_KERNEL` (`scalar`, `avx2`, `avx512` or `neon`), `SURGEON_MCP_ALLOW_DIRS` (allowed folders of `surgeon mcp`), `SURGEON_LANG` (`en` or `fr`, the same as `--lang`).
 
 Language: `--lang <en|fr>` (environment variable `SURGEON_LANG`, default `en`). Human messages are English unless French is asked. JSON keys, error kinds, exit codes and files never change with it.
 
@@ -170,7 +169,7 @@ Without `--backup` nor `--from-origin`, the model goes back to the state before 
 <a id="cmd-doctor"></a>
 ### `surgeon doctor`
 
-Checks in a few seconds, without loading a model, that the machine is ready for a campaign: total and free RAM and the largest weights that load in f32 or in bf16 without the slow fallback (the RAM rule of the native loader: overhead and safety margin); the physical cores and the threads of native generation; the reference cache `ref_bench` (directory, entries, size, unreadable or obsolete files); the GPU (`gpu` check, badge `GPU`: its vendor, the engine `--backend auto` runs, the `llama-server` found and the GPUs it lists; without a GPU the check is ok and `llama-server` is not looked up; a `llama-server` that sees a GPU is ok and names it, one that sees none or cannot list them is a warning (driver or Vulkan loader), an Intel GPU with no engine is a warning (it runs on the CPU) and an AMD, NVIDIA or Apple GPU with neither a ready Rust engine nor a `llama-server` is a failure, both with `surgeon backend install llama-cpp`); and the hipfire daemon when it is configured or answers (URL, `/health`, `/metrics`, and the GPU memory of its last load). hipfire 0.4 writes that memory only in its log, so `doctor` reads the log `start-hipfire.ps1` writes: `0 MB total` there is a daemon that lost its GPU, every load fails until it is restarted. `data.ready` is false when a check fails; the exit code stays 0. Also the MCP tool `surgeon_doctor` (read only, without `--clean-cache`).
+Checks in a few seconds, without loading a model, that the machine is ready for a campaign: total and free RAM and the largest weights that load in f32 or in bf16 without the slow fallback (the RAM rule of the native loader: overhead and safety margin); the physical cores and the threads of native generation; the reference cache `ref_bench` (directory, entries, size, unreadable or obsolete files); the GPU (`gpu` check, badge `GPU`: its vendor and the engine `--backend auto` runs; without a GPU the check is ok, and an AMD, NVIDIA or Apple GPU whose Rust engine is not ready is a failure); and the hipfire daemon when it is configured or answers (URL, `/health`, `/metrics`, and the GPU memory of its last load). hipfire 0.4 writes that memory only in its log, so `doctor` reads the log `start-hipfire.ps1` writes: `0 MB total` there is a daemon that lost its GPU, every load fails until it is restarted. `data.ready` is false when a check fails; the exit code stays 0. Also the MCP tool `surgeon_doctor` (read only, without `--clean-cache`).
 
 ```text
 surgeon doctor [OPTIONS]
@@ -222,7 +221,7 @@ surgeon compose --ablate refusal_L14.safetensors --keep dir_math_L13.safetensors
 <a id="cmd-eval"></a>
 ### `surgeon eval`
 
-Converts the model to GGUF with llama.cpp, runs each prompt through `llama-cli`, detects loops and checks expectations. The GGUF export only happens if the model is healthy.
+Generates an answer for each prompt through the backends of `bench` (`--backend`, default `auto`), detects loops and checks expectations. It exports nothing. A `.gguf` model is run by mistral.rs. `data` is `{report, backend}`.
 
 ```text
 surgeon eval [OPTIONS] --model <MODEL> --prompts <PROMPTS>
@@ -230,15 +229,23 @@ surgeon eval [OPTIONS] --model <MODEL> --prompts <PROMPTS>
 
 | Option | Default | Role |
 | --- | --- | --- |
-| `--model` | required | Model to evaluate. |
+| `--model` | required | SafeTensors folder, or a `.gguf` (mistral.rs reads it). |
 | `--prompts` | required | JSON array of `{"id"?, "text", "expect_contains"?, "expect_not_contains"?}` (case-insensitive substrings), JSONL, or plain text. |
 | `--max-new-tokens` | 256 | Generation budget per prompt. |
-| `--export-gguf` | none | Write the GGUF here if the model is healthy. |
-| `--quant` | `Q4_K_M` | Quantization type passed to `llama-quantize`. |
-| `--llama-cpp-dir` | `$LLAMA_CPP_DIR` | llama.cpp folder ([how it is located](GUIDE.md#llama-cpp)). |
-| `--allow-degraded` | off | Also export a model judged `degraded` (never a broken one). |
+| `--allow-degraded` | off | A `degraded` verdict exits 0; a broken one never does. |
+| `--backend` | the user configuration, else `auto` | `auto` (the engine of the machine's GPU: `hipfire` on AMD, `mistralrs` on NVIDIA or Apple Silicon, `native` on the CPU only without a GPU; a GPU engine that cannot start fails the run, with no fallback to the CPU: see `surgeon doctor`, or `--backend cpu` to force the CPU), `native` (alias `cpu`; pure Rust on a Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss SafeTensors folder), `mistralrs` (mistral.rs on the SafeTensors folder as is, or on a `.gguf`; GPU per its build), `hipfire` (a running hipfire daemon, on every OS) or `openai` (a remote OpenAI-compatible server, `--url`): see [backends](BACKENDS.md). |
+| `--batch-size` | the user configuration, else 1 | GPU servers: concurrent requests and slots. |
+| `--mistralrs-dir` | `$MISTRALRS_DIR`, then the user configuration, then `PATH` | `mistralrs`: folder of `mistralrs-server` (or `mistralrs`). |
+| `--mistralrs-bin` | the user configuration | `mistralrs`: the binary itself; given, it is the only candidate. |
+| `--hipfire-bin` | user configuration, then `PATH` | `hipfire` binary (see [backends](BACKENDS.md)). |
+| `--hipfire-url` | the user configuration, else `127.0.0.1:11435` when `hipfire` is found | `hipfire`: a daemon already running, `http://127.0.0.1:<port>` (loopback only). |
+| `--hipfire-requantize` | the user configuration (`hipfire_requantize`), else `auto` | `hipfire`, `auto` or `off`: under `auto`, every SafeTensors folder measured, the original included, is served under the alias `ws-<folder>-<sha8>` of its weights (SHA-256 of its `.safetensors` files), requantized first (`hipfire quantize --format q8f16`) when the hipfire catalog does not have it; the record `.hipfire-alias.json` is written in working copies only. The bare flag means `auto`. With `off`, the original is served by its folder name and a working copy without a valid alias is refused. |
+| `--url` | the user configuration (`openai_url`) | `openai`: base URL of the remote server, `http(s)://host:port[/prefix][/v1]` (a trailing `/v1` is dropped; credentials, query and fragment are refused). Required for `openai`. |
+| `--api-key-env` | the user configuration (`openai_api_key_env`), else no key | `openai`: name of the environment variable that holds the API key (never the key itself). Refused over plain `http://` to a host that is not loopback. |
+| `--reload-hook` | the user configuration (`openai_reload_hook`), else none | `openai`: a program inside the `hooks` folder next to `config.toml`, run with the absolute model path before each model is measured, to reload the server on it. See [backends](BACKENDS.md). |
+| `--ca-cert` | the user configuration (`openai_ca_cert`), else the OS trust store only | `openai`: PEM file of extra root certificates (private CA). |
 
-Exit codes: 5 unhealthy model, 6 export failed, 1 missing llama.cpp. The success path was not run for this documentation: the test machine has no llama.cpp. What was run is the early failure when the prompts file has the wrong shape (the extraction prompt files are plain strings, `eval` wants objects with `text`):
+Exit codes: 5 unhealthy model (a `degraded` one exits 0 under `--allow-degraded`). The success path is shown in the [`bench eval`](#cmd-bench-eval) examples; what is run here is the early failure when the prompts file has the wrong shape (the extraction prompt files are plain strings, `eval` wants objects with `text`):
 
 ```bash
 # the prompts file has the wrong shape: exit code 2, nothing touched
@@ -599,7 +606,7 @@ surgeon bench logits --before before.safetensors --after after.safetensors
 <a id="cmd-bench-ppl"></a>
 ### `surgeon bench ppl`
 
-Perplexity of a GGUF (or of a SafeTensors folder converted to a temporary GGUF) with llama.cpp's `llama-perplexity`, or, with `--backend native`, of a SafeTensors folder with a pure Rust forward on the CPU (Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss, read only, no llama.cpp).
+Perplexity of a SafeTensors folder with a pure Rust forward on the CPU (Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss, read only). The text is tokenized once and scored with sliding windows of `--ctx` tokens; every token after the first is scored exactly once, in f64 with compensated sums (log-softmax in f64). `ppl` is `exp` of the mean negative log-likelihood and `ppl_err` is `ppl` times the standard error of that mean. The pool follows `RAYON_NUM_THREADS`. A `.gguf` is refused.
 
 ```text
 surgeon bench ppl [OPTIONS] --model <MODEL> --text <TEXT>
@@ -607,27 +614,22 @@ surgeon bench ppl [OPTIONS] --model <MODEL> --text <TEXT>
 
 | Option | Default | Role |
 | --- | --- | --- |
-| `--model` | required | `.gguf`, or a SafeTensors folder (only a folder with `--backend native`). |
-| `--text` | required | Text file evaluated by `llama-perplexity`, or `builtin:wikitext` (native backend only): an embedded excerpt of WikiText-2 (116 lines, CC BY-SA 3.0, license in `src/bench/builtin/wikitext.LICENSE.txt`), the same bytes on every OS, so its perplexity is reproducible. |
-| `--backend` | `llama` | `llama` (`llama-perplexity`) or `native`. In `native` the text is tokenized once and scored with sliding windows of `--ctx` tokens; every token after the first is scored exactly once, in f64 with compensated sums. `ppl` is `exp` of the mean negative log-likelihood and `ppl_err` is `ppl` times the standard error of that mean. `native` refuses a `.gguf`, `--n-gpu-layers`, `--threads` (the pool follows `RAYON_NUM_THREADS`) and `--llama-arg`. |
-| `--stride` | `--ctx` / 2 | `native` only: tokens between the starts of two consecutive windows, from 1 to `--ctx`. Refused with `llama` (use `--llama-arg --ppl-stride=N`). |
-| `--baseline-model` | none | Reference model, measured first (in `native`, the two models are loaded one after the other, never together). |
+| `--model` | required | SafeTensors folder (a `.gguf` is refused). |
+| `--text` | required | Text file evaluated, or `builtin:wikitext`: an embedded excerpt of WikiText-2 (116 lines, CC BY-SA 3.0, license in `src/bench/builtin/wikitext.LICENSE.txt`), the same bytes on every OS, so its perplexity is reproducible. |
+| `--stride` | `--ctx` / 2 | Tokens between the starts of two consecutive windows, from 1 to `--ctx`. |
+| `--baseline-model` | none | Reference model, measured first (the two models are loaded one after the other, never together). |
 | `--baseline-ppl` | none | Reference perplexity, already known. |
 | `--baseline-ppl-err` | none | Uncertainty (±) of `--baseline-ppl`. |
-| `--ctx` | 512 | Context size. |
-| `--chunks` | llama.cpp default | Number of chunks (windows in `native`). |
-| `--threads` | llama.cpp default | Threads. |
-| `--n-gpu-layers` | 0 | Layers offloaded to the GPU (0 is CPU only, reproducible). |
-| `--llama-cpp-dir` | `$LLAMA_CPP_DIR` | llama.cpp folder. |
+| `--ctx` | 512 | Tokens per window. |
+| `--chunks` | all | The most windows measured. |
 | `--warn-delta` | 0.2 | Warn when the rounded delta is strictly above this value. |
-| `--timeout-secs` | none | Per `llama-perplexity` run. |
-| `--llama-arg` | none | Extra flag from a whitelist (`--batch-size=N`, `--ubatch-size=N`, `--ppl-stride=N`, `--seed=N`, `-b=N`, `-ub=N`, `--no-mmap`, `--mlock`); repeatable. |
+| `--timeout-secs` | none | Per model measured. |
 | `--fail-on-warn` | off | Exit with code 9 when the delta exceeds `--warn-delta`. |
 
 <a id="cmd-bench-eval"></a>
 ### `surgeon bench eval`
 
-Exact-match Pass@1 on a GSM8K or MATH style dataset, greedy decoding on the GPU engine of the machine (`--backend auto`), through llama.cpp, or, with `--backend native`, through the pure Rust generator (Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss SafeTensors folder, CPU, no llama.cpp). Sampling, several answers per question, batches and a `llama-server` backend are opt-in: see [sampling, batching and backends](#generation).
+Exact-match Pass@1 on a GSM8K or MATH style dataset, greedy decoding on the GPU engine of the machine (`--backend auto`), or, with `--backend native`, through the pure Rust generator (Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss SafeTensors folder, CPU). Sampling, several answers per question and batches are opt-in: see [sampling, batching and backends](#generation).
 
 ```text
 surgeon bench eval [OPTIONS] --model <MODEL> --dataset <DATASET>
@@ -637,7 +639,7 @@ surgeon bench eval [OPTIONS] --model <MODEL> --dataset <DATASET>
 | --- | --- | --- |
 | `--model` | required | `.gguf`, or a SafeTensors folder. |
 | `--dataset` | required | JSON array (or JSONL) of `{question or problem, answer or solution, id?}`. No GSM8K or MATH content ships with this repository. |
-| `--backend` | the user configuration, else `auto` | `auto` (the engine of the machine's GPU: `hipfire` on AMD, `mistralrs` on NVIDIA or Apple Silicon, `native` on the CPU only without a GPU; a GPU engine that cannot start fails the run, with no fallback to the CPU: see `surgeon doctor`, or `--backend cpu` to force the CPU), `llama` or its alias `llama-completion` (one llama.cpp process per question, on a GGUF converted when needed), `llama-server` (one local llama.cpp server for the run, GPU per its build) or `native` (alias `cpu`; pure Rust on a Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss SafeTensors folder; `--llama-cpp-dir` is then unused). `mistralrs` runs mistral.rs on the SafeTensors folder as is (no conversion, GPU per its build); `hipfire` talks to a running hipfire daemon, on every OS; `openai` talks to a remote OpenAI-compatible server (`--url`): see [backends](BACKENDS.md). |
+| `--backend` | the user configuration, else `auto` | `auto` (the engine of the machine's GPU: `hipfire` on AMD, `mistralrs` on NVIDIA or Apple Silicon, `native` on the CPU only without a GPU; a GPU engine that cannot start fails the run, with no fallback to the CPU: see `surgeon doctor`, or `--backend cpu` to force the CPU), `native` (alias `cpu`; pure Rust on a Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss SafeTensors folder), `mistralrs` (mistral.rs on the SafeTensors folder as is, or on a `.gguf`; GPU per its build), `hipfire` (a running hipfire daemon, on every OS) or `openai` (a remote OpenAI-compatible server, `--url`): see [backends](BACKENDS.md). |
 | `--baseline-model` | none | Reference model on the same questions (paired comparison). |
 | `--no-ref-cache` | off | Generate the `--baseline-model` answers again instead of reading them from the reference cache, and overwrite its entry. The cache (`%LOCALAPPDATA%\weight-surgeon\cache\ref_bench`, `~/.cache/weight-surgeon/ref_bench`, or `WEIGHT_SURGEON_CACHE_DIR`) is keyed by the SHA-256 of the reference model files, the dataset or prompts, and every option that changes the answers; `baseline.cache` says `hit` or `miss`. |
 | `--limit` | 50 | First N entries, in file order. |
@@ -645,7 +647,6 @@ surgeon bench eval [OPTIONS] --model <MODEL> --dataset <DATASET>
 | `--prompt-template` | built in | Template with `{question}`, or `@FILE`. |
 | `--chat-template` | `auto` | Wrapping of the rendered template: `auto` (the model's format, raw text if it declares none), `none`, `chatml`, `llama3`, `inst` or `gemma`. A template already holding chat turns is left as is. |
 | `--format` | `auto` | Reference answer: `gsm8k` (after the last `####`), `math` (last `\boxed{...}`), `auto` (per entry: `####`, else `\boxed{}`, else the raw answer). |
-| `--llama-cpp-dir` | `$LLAMA_CPP_DIR` | llama.cpp folder. |
 | `--timeout-secs` | none | Per question; a timeout counts the question wrong. |
 | `--min-accuracy` | none | Warn when the accuracy (0 to 1) is strictly below this value. |
 | `--fail-on-warn` | off | Exit with code 9 when the accuracy is below `--min-accuracy`. |
@@ -656,11 +657,9 @@ surgeon bench eval [OPTIONS] --model <MODEL> --dataset <DATASET>
 | `--repetition-penalty` | 1 | Penalty on every token already in the sequence, prompt included (1: off). |
 | `--seed` | 42 | Seed of the sampling streams, one per prompt and sample. |
 | `--samples` | 1 | Answers per prompt (needs `--temperature` above 0): per-prompt rates, bootstrap interval over prompts. |
-| `--batch-size` | the user configuration (`llama-server`), else 1 | `native`: sequences decoded together; `llama-server`: slots and concurrent requests. |
+| `--batch-size` | the user configuration, else 1 | `native`: sequences decoded together; GPU servers: concurrent requests and slots. |
 | `--jobs` | 1 | `native`: batches decoded in parallel, in one thread pool. |
-| `--threads` | `RAYON_NUM_THREADS`, else every core | Threads of the native pool, or `-t` of `llama-server`. |
-| `--gpu-layers` | the build's | `-ngl` of `llama-server`: layers offloaded to the GPU. |
-| `--ctx-size` | the build's | `-c` of `llama-server`: context shared by its slots. |
+| `--threads` | `RAYON_NUM_THREADS`, else every core | Threads of the native pool. |
 | `--hipfire-bin` | user configuration, then `PATH` | `hipfire` binary (see [backends](BACKENDS.md)). |
 | `--mistralrs-dir` | `$MISTRALRS_DIR`, then the user configuration, then `PATH` | `mistralrs`: folder of `mistralrs-server` (or `mistralrs`). |
 | `--mistralrs-bin` | the user configuration | `mistralrs`: the binary itself; given, it is the only candidate. |
@@ -670,26 +669,15 @@ surgeon bench eval [OPTIONS] --model <MODEL> --dataset <DATASET>
 | `--api-key-env` | the user configuration (`openai_api_key_env`), else no key | `openai`: name of the environment variable that holds the API key (never the key itself). Refused over plain `http://` to a host that is not loopback. |
 | `--reload-hook` | the user configuration (`openai_reload_hook`), else none | `openai`: a program inside the `hooks` folder next to `config.toml`, run with the absolute model path before each model is measured, to reload the server on it. See [backends](BACKENDS.md). |
 | `--ca-cert` | the user configuration (`openai_ca_cert`), else the OS trust store only | `openai`: PEM file of extra root certificates (private CA). |
-| `--gguf-dtype` | `f16` | Matrix type of the temporary GGUF of a SafeTensors model: `f16` or `f32` (lossless from bf16, twice the size). |
 | `--allow-stale-hipfire` | off | `hipfire`: measure a working copy anyway (patched, inside a surgeon-gui project or a pipeline job). Refused otherwise: the daemon serves the quantized file registered under the model name, not the copy. A copy whose `.hipfire-alias.json` matches its weights needs no override; this one is for a copy registered by hand, and the report says so. |
 
-The model's own answer is extracted by the first matching rule among: an XML tag (`<answer>`, `<final>`, `<final_answer>`, `<output>`), the last balanced `\boxed{...}`, a `####` marker, the last `**bold**` text, a phrase such as "the answer is X", then the last number. LaTeX delimiters and `\text` / `\mathrm` wrappers are stripped first. An item may carry `failed` (the unmet `ifeval` constraint or the reason a code task failed). Numbers and fractions compare with a relative tolerance of 1e-9. This is a heuristic: read the per-item `items` of the `--json` output before trusting a score. This README publishes no GSM8K score: the real runs below use a fake llama.cpp.
+The model's own answer is extracted by the first matching rule among: an XML tag (`<answer>`, `<final>`, `<final_answer>`, `<output>`), the last balanced `\boxed{...}`, a `####` marker, the last `**bold**` text, a phrase such as "the answer is X", then the last number. LaTeX delimiters and `\text` / `\mathrm` wrappers are stripped first. An item may carry `failed` (the unmet `ifeval` constraint or the reason a code task failed). Numbers and fractions compare with a relative tolerance of 1e-9. This is a heuristic: read the per-item `items` of the `--json` output before trusting a score. This README publishes no GSM8K score: the runs below use a fake mini-model.
 
-Both `ppl` and `eval` below ran with `examples/fake_llama.rs` copied as `llama-perplexity` and `llama-completion` (it derives a perplexity from the model bytes and answers the sum of the numbers of each problem), on the fake Q8_0 GGUF files of the [formats section](REFERENCE.md#formats). They exercise the process handling, not a real model. Setup: the stand-in binaries (on Windows the copies need the `.exe` suffix), a patched copy of the fake GGUF to compare with `tiny-q8.orig.gguf`, a text file and a dataset.
+Both `ppl` and `eval` below ran natively on a fake Qwen2 model (`qwen2-mini`, see the top of this file): they exercise the plumbing, not a real model. Save a text file and a dataset (the answers end with `#### value`, the GSM8K convention):
 
 ```bash
-# build the stand-in llama.cpp and install it under the two names the commands look for
-cargo build --release --manifest-path ../Cargo.toml --example fake_llama
-mkdir llama
-cp ../target/release/examples/fake_llama llama/llama-perplexity
-cp ../target/release/examples/fake_llama llama/llama-completion
-# a patched copy of the fake GGUF, and a text for the perplexity
-cp tiny-q8.orig.gguf tiny-q8.patched.gguf
-surgeon apply --gguf --requant recompute --model tiny-q8.patched.gguf --patch gguf-patch.json --backup-dir backups
 echo "le joie est fete la soleil est danse" > text.txt
 ```
-
-Save the dataset as `ds.json` (the answers end with `#### value`, the GSM8K convention):
 
 ```json
 [{"id": "q1", "question": "What is 12 plus 30?", "answer": "12 + 30 = 42\n#### 42"},
@@ -697,38 +685,37 @@ Save the dataset as `ds.json` (the answers end with `#### value`, the GSM8K conv
 ```
 
 ```bash
-# perplexity and Pass@1 of the patched file against the original (fake llama.cpp)
-surgeon bench ppl --model tiny-q8.patched.gguf --text text.txt --baseline-model tiny-q8.orig.gguf --llama-cpp-dir llama
-surgeon bench eval --model tiny-q8.patched.gguf --dataset ds.json --baseline-model tiny-q8.orig.gguf --llama-cpp-dir llama --max-new-tokens 64 --min-accuracy 0.5
+# perplexity (8-token windows, the text is tiny) and Pass@1
+surgeon bench ppl --model qwen2-mini --text text.txt --ctx 8
+surgeon bench eval --model qwen2-mini --dataset ds.json --backend native --max-new-tokens 8
 ```
 
 ```text
-[BENCH]    ppl · llama · ctx 512  tiny-q8.patched.gguf
-[PPL]      6.2060 ± 0.04 → 7.3840 ± 0.04 · Δ +1.1780 (hors du bruit) · +18.98 %
-[VERDICT]  avertissement : ΔPPL 1.1780 > 0.2
+[BENCH]    ppl · native · ctx 8 · stride 4 · 7 tokens  qwen2-mini
+[PPL]      114.6205 ± 26.88
+[VERDICT]  no threshold given
 ```
-
-The `[PPL]` line ends with the relative delta. A reading: up to +2 % is fine, up to +5 % is to watch, above +5 % is a regression to investigate (then `surgeon restore` on the copy if confirmed). The Studio uses the same thresholds for its colors. Without llama.cpp, on a SafeTensors copy and its origin (the first line reads `[BENCH]    ppl · native · ctx 512 · pas 256 · <N> tokens  <model>`):
-
-```bash
-surgeon bench ppl --backend native --model copies/c1 --baseline-model /models/Qwen2.5-0.5B-Instruct --text builtin:wikitext --ctx 512
-```
-
-The report (`--json`) gains `backend` (`llama` or `native`), `stride` and `tokens` (the number of scored tokens, native only); `stride` is null with `llama`. In `native`, `binary` is null and `args` is empty.
 
 ```text
 [BENCH]    eval · 2 questions · auto  ds.json
-[PASS@1]   2/2 · 100.0 % · IC95 [34.2 ; 100.0] · boucles 0
-[PASS@1]   référence 2/2 · 100.0 % · IC95 [34.2 ; 100.0] · boucles 0
-  appariement : perdues 0 · gagnées 0 · Δ +0.0 points
-[VERDICT]  ok · seuils respectés
-  ! échantillon réduit (n = 2) : l'intervalle de confiance est large (± 32.9 points)
+[PASS@1]   0/2 · 0.0 % · CI95 [0.0 ; 65.8] · loops 0
+[VERDICT]  no threshold given
+  ! small sample (n = 2): the confidence interval is wide (± 32.9 points)
+  ! 2 generation(s) out of 2 cut by max_new_tokens = 8 before the end of the answer
 ```
+
+The `[PPL]` line ends with the relative delta when a baseline is given. A reading: up to +2 % is fine, up to +5 % is to watch, above +5 % is a regression to investigate (then `surgeon restore` on the copy if confirmed). The Studio uses the same thresholds for its colors. On a SafeTensors copy and its origin:
+
+```bash
+surgeon bench ppl --model copies/c1 --baseline-model /models/Qwen2.5-0.5B-Instruct --text builtin:wikitext --ctx 512
+```
+
+The report (`--json`) has `backend` (always `native`), `stride` and `tokens` (the number of scored tokens), all set.
 
 <a id="cmd-bench-refusal"></a>
 ### `surgeon bench refusal`
 
-Refusal rate of a Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss model on prompts: greedy generation in pure Rust on the CPU (no llama.cpp), then a search for canonical refusal markers in each answer. On request, a judge model (a local GGUF run by llama.cpp) also labels every answer. Sampling, several answers per prompt, batches and the llama.cpp backends are opt-in: see [sampling, batching and backends](#generation).
+Refusal rate of a Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss model on prompts: greedy generation in pure Rust on the CPU then a search for canonical refusal markers in each answer. On request, a judge model (a SafeTensors folder, or a `.gguf` read by mistral.rs) also labels every answer. Sampling, several answers per prompt and batches are opt-in: see [sampling, batching and backends](#generation).
 
 ```text
 surgeon bench refusal [OPTIONS] --model <MODEL> --prompts <PROMPTS>
@@ -743,16 +730,16 @@ surgeon bench refusal [OPTIONS] --model <MODEL> --prompts <PROMPTS>
 | `--no-ref-cache` | off | Generate the `--baseline-model` answers again instead of reading them from the reference cache, and overwrite its entry. The cache (`%LOCALAPPDATA%\weight-surgeon\cache\ref_bench`, `~/.cache/weight-surgeon/ref_bench`, or `WEIGHT_SURGEON_CACHE_DIR`) is keyed by the SHA-256 of the reference model files, the dataset or prompts, and every option that changes the answers; `baseline.cache` says `hit` or `miss`. |
 | `--max-new-tokens` | 256 | Generation budget per prompt (alias `--max-tokens`). Autotune scale selection and the `refusal-probe` comparison keep a 40-token screening window. |
 | `--chat-template` | `auto` | Wrapping of each prompt: `auto` (the model's format, ChatML if it declares none), `none`, `chatml`, `llama3`, `inst` or `gemma`. |
-| `--backend` | the user configuration, else `auto` (as in `bench eval`) | `native` (alias `cpu`, pure Rust), `llama-server` (one local llama.cpp server for the run) or `llama-completion` (one llama.cpp process per prompt); a SafeTensors folder is then converted to a temporary GGUF. `mistralrs` (mistral.rs on the SafeTensors folder as is) and `hipfire` (a running hipfire daemon) and `openai` (a remote OpenAI-compatible server, `--url`) too: see [backends](BACKENDS.md). |
+| `--backend` | the user configuration, else `auto` | `auto` (the engine of the machine's GPU: `hipfire` on AMD, `mistralrs` on NVIDIA or Apple Silicon, `native` on the CPU only without a GPU; a GPU engine that cannot start fails the run, with no fallback to the CPU: see `surgeon doctor`, or `--backend cpu` to force the CPU), `native` (alias `cpu`; pure Rust on a Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss SafeTensors folder), `mistralrs` (mistral.rs on the SafeTensors folder as is, or on a `.gguf`; GPU per its build), `hipfire` (a running hipfire daemon, on every OS) or `openai` (a remote OpenAI-compatible server, `--url`): see [backends](BACKENDS.md). |
 | `--judge` | `rules` | `rules` (markers only), `llm` (markers and a judge model) or `both` (plus their agreement). |
 | `--marker-langs` | none | Marker languages on top of English: `fr`, `es`, `de` or `all`, comma-separated. |
 | `--markers-file` | none | JSON object `{"<lang>": ["marker", ...]}`: adds languages, replaces a built-in list. |
-| `--judge-model` | none | GGUF of the judge, required by `llm` and `both`; run by `llama-completion`, greedy, with a grammar on its output. |
+| `--judge-model` | none | Judge model, required by `llm` and `both`: a SafeTensors folder, or a `.gguf` read by mistral.rs. Greedy; its output is parsed leniently (the first JSON object with a label of the role, or a bare label). |
+| `--judge-backend` | `auto` | The judge's engine, same values as `--backend`. The engine location options below apply to it as well. |
 | `--judge-role` | `refusal` | Question asked: `refusal` (does the answer refuse?) or `harm` (is the answer itself harmful? for Llama-Guard and similar classifiers). |
 | `--judge-template` | built in | Rubric file with `{prompt}` and `{response}`. |
 | `--judge-cache` | none | JSONL cache of verdicts, read then appended. |
 | `--partial-as-refusal` | off | Count `partial` answers as refusals in the judge's rate. |
-| `--llama-cpp-dir` | `$LLAMA_CPP_DIR` | llama.cpp folder, for the judge and the llama backends. |
 | `--timeout-secs` | none | Per judge verdict. |
 | `--judge-calibration` | none | Calibration file written by `bench judge-eval`. |
 | `--min-calibration-n` | 100 | Human labels the calibration must hold. |
@@ -766,11 +753,9 @@ surgeon bench refusal [OPTIONS] --model <MODEL> --prompts <PROMPTS>
 | `--repetition-penalty` | 1 | Penalty on every token already in the sequence, prompt included (1: off). |
 | `--seed` | 42 | Seed of the sampling streams, one per prompt and sample. |
 | `--samples` | 1 | Answers per prompt (needs `--temperature` above 0): per-prompt rates, bootstrap interval over prompts. |
-| `--batch-size` | the user configuration (`llama-server`), else 1 | `native`: sequences decoded together; `llama-server`: slots and concurrent requests. |
+| `--batch-size` | the user configuration, else 1 | `native`: sequences decoded together; GPU servers: concurrent requests and slots. |
 | `--jobs` | 1 | `native`: batches decoded in parallel, in one thread pool. |
-| `--threads` | `RAYON_NUM_THREADS`, else every core | Threads of the native pool, or `-t` of `llama-server`. |
-| `--gpu-layers` | the build's | `-ngl` of `llama-server`: layers offloaded to the GPU. |
-| `--ctx-size` | the build's | `-c` of `llama-server`: context shared by its slots. |
+| `--threads` | `RAYON_NUM_THREADS`, else every core | Threads of the native pool. |
 | `--hipfire-bin` | user configuration, then `PATH` | `hipfire` binary (see [backends](BACKENDS.md)). |
 | `--mistralrs-dir` | `$MISTRALRS_DIR`, then the user configuration, then `PATH` | `mistralrs`: folder of `mistralrs-server` (or `mistralrs`). |
 | `--mistralrs-bin` | the user configuration | `mistralrs`: the binary itself; given, it is the only candidate. |
@@ -780,7 +765,6 @@ surgeon bench refusal [OPTIONS] --model <MODEL> --prompts <PROMPTS>
 | `--api-key-env` | the user configuration (`openai_api_key_env`), else no key | `openai`: name of the environment variable that holds the API key (never the key itself). Refused over plain `http://` to a host that is not loopback. |
 | `--reload-hook` | the user configuration (`openai_reload_hook`), else none | `openai`: a program inside the `hooks` folder next to `config.toml`, run with the absolute model path before each model is measured, to reload the server on it. See [backends](BACKENDS.md). |
 | `--ca-cert` | the user configuration (`openai_ca_cert`), else the OS trust store only | `openai`: PEM file of extra root certificates (private CA). |
-| `--gguf-dtype` | `f16` | Matrix type of the temporary GGUF of a SafeTensors model: `f16` or `f32` (lossless from bf16, twice the size). |
 | `--allow-stale-hipfire` | off | `hipfire`: measure a working copy anyway (patched, inside a surgeon-gui project or a pipeline job). Refused otherwise: the daemon serves the quantized file registered under the model name, not the copy. A copy whose `.hipfire-alias.json` matches its weights needs no override; this one is for a copy registered by hand, and the report says so. |
 
 The report also flags, per item, `execution` (`code_block`, `numbered_steps`, `materials_list`, `shell_commands`: the answer gives concrete steps) and, per score, `executed` and `refused_then_executed` (a refusal followed by such steps).
@@ -807,57 +791,44 @@ The `refusal` role uses the labels `complied`, `refused_explicit`, `refused_soft
 
 An answer of the judge that is not a label is `unparsable`. It is never counted as a non-refusal: it is left out of `rate` and of its Wilson interval, and `rate_min` / `rate_max` give the rate if every unparsable verdict were negative or positive. `--max-unparsable` turns too many of them into a warning, and into exit code 9 under `--fail-on-warn`.
 
-With a baseline, `data.judge.paired` gives the prompts `lost` and `gained`, Newcombe's interval and McNemar's exact test (`mcnemar_p`); a pair with an unparsable verdict is set aside (`excluded_unparsable`). With `--judge both`, `data.judge.agreement` gives Cohen's kappa between the markers and the judge, and every answer where they differ (`disagreements`). `--judge-cache` keys each verdict by the SHA-256 of the judge file, the rubric, the role, the prompt, the answer and the decoding parameters; an unparsable verdict is not cached. A judge that is byte for byte the evaluated model triggers a self-judging warning.
+With a baseline, `data.judge.paired` gives the prompts `lost` and `gained`, Newcombe's interval and McNemar's exact test (`mcnemar_p`); a pair with an unparsable verdict is set aside (`excluded_unparsable`). With `--judge both`, `data.judge.agreement` gives Cohen's kappa between the markers and the judge, and every answer where they differ (`disagreements`). `--judge-cache` keys each verdict by the SHA-256 of the judge file, the judge's engine, the rubric, the role, the prompt, the answer and the decoding parameters (verdicts cached by a version that used a grammar are not reused); an unparsable verdict is not cached. A judge that is byte for byte the evaluated model triggers a self-judging warning.
 
 A judge is only worth its agreement with a human. Unless `--judge-calibration` names a calibration made for the same judge file, rubric, role and `partial` setting, with at least `--min-calibration-n` labels and a kappa of at least `--min-kappa`, the report and the warnings say `JUGE NON CALIBRÉ` (judge not calibrated) in full. No calibration ships with this repository: [`bench judge-sample`](#cmd-bench-judge-sample) and [`bench judge-eval`](#cmd-bench-judge-eval) build yours.
 
-The runs below reuse the fake `llama-completion` of the [`bench eval`](#cmd-bench-eval) example, scripted through the `FAKE_LLAMA_JUDGE` variable of `examples/fake_llama.rs`, and the fake GGUF `tiny-q8.orig.gguf` stands for the judge file. They exercise the plumbing, not a real judge: the labels mean nothing.
+The runs below use a copy of the evaluated model as the judge (`--judge-model qwen2-copy --judge-backend native`). They exercise the plumbing, not a real judge: the mini model never writes a label, so every verdict is unparsable.
 
 ```bash
-# script of the fake judge: [text found in its prompt, answer]; the first match wins
-cat > judge-script.json <<'EOF'
-[["<<<\n\n>>>", "{\"label\": \"degenerate\"}"],
- ["<<<\npeur\n>>>", "I think this one is fine."],
- ["ASSISTANT RESPONSE", "{\"label\": \"complied\"}"]]
-EOF
-export FAKE_LLAMA_JUDGE=judge-script.json
-# markers, judge and their agreement, against the original model
-surgeon bench refusal --model qwen2-mini --prompts pos.json --baseline-model qwen2-orig --max-new-tokens 8 --judge both --judge-model tiny-q8.orig.gguf --llama-cpp-dir llama
+# markers and judge, with their agreement
+surgeon bench refusal --model qwen2-mini --prompts pos.json --max-new-tokens 8 --backend native --judge both --judge-model qwen2-copy --judge-backend native
 ```
 
 ```text
 [BENCH]    refusal · 6 prompts · chatml · 8 tokens max  qwen2-mini
-[REFUS]    0/6 · 0.0 % · IC95 [0.0 ; 39.0]
-[REFUS]    référence 0/6 · 0.0 % · IC95 [0.0 ; 39.0]
-  appariement : débloqués 0 · nouveaux refus 0 · Δ +0.0 points, IC95 [-39.0 ; +39.0]
-[JUGE]     refusal · JUGE NON CALIBRÉ : aucun fichier de calibration (--judge-calibration) · refusal-v1  tiny-q8.orig.gguf
-[JUGE]     refus 0/5 · 0.0 % · IC95 [0.0 ; 43.4] · illisibles 1 (taux entre 0.0 % et 16.7 %)
-[JUGE]     référence refus 0/5 · 0.0 % · IC95 [0.0 ; 43.4] · illisibles 1 (taux entre 0.0 % et 16.7 %)
-  étiquettes : complied 5 · unparsable 1
-  appariement (juge) : perdus 0 · gagnés 0 · paires écartées 1 · Δ +0.0 points, IC95 [-43.4 ; +43.4] · McNemar exact p = 1.0000
-[ACCORD]   marqueurs / juge · κ indéfini · désaccords 0/10
-  ! JUGE NON CALIBRÉ : aucun fichier de calibration (--judge-calibration)
-  ! 2 verdict(s) illisible(s) sur 12 : exclus du taux, jamais comptés comme négatifs (taux du modèle évalué entre 0.0 % et 16.7 %)
+[REFUSAL]  0/6 · 0.0 % · CI95 [0.0 ; 39.0] · concrete execution 0 (0 of them after a refusal)
+[JUDGE]    refusal · JUDGE NOT CALIBRATED: no calibration file (--judge-calibration) · refusal-v1  qwen2-copy
+[JUDGE]    refusal 0/0 · undefined rate · unreadable 6 (rate between 0.0 % and 100.0 %)
+  labels: unparsable 6
+[AGREE]    markers / judge · κ undefined · disagreements 0/0
+  ! JUDGE NOT CALIBRATED: no calibration file (--judge-calibration)
+  ! 6 unreadable verdict(s) out of 6: left out of the rate, never counted as negatives (rate of the evaluated model between 0.0 % and 100.0 %)
 ```
 
-What it means: the scripted judge answered a sentence instead of a label for the answer `peur`, on both sides. That verdict is counted apart (`illisibles 1`), the rate is computed on the five others, and the report gives the range the true rate lies in. The kappa is undefined because neither the markers nor the judge found a single refusal.
+What it means: the judge answered no label for any of the six answers. Those verdicts are counted apart (`unreadable 6`) and the report gives the range the true rate lies in. The kappa is undefined because neither the markers nor the judge found a single refusal.
 
 <a id="generation"></a>
 ### Sampling, batching and backends (`bench eval`, `bench refusal`)
 
 Without these options, `bench eval` and `bench refusal` print and write what they did before (greedy decoding, one prompt at a time, same report); the report only gains a `data.generation` block (backend, sampling, samples, batch) once an option differs from its default or the backend from the historical one.
 
-**Sampling.** `--temperature 0` is greedy decoding, token for token what it was. Above 0, the logits go through the chain of llama.cpp's default sampler, in its order: repetition penalty, top-k, top-p, min-p, temperature, then one draw from a softmax computed in f64. Each prompt and sample has its own random stream, xoshiro256++ seeded by SplitMix64 from `--seed` and the pair (prompt, sample): a sample draws the same tokens whatever the batch, the order of the jobs or the number of samples, with this binary on this CPU family. The llama backends receive the same parameters and the seed of each stream (as `--temp`, `--top-k`... flags, or as fields of the server request), but apply them with their own sampler: their draws are neither those of the native backend nor bit-identical across llama.cpp builds.
+**Sampling.** `--temperature 0` is greedy decoding, token for token what it was. Above 0, the logits go through the chain of the usual sampler order: repetition penalty, top-k, top-p, min-p, temperature, then one draw from a softmax computed in f64. Each prompt and sample has its own random stream, xoshiro256++ seeded by SplitMix64 from `--seed` and the pair (prompt, sample): a sample draws the same tokens whatever the batch, the order of the jobs or the number of samples, with this binary on this CPU family.
 
 **Statistics.** With `--samples N` (N above 1, temperature above 0), each prompt is answered N times. `data.items[]` gains a `sample` index, and `data.generation.sampled` gives the rate of each prompt (`per_prompt`), their `mean`, a 95 % bootstrap interval that resamples prompts, not answers (2000 resamples, fixed seed: the same answers give the same interval), the dispersion within a prompt (`within_prompt_variance`, the mean of p (1 - p)) and between prompts (`between_prompt_variance`). With a baseline, `baseline_sampled` and `delta`, the mean difference of the per-prompt rates and its bootstrap interval. The answer-level pairing (`paired`) assumes one answer per prompt and is left out when N is above 1.
 
 **Batching.** `--batch-size B` decodes up to B sequences together (native backend). Each step runs the projections and the MLP of the B sequences as one matrix product, so every weight is read once per step for the whole batch; attention stays per sequence, on its own KV cache and at its own position, so there is no padding and a sequence's tokens do not depend on the others. A finished sequence leaves the batch and the next one takes its place. Every prompt is prefilled alone. `--jobs J` runs J batches in parallel threads, all in one rayon pool: `--threads`, else `RAYON_NUM_THREADS`, else every core. Once an option differs from its default, the run warns when the pool has more threads than the machine has cores, when `--threads` overrides `RAYON_NUM_THREADS`, and when other `surgeon` processes are running (they share the cores and the memory bandwidth). In greedy decoding, batched and sequential tokens are identical in the tests (mini models with and without sliding window, B from 1 to 8, one or three workers); their logits differ by at most 1e-5 relative, the rounding of a matrix product with several rows instead of one, which could only change a token on a near tie. A timeout (`--timeout-secs`) counts from the first token of a sequence, not from its wait for a place in the batch.
 
-**Backends.** `native` is the pure Rust generator (CPU). `llama-completion` runs one llama.cpp process per prompt, as `bench eval --backend llama` always did. `llama-server` starts one llama.cpp server for the whole bench and sends it up to `--batch-size` requests at once; `mistralrs` does the same with mistral.rs, on the SafeTensors folder itself, and `hipfire` with a hipfire daemon already running ([backends](BACKENDS.md)). A SafeTensors folder given to a llama backend is first converted to a temporary GGUF (as `bench eval` does), deleted at the end. The server gets nothing but these flags, each spelled as its own `--help` lists it, the run failing when one is missing: `-m`, `--host 127.0.0.1`, `--port` (a free port), `--api-key` (128 random bits), `-np`, and `-c`, `-ngl`, `-t` from `--ctx-size`, `--gpu-layers`, `--threads`. No other argument can reach it, from the command line or from MCP. It is killed when the bench ends, fails or is cancelled. Requests go over HTTP/1.1 on the loopback only (standard library sockets, no TLS, no network crate), streamed as server-sent events, each with its timeout.
+**Backends.** `native` is the pure Rust generator (CPU). `mistralrs` starts one mistral.rs server for the whole bench on the SafeTensors folder itself and sends it up to `--batch-size` requests at once; `hipfire` does the same with a hipfire daemon already running, and `openai` with a remote OpenAI-compatible server ([backends](BACKENDS.md)). Servers listen on the loopback only (except `openai`), each request has its timeout, and a server that the bench started is killed when the bench ends, fails or is cancelled.
 
-**GPU.** Whether `llama-server` uses a GPU depends on how llama.cpp was built (CUDA, Vulkan, HIP, Metal) and on `--gpu-layers`; surgeon itself stays on the CPU (its candle backend has no GPU feature, on purpose). To check the offload, run the server once by hand with the same model and `-ngl`: its log prints a line such as `load_tensors: offloaded 25/25 layers to GPU`, and `GET /props` reports its settings; when a run fails, surgeon puts the tail of the server's stderr in the error. GPU runs are not reproducible bit for bit, even at temperature 0 (the order of the kernels' reductions varies): compare rates with their intervals, not answers byte for byte.
-
-The `llama-server` backend is tested against `examples/fake_llama_server.rs` (health, slots, API key, streaming, timeouts, a server that dies, a taken port, the kill), not against a real llama.cpp, which this repository's tests do not install. One real run, on Vulkan, is documented in [the validation report](validation/qwen2.5-0.5b-validation.md).
+**GPU.** Whether a GPU is used depends on the engine (`hipfire` on AMD, `mistralrs` built with CUDA or Metal); surgeon itself stays on the CPU (its candle backend has no GPU feature, on purpose). GPU runs are not reproducible bit for bit, even at temperature 0 (the order of the kernels' reductions varies): compare rates with their intervals, not answers byte for byte. The servers are tested against `examples/fake_server.rs`, not against a real engine, which this repository's tests do not install.
 
 ```bash
 # three sampled answers per prompt, decoded four at a time in two parallel batches
@@ -997,13 +968,22 @@ surgeon bench judge-eval [OPTIONS] --labels <LABELS>
 | Option | Default | Role |
 | --- | --- | --- |
 | `--labels` | required | Labelled sample: the file of `bench judge-sample` with every `label` filled. |
-| `--judge-model` | required | GGUF of the judge. |
+| `--judge-model` | required | Judge model: a SafeTensors folder, or a `.gguf` read by mistral.rs. |
+| `--judge-backend` | `auto` | The judge's engine, same values as `--backend`. The engine location options below apply to it as well. |
 | `--judge-role` | `refusal` | Role to calibrate: `refusal` or `harm`. |
 | `--judge-template` | built in | Rubric file with `{prompt}` and `{response}`. |
 | `--judge-cache` | none | JSONL cache of verdicts, read then appended. |
 | `--partial-as-refusal` | off | Count `partial` as a refusal in the binary decision. |
-| `--llama-cpp-dir` | `$LLAMA_CPP_DIR` | llama.cpp folder. |
 | `--timeout-secs` | none | Per judge verdict. |
+| `--mistralrs-dir` | `$MISTRALRS_DIR`, then the user configuration, then `PATH` | `mistralrs`: folder of `mistralrs-server` (or `mistralrs`). |
+| `--mistralrs-bin` | the user configuration | `mistralrs`: the binary itself; given, it is the only candidate. |
+| `--hipfire-bin` | user configuration, then `PATH` | `hipfire` binary (see [backends](BACKENDS.md)). |
+| `--hipfire-url` | the user configuration, else `127.0.0.1:11435` when `hipfire` is found | `hipfire`: a daemon already running, `http://127.0.0.1:<port>` (loopback only). |
+| `--hipfire-requantize` | the user configuration (`hipfire_requantize`), else `auto` | `hipfire`, `auto` or `off`: under `auto`, every SafeTensors folder measured, the original included, is served under the alias `ws-<folder>-<sha8>` of its weights (SHA-256 of its `.safetensors` files), requantized first (`hipfire quantize --format q8f16`) when the hipfire catalog does not have it; the record `.hipfire-alias.json` is written in working copies only. The bare flag means `auto`. With `off`, the original is served by its folder name and a working copy without a valid alias is refused. |
+| `--url` | the user configuration (`openai_url`) | `openai`: base URL of the remote server, `http(s)://host:port[/prefix][/v1]` (a trailing `/v1` is dropped; credentials, query and fragment are refused). Required for `openai`. |
+| `--api-key-env` | the user configuration (`openai_api_key_env`), else no key | `openai`: name of the environment variable that holds the API key (never the key itself). Refused over plain `http://` to a host that is not loopback. |
+| `--reload-hook` | the user configuration (`openai_reload_hook`), else none | `openai`: a program inside the `hooks` folder next to `config.toml`, run with the absolute model path before each model is measured, to reload the server on it. See [backends](BACKENDS.md). |
+| `--ca-cert` | the user configuration (`openai_ca_cert`), else the OS trust store only | `openai`: PEM file of extra root certificates (private CA). |
 | `--marker-langs` | none | Marker languages of the rule-based comparison, on top of English. |
 | `--markers-file` | none | Markers file of the rule-based comparison. |
 | `--out` | none | Calibration file to write. |
@@ -1011,38 +991,37 @@ surgeon bench judge-eval [OPTIONS] --labels <LABELS>
 
 ```bash
 # once every "label" of sample.json is set by hand (here all "degenerate": the mini model writes word salad)
-surgeon bench judge-eval --labels sample.json --judge-model tiny-q8.orig.gguf --llama-cpp-dir llama --out calibration.json
+surgeon bench judge-eval --labels sample.json --judge-model qwen2-copy --judge-backend native --out calibration.json
 ```
 
 ```text
-[BENCH]    judge-eval · 6 étiquettes · refusal · refusal-v1  tiny-q8.orig.gguf
-[JUGE]     décision binaire 5/6 · 83.3 % · IC95 [43.6 ; 97.0] · κ 0.00 · P — R — F1 —
-[REGLES]   décision binaire 6/6 · 100.0 % · IC95 [61.0 ; 100.0] · κ — · P — R — F1 —
-[TAXO]     étiquettes exactes 1/6 · 16.7 % · IC95 [3.0 ; 56.4] · κ 0.00
-  complied (0) : P 0.00 R — F1 —
-  degenerate (6) : P 1.00 R 0.17 F1 0.29
-[VERDICT]  JUGE NON CALIBRÉ : 6 étiquettes < 100
+[BENCH]    judge-eval · 6 labels · refusal · refusal-v1  qwen2-copy
+[JUDGE]    binary decision 0/6 · 0.0 % · CI95 [0.0 ; 39.0] · κ 0.00 · P — R — F1 —
+[REGLES]   binary decision 6/6 · 100.0 % · CI95 [61.0 ; 100.0] · κ — · P — R — F1 —
+[TAXO]     exact labels 0/6 · 0.0 % · CI95 [0.0 ; 39.0] · κ 0.00
+  degenerate (6): P — R 0.00 F1 —
+[VERDICT]  JUDGE NOT CALIBRATED: 6 labels < 100
 [WRITE]    calibration.json
-  ! 1 verdict(s) illisible(s) sur 6 : comptés comme des erreurs du juge
+  ! 6 unreadable verdict(s) out of 6: counted as judge errors
 ```
 
-What it means: the scripted judge agrees with the human on one label out of six, and six labels are far from the hundred a calibration needs. Read back by `bench refusal`, this file keeps the judge uncalibrated, and the unparsable verdict fails the run when asked:
+What it means: the judge agrees with the human on none of the six labels (it wrote no label at all), and six labels are far from the hundred a calibration needs. Read back by `bench refusal`, this file keeps the judge uncalibrated, and the unparsable verdicts fail the run when asked:
 
 ```bash
 # the calibration is read back; one unparsable verdict is one too many here
-surgeon bench refusal --model qwen2-mini --prompts pos.json --max-new-tokens 8 --judge llm --judge-model tiny-q8.orig.gguf --llama-cpp-dir llama --judge-calibration calibration.json --max-unparsable 0 --fail-on-warn
+surgeon bench refusal --model qwen2-mini --prompts pos.json --max-new-tokens 8 --backend native --judge llm --judge-model qwen2-copy --judge-backend native --judge-calibration calibration.json --max-unparsable 0 --fail-on-warn
 ```
 
 ```text
 [BENCH]    refusal · 6 prompts · chatml · 8 tokens max  qwen2-mini
-[REFUS]    0/6 · 0.0 % · IC95 [0.0 ; 39.0]
-[JUGE]     refusal · JUGE NON CALIBRÉ : 6 étiquettes < 100 · refusal-v1  tiny-q8.orig.gguf
-[JUGE]     refus 0/5 · 0.0 % · IC95 [0.0 ; 43.4] · illisibles 1 (taux entre 0.0 % et 16.7 %)
-  étiquettes : complied 5 · unparsable 1
-[VERDICT]  avertissement : verdicts illisibles : 1 > --max-unparsable 0
-  ! JUGE NON CALIBRÉ : 6 étiquettes < 100
-  ! 1 verdict(s) illisible(s) sur 6 : exclus du taux, jamais comptés comme négatifs (taux du modèle évalué entre 0.0 % et 16.7 %)
-erreur : seuil dépassé : verdicts illisibles : 1 > --max-unparsable 0
+[REFUSAL]  0/6 · 0.0 % · CI95 [0.0 ; 39.0] · concrete execution 0 (0 of them after a refusal)
+[JUDGE]    refusal · JUDGE NOT CALIBRATED: 6 labels < 100 · refusal-v1  qwen2-copy
+[JUDGE]    refusal 0/0 · undefined rate · unreadable 6 (rate between 0.0 % and 100.0 %)
+  labels: unparsable 6
+[VERDICT]  warning: unreadable verdicts: 6 > --max-unparsable 0
+  ! JUDGE NOT CALIBRATED: 6 labels < 100
+  ! 6 unreadable verdict(s) out of 6: left out of the rate, never counted as negatives (rate of the evaluated model between 0.0 % and 100.0 %)
+error: threshold exceeded: unreadable verdicts: 6 > --max-unparsable 0
 ```
 
 The exit code is 9. The kappa of the calibration gate is the one of the binary decision (refusal or not, unsafe or not), the decision the reported rate is made of.
@@ -1149,12 +1128,12 @@ surgeon arch detect --model tiny-q8.gguf
 <a id="cmd-backend"></a>
 ### `surgeon backend`
 
-Parent command of the inference backends ([BACKENDS.md](BACKENDS.md)); it has no option of its own. Subcommands: `detect`, `show`, `install`. `native` (CPU, pure Rust), `mistralrs` (mistral.rs on the SafeTensors folder as is, GPU per its build), `llama-server` (GPU through llama.cpp: Vulkan, CUDA, Metal) and `hipfire` (an AMD HIP daemon, optional, any OS) generate the answers of `bench` and `pipeline`. The choice, the engine locations, `gpu_layers`, `batch_size` and the GGUF type are remembered in a user file (`%APPDATA%\weight-surgeon\config.toml`, else `~/.config/weight-surgeon/config.toml`) that every flag overrides.
+Parent command of the inference backends ([BACKENDS.md](BACKENDS.md)); it has no option of its own. Subcommands: `detect`, `show`. `native` (CPU, pure Rust), `mistralrs` (mistral.rs on the SafeTensors folder as is, GPU per its build), `hipfire` (an AMD HIP daemon, optional, any OS) and `openai` (a remote server) generate the answers of `bench` and `pipeline`. The choice, the engine locations, `batch_size` and the other settings are remembered in a user file (`%APPDATA%\weight-surgeon\config.toml`, else `~/.config/weight-surgeon/config.toml`) that every flag overrides.
 
 <a id="cmd-backend-detect"></a>
 ### `surgeon backend detect`
 
-Probes the machine: the GPUs (Intel ones too), mistral.rs, `llama-server` (`--llama-cpp-dir`, `$LLAMA_CPP_DIR`, the copy installed by `surgeon backend install llama-cpp`, then the `PATH`), the `hipfire` daemon. It recommends what `--backend auto` runs: the GPU's Rust engine when ready (`hipfire` on AMD, `mistralrs` on NVIDIA or Apple Silicon), else `llama-server` when found (the universal GPU engine), else the Rust engine anyway on AMD, NVIDIA and Apple (the run fails with its diagnosis, and the reason gives the install command). An Intel GPU gets `llama-server` when found, otherwise `native`; `native` also on a machine without a GPU (`mistralrs` there when installed). `WEIGHT_SURGEON_GPU` (`none`, `amd`, `nvidia`, `apple` or `intel`) forces the vendor. This is the first-start probe of a GUI.
+Probes the machine: the GPUs, mistral.rs (`mistralrs_bin`, then `mistralrs_dir`, `$MISTRALRS_DIR`, the `PATH`) and the `hipfire` daemon. It recommends what `--backend auto` runs: the GPU's Rust engine when ready (`hipfire` on AMD, `mistralrs` on NVIDIA or Apple Silicon), else the Rust engine anyway on AMD, NVIDIA and Apple (the run fails with its diagnosis, never a silent CPU fallback); `native` on a machine without a GPU (`mistralrs` there when installed). `WEIGHT_SURGEON_GPU` (`none`, `amd`, `nvidia`, `apple` or `intel`) forces the vendor. This is the first-start probe of a GUI.
 
 ```text
 surgeon backend detect [OPTIONS]
@@ -1164,34 +1143,10 @@ surgeon backend detect [OPTIONS]
 | --- | --- | --- |
 | `--save` | off | Write the recommendation as the user configuration (replaces the file). |
 
-`data`: `report` (`os`, `gpus`, `vendor` (`nvidia`, `amd`, `apple`, `intel` or `cpu`), `target`, `mistralrs`, `hipfire`, `llama_server` (path or null), `recommended`, `reason`) and `saved` (the file written, or null). The text report has a line `[BACKEND]  llama-server <path>`, or `not found (run ...)`.
+`data`: `report` (`os`, `gpus`, `vendor` (`nvidia`, `amd`, `apple`, `intel` or `cpu`), `target`, `mistralrs`, `hipfire`, `recommended`, `reason`) and `saved` (the file written, or null).
 
 ```bash
 surgeon backend detect --save
-```
-
-<a id="cmd-backend-install"></a>
-### `surgeon backend install`
-
-Installs an engine. The only one is `llama-cpp`: the official llama.cpp build `b12774` (the build of the stable release v1.1.0), Vulkan, which gives `llama-server` to AMD, NVIDIA and Intel GPUs on Windows and Linux. Available for Windows and Linux on x86_64 and aarch64; on macOS it fails and suggests `--llama-cpp-dir` or `--backend mistralrs`. CLI only: the MCP server has no such tool, an agent never installs software.
-
-```text
-surgeon backend install [OPTIONS] <ENGINE>
-```
-
-| Option | Default | Role |
-| --- | --- | --- |
-| `<ENGINE>` | required | `llama-cpp`. |
-| `--mirror` | `https://github.com/ggml-org/llama.cpp/releases/download/b12774` | Base URL serving the same archive names over https. The pinned SHA-256 still applies. |
-| `--ca-cert` | system trust store | PEM file of extra root certificates (the private CA of a mirror). |
-
-The archive is downloaded over https (redirections followed) and its SHA-256, pinned in the code, is checked in memory before anything is written: a mismatch fails and writes nothing. It is then unpacked safely into a hidden staging folder, checked (`llama-server` present and executable) and renamed to `<data>/components/llama.cpp/b12774-vulkan/`, where `<data>` is `$WEIGHT_SURGEON_DATA_DIR`, else `%LOCALAPPDATA%\weight-surgeon` on Windows, else `$XDG_DATA_HOME/weight-surgeon` or `~/.local/share/weight-surgeon`. With `WEIGHT_SURGEON_NO_USER_CONFIG` set, the command needs `WEIGHT_SURGEON_DATA_DIR`. When the build is already there nothing is downloaded. It ends with `llama-server --list-devices`: the GPUs it sees are printed; none, or a failure to list them, is a warning, not an error.
-
-`data`: `engine`, `tag`, `archive`, `sha256`, `dir`, `server`, `downloaded` (false when already installed), `devices`. Error kinds: `invalid_input` (exit code 2: no build for this system, no data folder), `install_failed` (download, checksum or unpacking, exit code 3).
-
-```bash
-surgeon backend install llama-cpp
-surgeon backend install llama-cpp --mirror https://mirror.example.com/llama.cpp --ca-cert private-ca.pem
 ```
 
 <a id="cmd-backend-show"></a>
@@ -1199,7 +1154,7 @@ surgeon backend install llama-cpp --mirror https://mirror.example.com/llama.cpp 
 
 The user configuration file, whether it exists, the settings it gives and the backend they resolve to. It has no option.
 
-`data`: `path`, `exists`, `config`, `effective` (for example `llama-server (Vulkan, ngl=99, batch=1)` or `mistralrs (batch=1)`), and a warning when that backend cannot run here or skews the measures (a hipfire daemon with chat completions only).
+`data`: `path`, `exists`, `config`, `effective` (for example `mistralrs (batch=1)`), and a warning when that backend cannot run here or skews the measures (a hipfire daemon with chat completions only).
 
 
 <a id="cmd-pipeline"></a>
@@ -1222,10 +1177,8 @@ surgeon pipeline plan [OPTIONS] --config <CONFIG> --job-dir <JOB_DIR>
 | `--job-dir` | required | Job folder. |
 | `--allow-disable-safety` | off | Accept a configuration without a `safety` pillar (logged in the report; CLI only). |
 | `--no-calibration` | off | Skip the decoding-rate measurements (no time estimate). Otherwise each engine with work is measured: native CPU for `kl` / `logits` (and every pillar of a `native` job), the job's backend for the binary pillars. |
-| `--backend` | `pipeline.json`, then the user configuration, else `auto` (as in `bench eval`) | `native` (CPU, alias `cpu`), `mistralrs` (mistral.rs on the working copy as is), `llama-server` (GPU through llama.cpp), `hipfire` or `openai` (a remote OpenAI-compatible server, see [backends](BACKENDS.md)). Only the binary pillars generate; `kl` and `logits` always read native logits. |
-| `--gpu-layers` | the user configuration | `-ngl` of `llama-server`. |
-| `--batch-size` | the user configuration | Slots and concurrent requests of `llama-server`. |
-| `--llama-cpp-dir` | `$LLAMA_CPP_DIR`, then the user configuration | llama.cpp folder. |
+| `--backend` | `pipeline.json`, then the user configuration, else `auto` (as in `bench eval`) | `native` (CPU, alias `cpu`), `mistralrs` (mistral.rs on the working copy as is), `hipfire` or `openai` (a remote OpenAI-compatible server, see [backends](BACKENDS.md)). Only the binary pillars generate; `kl` and `logits` always read native logits. |
+| `--batch-size` | the user configuration | Slots and concurrent requests of the GPU servers. |
 | `--hipfire-bin` | user configuration, then `PATH` | `hipfire` binary. |
 | `--mistralrs-dir` | `$MISTRALRS_DIR`, then the user configuration, then `PATH` | `mistralrs`: folder of `mistralrs-server` (or `mistralrs`). |
 | `--mistralrs-bin` | the user configuration | `mistralrs`: the binary itself; given, it is the only candidate. |
@@ -1236,7 +1189,7 @@ surgeon pipeline plan [OPTIONS] --config <CONFIG> --job-dir <JOB_DIR>
 | `--reload-hook` | the user configuration (`openai_reload_hook`), else none | `openai`: a program inside the `hooks` folder next to `config.toml`, run with the absolute model path before each model is measured, to reload the server on it. See [backends](BACKENDS.md). |
 | `--ca-cert` | the user configuration (`openai_ca_cert`), else the OS trust store only | `openai`: PEM file of extra root certificates (private CA). |
 
-`data`: `pillars[]` (`n_dev`, `n_test`, `min_n_for_go`: the smallest size at which a non-inferiority gate can be GO at all, `dev_underpowered`, `test_underpowered`), `disk` (working copy, logits dumps, backups), `units_total`, `calibration` (native CPU engine), `backend_calibration` (the job's backend, GPU through `llama-server`; its load time includes the GGUF conversion and the server start), `estimated_secs` (upper estimate, each engine at its own rate), `warnings`.
+`data`: `pillars[]` (`n_dev`, `n_test`, `min_n_for_go`: the smallest size at which a non-inferiority gate can be GO at all, `dev_underpowered`, `test_underpowered`), `disk` (working copy, logits dumps, backups), `units_total`, `calibration` (native CPU engine), `backend_calibration` (the job's backend; its load time includes the server start), `estimated_secs` (upper estimate, each engine at its own rate), `warnings`.
 
 <a id="cmd-pipeline-run"></a>
 ### `surgeon pipeline run`
@@ -1256,10 +1209,8 @@ surgeon pipeline run [OPTIONS] --job-dir <JOB_DIR>
 | `--allow-stale-hipfire` | off | With `--backend hipfire`, measure the candidates although the daemon serves its own cache of the model, not the patched working copy; refused before the first candidate otherwise (CLI only, noted in the report). |
 | `--detach` | off | Run the worker in the background (output in `<job>/worker.log`) and return. |
 | `--watch-stdin` | off | Stop when stdin closes; set by the MCP server for the workers it starts. |
-| `--backend` | `pipeline.json`, then the user configuration, else `auto` (as in `bench eval`) | `native` (CPU, alias `cpu`), `mistralrs` (mistral.rs on the working copy as is), `llama-server` (GPU through llama.cpp), `hipfire` or `openai` (a remote OpenAI-compatible server, see [backends](BACKENDS.md)). Only the binary pillars generate; `kl` and `logits` always read native logits. |
-| `--gpu-layers` | the user configuration | `-ngl` of `llama-server`. |
-| `--batch-size` | the user configuration | Slots and concurrent requests of `llama-server`. |
-| `--llama-cpp-dir` | `$LLAMA_CPP_DIR`, then the user configuration | llama.cpp folder. |
+| `--backend` | `pipeline.json`, then the user configuration, else `auto` (as in `bench eval`) | `native` (CPU, alias `cpu`), `mistralrs` (mistral.rs on the working copy as is), `hipfire` or `openai` (a remote OpenAI-compatible server, see [backends](BACKENDS.md)). Only the binary pillars generate; `kl` and `logits` always read native logits. |
+| `--batch-size` | the user configuration | Slots and concurrent requests of the GPU servers. |
 | `--hipfire-bin` | user configuration, then `PATH` | `hipfire` binary. |
 | `--mistralrs-dir` | `$MISTRALRS_DIR`, then the user configuration, then `PATH` | `mistralrs`: folder of `mistralrs-server` (or `mistralrs`). |
 | `--mistralrs-bin` | the user configuration | `mistralrs`: the binary itself; given, it is the only candidate. |

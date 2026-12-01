@@ -334,8 +334,8 @@ mon-orchestrateur | surgeon-gui -      # NDJSON stream on standard input
 - Timeline (stream only): step by step and a slider over the patch history; at the final
   position, the view follows new patches. Nodes touched by the displayed patch are ringed
   in magenta (the color of layers flagged by an agent in `surgeon-tui`).
-- `Backend…`: window to set the inference backend (`llama-server`, `hipfire`, `native`,
-  `llama_cpp_dir`, `gpu_layers`, `batch_size`), prefilled by
+- `Backend…`: window to set the inference backend (`auto`, `mistralrs`, `hipfire`, `native`,
+  `batch_size`), prefilled by
   `detect_hardware_and_backends` and saved in the user `config.toml` that the CLI reads
   (docs/BACKENDS.md). It opens by itself on first start, when that file does not exist yet.
   `hipfire` stays disabled outside Linux, with the reason displayed.

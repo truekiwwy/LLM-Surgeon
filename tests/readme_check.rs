@@ -578,8 +578,8 @@ fn quoted_options_exist_somewhere_in_the_cli() {
         ]
         .map(String::from),
     );
-    // Options of other tools quoted on purpose: Claude Code, cargo, llama-perplexity,
-    // llama-server (its whitelisted flags).
+    // Options of other tools quoted on purpose: Claude Code, cargo, the inference servers
+    // (mistral.rs, hipfire, vLLM).
     let foreign = [
         "--host",
         "--port",
@@ -593,12 +593,6 @@ fn quoted_options_exist_somewhere_in_the_cli() {
         "--path",
         "--target",
         "--all-targets",
-        "--batch-size",
-        "--ubatch-size",
-        "--ppl-stride",
-        "--no-mmap",
-        "--list-devices",
-        "--mlock",
     ];
     for name in READMES.into_iter().chain(GUIDES) {
         for line in prose(&read(name)) {

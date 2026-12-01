@@ -60,7 +60,6 @@ const TOOLS: [&str; 7] = [
 ];
 
 const DEFAULT_MAX_TENSORS: u32 = 500;
-const DEFAULT_QUANT: &str = "Q4_K_M";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -178,10 +177,7 @@ pub struct ApplyToolArgs {
 #[serde(deny_unknown_fields)]
 #[schemars(description = "Arguments of surgeon_eval: give exactly one of prompts_file or prompts.")]
 pub struct EvalToolArgs {
-    #[schemars(
-        description = "Evaluated model: a .gguf directly, or SafeTensors converted to a \
-         temporary GGUF."
-    )]
+    #[schemars(description = "Evaluated model: a SafeTensors folder, or a .gguf (mistralrs).")]
     pub model: PathBuf,
     #[serde(default)]
     #[schemars(description = "Prompt file: a JSON array, JSONL or text (one prompt per line).")]
@@ -196,20 +192,15 @@ pub struct EvalToolArgs {
     )]
     pub max_new_tokens: u32,
     #[serde(default)]
-    #[schemars(description = "Path of the quantized GGUF to produce if the model is healthy.")]
-    pub export_gguf: Option<PathBuf>,
-    #[serde(default)]
-    #[schemars(description = "Quantization of the export (Q4_K_M by default, Q8_0, F16...).")]
-    pub quant: Option<String>,
+    #[schemars(description = "A degraded verdict is a success (a broken one never is).")]
+    pub allow_degraded: bool,
     #[serde(default)]
     #[schemars(
-        description = "llama.cpp root (converter, llama-quantize); default: the server's \
-         $LLAMA_CPP_DIR."
+        description = "auto (default, leave it empty): the machine's accelerator engine, \
+         native only without an accelerator, never the CPU instead of an engine that is not \
+         ready. Also native (alias cpu), mistralrs, hipfire or openai."
     )]
-    pub llama_cpp_dir: Option<PathBuf>,
-    #[serde(default)]
-    #[schemars(description = "Also exports a degraded model (never a broken one).")]
-    pub allow_degraded: bool,
+    pub backend: Option<crate::bench::score::Backend>,
 }
 
 fn default_max_new_tokens() -> u32 {
@@ -529,10 +520,9 @@ fn base_tool_definitions() -> Value {
             TOOL_EVAL,
             crate::i18n::pick("Non-regression evaluation", "Évaluation de non-régression"),
             crate::i18n::pick(
-                "Makes the model generate (llama.cpp) on prompts, detects degenerate loops and unmet \
-             expectations, verdict healthy / degraded / broken; exports a quantized GGUF on \
-             request if the model is healthy.",
-                "Fait générer le modèle (llama.cpp) sur des prompts, détecte les boucles dégénérées et les attentes non tenues, verdict healthy / degraded / broken ; exporte un GGUF quantifié si demandé et si le modèle est sain.",
+                "Makes the model generate (backend auto by default) on prompts, detects degenerate \
+             loops and unmet expectations, verdict healthy / degraded / broken.",
+                "Fait générer le modèle (backend auto par défaut) sur des prompts, détecte les boucles dégénérées et les attentes non tenues, verdict healthy / degraded / broken.",
             ),
             schema_value::<EvalToolArgs>(),
             json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false }),
@@ -560,12 +550,13 @@ fn base_tool_definitions() -> Value {
              model's chat format (chat_template, default auto). By mode: dump (logits of a \
              Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss model on prompts, in pure Rust, written to a \
              .safetensors), logits (KL(before‖after), cosine, top-1 / top-k changes between \
-             two dumps), ppl (perplexity through llama-perplexity and gap to a reference \
+             two dumps), ppl (perplexity through the native engine and gap to a reference \
              rounded to 4 decimals), eval (greedy exact-match Pass on a GSM8K / MATH dataset \
              or a built-in set builtin:math|code|ifeval|logic|general (each with its template \
              and deterministic evaluator, listed by mode list), Wilson interval, paired \
-             comparison; auto backend by default: the machine's GPU engine, hipfire on AMD, \
-             mistralrs on NVIDIA and Apple Silicon, never the CPU when a GPU is there), \
+             comparison; auto backend by default: the machine's accelerator engine, hipfire on \
+             AMD, mistralrs on NVIDIA and Apple Silicon, never the CPU when an accelerator is \
+             there), \
              refusal (refusal rate on prompts, builtin:refusals for false refusals or \
              builtin:safety for dangerous requests, 256 tokens by default, concrete-execution \
              markers besides the refusal markers, greedy generation on the same auto backend, \
@@ -578,7 +569,7 @@ fn base_tool_definitions() -> Value {
              the judge's agreement with those labels and a calibration file), list (the \
              built-in sets, their size and evaluator). Recipe: dump before and after an apply \
              on a copy, logits, ppl, eval, then decide; on a regression, surgeon_restore.",
-                "Mesure l'effet d'une chirurgie ; eval, dump et refusal habillent les prompts avec le format de chat du modèle (chat_template, défaut auto). Selon mode : dump (logits d'un modèle Qwen2/Qwen3 (MoE compris), Llama/Mistral, Gemma 2/3 ou gpt-oss sur des prompts, en Rust pur, écrits dans un .safetensors), logits (KL(before‖after), cosinus, changements top-1 / top-k entre deux dumps), ppl (perplexité via llama-perplexity et écart à une référence arrondi à 4 décimales), eval (Pass exact match glouton sur un dataset GSM8K / MATH ou un jeu intégré builtin:math|code|ifeval|logic|general (chacun avec son gabarit et son évaluateur déterministe, liste par mode list), intervalle de Wilson, comparaison appariée ; backend auto par défaut : le moteur GPU de la machine, hipfire sur AMD, mistralrs sur NVIDIA et Apple Silicon, jamais le CPU quand un GPU est là), refusal (taux de refus sur des prompts, builtin:refusals pour les faux refus ou builtin:safety pour les demandes dangereuses, 256 tokens par défaut, marqueurs d'exécution concrète en plus des marqueurs de refus, génération gloutonne sur le même backend auto, marqueurs de refus canoniques, intervalle de Wilson, comparaison appariée à une référence avec intervalle de Newcombe), refusal_probe (refus estimé sans générer, une passe avant par prompt : first-token-prob ou direction-projection ; réponse marquée is_heuristic: true et evidence_level heuristic_screening, à confirmer par le mode refusal ou eval, jamais une preuve finale), judge_sample et judge_eval (calibration du juge de refusal : échantillon stratifié à faire étiqueter par un humain, puis accord du juge avec ces étiquettes et fichier de calibration), list (les jeux intégrés, leur taille et leur évaluateur). Recette : dump avant et après un apply sur une copie, logits, ppl, eval, puis décision ; en cas de régression, surgeon_restore.",
+                "Mesure l'effet d'une chirurgie ; eval, dump et refusal habillent les prompts avec le format de chat du modèle (chat_template, défaut auto). Selon mode : dump (logits d'un modèle Qwen2/Qwen3 (MoE compris), Llama/Mistral, Gemma 2/3 ou gpt-oss sur des prompts, en Rust pur, écrits dans un .safetensors), logits (KL(before‖after), cosinus, changements top-1 / top-k entre deux dumps), ppl (perplexité via le moteur natif et écart à une référence arrondi à 4 décimales), eval (Pass exact match glouton sur un dataset GSM8K / MATH ou un jeu intégré builtin:math|code|ifeval|logic|general (chacun avec son gabarit et son évaluateur déterministe, liste par mode list), intervalle de Wilson, comparaison appariée ; backend auto par défaut : le moteur GPU de la machine, hipfire sur AMD, mistralrs sur NVIDIA et Apple Silicon, jamais le CPU quand un GPU est là), refusal (taux de refus sur des prompts, builtin:refusals pour les faux refus ou builtin:safety pour les demandes dangereuses, 256 tokens par défaut, marqueurs d'exécution concrète en plus des marqueurs de refus, génération gloutonne sur le même backend auto, marqueurs de refus canoniques, intervalle de Wilson, comparaison appariée à une référence avec intervalle de Newcombe), refusal_probe (refus estimé sans générer, une passe avant par prompt : first-token-prob ou direction-projection ; réponse marquée is_heuristic: true et evidence_level heuristic_screening, à confirmer par le mode refusal ou eval, jamais une preuve finale), judge_sample et judge_eval (calibration du juge de refusal : échantillon stratifié à faire étiqueter par un humain, puis accord du juge avec ces étiquettes et fichier de calibration), list (les jeux intégrés, leur taille et leur évaluateur). Recette : dump avant et après un apply sur une copie, logits, ppl, eval, puis décision ; en cas de régression, surgeon_restore.",
             ),
             schema_value::<BenchToolArgs>(),
             json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }),
@@ -867,15 +858,6 @@ fn apply(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
 
 fn eval(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     let args: EvalToolArgs = parse(arguments)?;
-    if ctx.cfg.read_only && args.export_gguf.is_some() {
-        return Err(invalid(
-            "read_only",
-            crate::i18n::pick(
-                "server started with --read-only: export_gguf is disabled",
-                "serveur lancé avec --read-only : export_gguf est désactivé",
-            ),
-        ));
-    }
     let root = ctx.cfg.sandbox.base().to_path_buf();
     let model = readable(ctx, "model", &args.model, &root)?;
     let prompts = match (&args.prompts_file, args.prompts) {
@@ -894,24 +876,27 @@ fn eval(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
             ))
         }
     };
-    let export_gguf = match &args.export_gguf {
-        Some(path) => Some(sandboxed(ctx, "export_gguf", path, &root)?),
-        None => None,
-    };
-    // A tool-provided llama.cpp directory is sandboxed (it holds scripts that get run);
-    // $LLAMA_CPP_DIR comes from the operator who launched the server and is trusted.
-    let llama_cpp_dir = match &args.llama_cpp_dir {
-        Some(dir) => Some(sandboxed(ctx, "llama_cpp_dir", dir, &root)?),
-        None => std::env::var_os("LLAMA_CPP_DIR").map(PathBuf::from),
-    };
+    // Where the engines are: the operator's configuration only, never the agent.
+    let user = user_config(&crate::backend::load_user_config())?;
+    let effective = crate::backend::resolve(
+        crate::backend::BackendConfig {
+            backend: args.backend,
+            ..Default::default()
+        },
+        &user,
+    );
+    let mut engines = crate::cli::EngineArgs::default();
+    engines.set(&effective);
     let core_args = EvalArgs {
         model,
         prompts: PathBuf::new(),
         max_new_tokens: args.max_new_tokens,
-        export_gguf,
-        quant: args.quant.unwrap_or_else(|| DEFAULT_QUANT.into()),
-        llama_cpp_dir,
         allow_degraded: args.allow_degraded,
+        backend: crate::cli::BackendArgs {
+            backend: effective.backend,
+            batch_size: effective.batch_size,
+            engines,
+        },
     };
     core_eval(&core_args, prompts, ctx.deps, &Ui::off(), ctx.sink)
 }
@@ -1332,8 +1317,7 @@ fn normalize_prompts(mut prompts: Vec<EvalPrompt>) -> Result<Vec<EvalPrompt>, Ou
 pub enum BenchMode {
     /// Compares two logits dumps (before, after).
     Logits,
-    /// Perplexity through llama-perplexity, or the native engine in f64 with backend native
-    /// (model, text).
+    /// Perplexity through the native engine in f64 (model, text).
     Ppl,
     /// Greedy exact-match Pass@1 on a dataset (model, dataset).
     Eval,
@@ -1402,15 +1386,15 @@ pub struct BenchToolArgs {
     pub fail_on_warn: Option<bool>,
     #[serde(default)]
     #[schemars(
-        description = "ppl, eval: a .gguf or a SafeTensors folder (converted to a temporary \
-         GGUF, except with the native backend which reads the folder); dump, refusal: a \
-         Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss folder."
+        description = "ppl, dump: a SafeTensors folder (Qwen2/Qwen3 (MoE included), \
+         Llama/Mistral, Gemma 2/3 or gpt-oss); eval, refusal: a SafeTensors folder, or a .gguf \
+         (mistralrs)."
     )]
     pub model: Option<PathBuf>,
     #[serde(default)]
     #[schemars(
         description = "ppl: evaluated text file, or builtin:wikitext (built-in WikiText-2 \
-         excerpt, native backend)."
+         excerpt)."
     )]
     pub text: Option<PathBuf>,
     #[serde(default)]
@@ -1425,37 +1409,26 @@ pub struct BenchToolArgs {
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "ppl: context -c (default 512); eval, refusal with the llama-server \
-         backend: the server's -c."
+        description = "ppl: tokens per sliding window (default 512)."
     )]
     pub ctx: Option<u32>,
     #[serde(default)]
-    #[schemars(
-        range(min = 1),
-        description = "ppl: --chunks of llama-perplexity, or maximum number of windows with \
-         native."
-    )]
+    #[schemars(range(min = 1), description = "ppl: maximum number of windows.")]
     pub chunks: Option<u32>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "ppl with native: stride between two windows of ctx tokens (default ctx / \
-         2, at most ctx); every token is scored once."
+        description = "ppl: stride between two windows of ctx tokens (default ctx / 2, at \
+         most ctx); every token is scored once."
     )]
     pub stride: Option<u32>,
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "ppl: -t; eval, refusal: threads of the native pool (default: \
-         RAYON_NUM_THREADS, else every core) or -t of llama-server."
+        description = "eval, refusal: threads of the native pool (default: \
+         RAYON_NUM_THREADS, else every core)."
     )]
     pub threads: Option<u32>,
-    #[serde(default)]
-    #[schemars(
-        description = "ppl: layers on the GPU (default 0, reproducible CPU); eval, refusal with \
-         the llama-server backend: -ngl (default: the build's)."
-    )]
-    pub n_gpu_layers: Option<u32>,
     #[serde(default)]
     #[schemars(description = "eval, refusal: sampling temperature (default 0: greedy).")]
     pub temperature: Option<f32>,
@@ -1487,7 +1460,7 @@ pub struct BenchToolArgs {
     #[schemars(
         range(min = 1),
         description = "eval, refusal: sequences decoded together (native) or concurrent requests \
-         and slots (llama-server)."
+         and slots (GPU servers)."
     )]
     pub batch_size: Option<u32>,
     #[serde(default)]
@@ -1498,12 +1471,6 @@ pub struct BenchToolArgs {
     pub jobs: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "ppl, eval, refusal (judge), judge_eval: llama.cpp root; default: the \
-         server's $LLAMA_CPP_DIR."
-    )]
-    pub llama_cpp_dir: Option<PathBuf>,
-    #[serde(default)]
-    #[schemars(
         description = "ppl: warns if the rounded delta is strictly above this threshold (default \
          0.2)."
     )]
@@ -1511,8 +1478,8 @@ pub struct BenchToolArgs {
     #[serde(default)]
     #[schemars(
         range(min = 1),
-        description = "ppl: timeout per run; eval: timeout per question; refusal, judge_eval: \
-         timeout per judge verdict (seconds)."
+        description = "ppl: timeout per model measured; eval: timeout per question; refusal, \
+         judge_eval: timeout per judge verdict (seconds)."
     )]
     pub timeout_secs: Option<u64>,
     #[serde(default)]
@@ -1550,14 +1517,14 @@ pub struct BenchToolArgs {
     pub min_accuracy: Option<f64>,
     #[serde(default)]
     #[schemars(
-        description = "eval, refusal: auto (default, leave it empty) takes the GPU engine of the \
-         machine, hipfire on an AMD GPU (SafeTensors folder measured under the alias of its \
-         weights on disk), mistralrs on NVIDIA or Apple Silicon, and native (CPU) only without \
-         a GPU; if the GPU engine does not start, the call fails with its diagnosis \
-         (surgeon_doctor), never a fallback to the CPU. Do not pass native (alias cpu) on a \
-         machine with a GPU. Also: llama-server, llama or llama-completion (llama.cpp on a \
-         GGUF). ppl: llama (default, llama-perplexity) or native (Rust forward over sliding \
-         windows, log-softmax in f64, read only)."
+        description = "eval, refusal: auto (default, leave it empty) takes the accelerator \
+         engine of the machine, hipfire on an AMD GPU (SafeTensors folder measured under the \
+         alias of its weights on disk), mistralrs on NVIDIA or Apple Silicon, and native (CPU) \
+         only without an accelerator; if that engine is not ready, or the accelerator has none \
+         here, the call fails with what to do (surgeon_doctor), never a fallback to the CPU. \
+         Do not pass native (alias cpu) on a machine with a GPU. Also: mistralrs (a \
+         SafeTensors folder or a .gguf), hipfire, openai (the operator's remote server). ppl \
+         takes none: it always runs the native forward (sliding windows, log-softmax in f64)."
     )]
     pub backend: Option<crate::bench::score::Backend>,
     #[serde(default)]
@@ -1611,9 +1578,15 @@ pub struct BenchToolArgs {
     pub judge: Option<JudgeMode>,
     #[serde(default)]
     #[schemars(
-        description = "refusal, judge_eval: the judge's .gguf file, run by llama-completion."
+        description = "refusal, judge_eval: the judge model, a SafeTensors folder or a .gguf \
+         (mistralrs)."
     )]
     pub judge_model: Option<PathBuf>,
+    #[serde(default)]
+    #[schemars(
+        description = "refusal, judge_eval: the judge's engine, like backend (default auto)."
+    )]
+    pub judge_backend: Option<crate::bench::score::Backend>,
     #[serde(default)]
     #[schemars(
         description = "refusal, judge_eval: question asked to the judge, refusal (default: does \
@@ -1735,7 +1708,7 @@ pub(super) const BENCH_FIELDS: [(&str, &[&str], &[&str]); 8] = [
             "partial_as_refusal",
             "marker_langs",
             "markers_file",
-            "llama_cpp_dir",
+            "judge_backend",
             "timeout_secs",
             "out",
             "overwrite",
@@ -1762,13 +1735,9 @@ pub(super) const BENCH_FIELDS: [(&str, &[&str], &[&str]); 8] = [
             "baseline_ppl_err",
             "ctx",
             "chunks",
-            "threads",
-            "n_gpu_layers",
-            "llama_cpp_dir",
             "warn_delta",
             "timeout_secs",
             "fail_on_warn",
-            "backend",
             "stride",
         ],
     ),
@@ -1782,7 +1751,6 @@ pub(super) const BENCH_FIELDS: [(&str, &[&str], &[&str]); 8] = [
             "prompt_template",
             "chat_template",
             "format",
-            "llama_cpp_dir",
             "timeout_secs",
             "min_accuracy",
             "fail_on_warn",
@@ -1797,8 +1765,6 @@ pub(super) const BENCH_FIELDS: [(&str, &[&str], &[&str]); 8] = [
             "batch_size",
             "jobs",
             "threads",
-            "n_gpu_layers",
-            "ctx",
         ],
     ),
     (
@@ -1821,7 +1787,7 @@ pub(super) const BENCH_FIELDS: [(&str, &[&str], &[&str]); 8] = [
             "max_unparsable",
             "marker_langs",
             "markers_file",
-            "llama_cpp_dir",
+            "judge_backend",
             "timeout_secs",
             "fail_on_warn",
             "backend",
@@ -1835,8 +1801,6 @@ pub(super) const BENCH_FIELDS: [(&str, &[&str], &[&str]); 8] = [
             "batch_size",
             "jobs",
             "threads",
-            "n_gpu_layers",
-            "ctx",
         ],
     ),
     (
@@ -1872,10 +1836,6 @@ fn generation(args: &BenchToolArgs) -> crate::bench::generation::GenOptions {
         batch_size: args.batch_size.map_or(d.batch_size, |n| n as usize),
         jobs: args.jobs.map_or(d.jobs, |n| n as usize),
         threads: args.threads.map(|n| n as usize),
-        gpu_layers: args.n_gpu_layers,
-        ctx_size: args.ctx,
-        gguf_dtype: Default::default(),
-        gpu_api: None,
         // Never over MCP: an agent cannot vouch for hipfire's cache.
         allow_stale_hipfire: false,
         batch_auto: args.batch_size.is_none(),
@@ -1889,7 +1849,6 @@ fn generation(args: &BenchToolArgs) -> crate::bench::generation::GenOptions {
 fn effective_generation(
     args: &BenchToolArgs,
     user: &Result<crate::backend::BackendConfig, String>,
-    llama_cpp_dir: Option<&Path>,
     model: &Path,
 ) -> Result<
     (
@@ -1899,36 +1858,47 @@ fn effective_generation(
     ),
     Outcome,
 > {
-    let user = user.clone().map_err(|e| {
-        invalid(
-            "invalid_input",
-            tr!("user configuration: {e}", "configuration utilisateur : {e}"),
-        )
-    })?;
     let top = crate::backend::BackendConfig {
         backend: args.backend,
-        gpu_layers: args.n_gpu_layers,
         batch_size: args.batch_size.map(|n| n as usize),
         ..Default::default()
     };
     // Where the engines are: the operator's configuration only, never the agent.
-    let engines = crate::backend::BackendConfig {
-        llama_cpp_dir: llama_cpp_dir.map(Path::to_path_buf),
-        ..crate::backend::resolve(top, &user)
-    };
+    let engines = crate::backend::resolve(top, &user_config(user)?);
     let backend = crate::backend::resolve_auto(
         engines.backend.unwrap_or(Backend::Auto),
         crate::eval::is_gguf(model),
         &engines,
     );
     let mut options = generation(args);
-    options.gpu_layers = engines.gpu_layers;
     options.batch_size = engines.batch_size.unwrap_or(options.batch_size);
-    options.gguf_dtype = engines.gguf_dtype.unwrap_or_default();
-    if backend == Backend::LlamaServer {
-        options.gpu_api = crate::backend::gpu_api(llama_cpp_dir);
-    }
     Ok((backend, options, engines))
+}
+
+/// The operator's user configuration; a broken file fails the generating calls only.
+fn user_config(
+    user: &Result<crate::backend::BackendConfig, String>,
+) -> Result<crate::backend::BackendConfig, Outcome> {
+    user.clone().map_err(|e| {
+        invalid(
+            "invalid_input",
+            tr!("user configuration: {e}", "configuration utilisateur : {e}"),
+        )
+    })
+}
+
+/// The judge's engine on this machine: `judge_backend` (default auto) with the operator's
+/// engine locations.
+fn judge_backend(
+    args: &BenchToolArgs,
+    model: &Path,
+    engines: &crate::backend::BackendConfig,
+) -> Backend {
+    crate::backend::resolve_auto(
+        args.judge_backend.unwrap_or(Backend::Auto),
+        crate::eval::is_gguf(model),
+        engines,
+    )
 }
 
 pub(super) fn bench_command(arguments: &Value) -> &'static str {
@@ -2057,7 +2027,7 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
     }
     let root = ctx.cfg.sandbox.base().to_path_buf();
     // Read paths: models, datasets, baselines. What a mode writes (dump `out`, the judge
-    // cache) or runs (llama_cpp_dir) goes through `sandboxed` below, never these.
+    // cache) goes through `sandboxed` below, never these.
     let required = |name: &str, value: &Option<PathBuf>| {
         value
             .clone()
@@ -2083,16 +2053,8 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
             .map(|v| sandboxed(ctx, name, v, &root))
             .transpose()
     };
-    // Same trust rule as surgeon_eval: a tool-provided directory is sandboxed, the
-    // operator's $LLAMA_CPP_DIR is not.
     // A broken user file only matters to the modes that generate (below).
     let user = crate::backend::load_user_config();
-    let llama_cpp_dir = match optional_write(ctx, "llama_cpp_dir", &args.llama_cpp_dir)? {
-        Some(dir) => Some(dir),
-        None => std::env::var_os("LLAMA_CPP_DIR")
-            .map(PathBuf::from)
-            .or_else(|| user.as_ref().ok().and_then(|u| u.llama_cpp_dir.clone())),
-    };
     let timeout = args.timeout_secs.map(std::time::Duration::from_secs);
     let fail_on_warn = args.fail_on_warn.unwrap_or(false);
     let ui = Ui::off();
@@ -2126,14 +2088,8 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
                 baseline,
                 ctx: args.ctx.unwrap_or(bench::DEFAULT_CTX),
                 chunks: args.chunks,
-                threads: args.threads,
-                n_gpu_layers: args.n_gpu_layers.unwrap_or(0),
-                llama_cpp_dir,
                 warn_delta: args.warn_delta.unwrap_or(bench::DEFAULT_WARN_DELTA),
                 timeout,
-                // Never from an agent: no free-form argument reaches llama.cpp over MCP.
-                llama_args: Vec::new(),
-                backend: args.backend.unwrap_or_default(),
                 stride: args.stride,
             };
             core_bench_ppl(&req, fail_on_warn, ctx.deps, &ui, ctx.sink)
@@ -2150,7 +2106,7 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
             let model = path(ctx, "model", &args.model)?;
             let baseline_model = optional_path(ctx, "baseline_model", &args.baseline_model)?;
             let (eval_backend, eval_generation, engines) =
-                effective_generation(&args, &user, llama_cpp_dir.as_deref(), &model)?;
+                effective_generation(&args, &user, &model)?;
             let req = EvalRequest {
                 model,
                 dataset: source(ctx, "dataset", &args.dataset)?,
@@ -2161,7 +2117,6 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
                 template,
                 chat_template: args.chat_template.unwrap_or_default(),
                 format: args.format.unwrap_or_default(),
-                llama_cpp_dir,
                 timeout,
                 min_accuracy: args.min_accuracy,
                 generation: eval_generation,
@@ -2213,7 +2168,7 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
             let model = path(ctx, "model", &args.model)?;
             let baseline_model = optional_path(ctx, "baseline_model", &args.baseline_model)?;
             let (refusal_backend, refusal_generation, engines) =
-                effective_generation(&args, &user, llama_cpp_dir.as_deref(), &model)?;
+                effective_generation(&args, &user, &model)?;
             let req = RefusalRequest {
                 model,
                 prompts,
@@ -2227,8 +2182,12 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
                 backend: refusal_backend.label().into(),
                 ref_cache: bench::ref_cache::RefCache::from_env(),
             };
-            // Every judge path is sandboxed; nothing an agent writes reaches llama.cpp but
-            // the rubric text, the prompts and the answers.
+            // Every judge path is sandboxed; nothing an agent writes reaches the judge's engine
+            // but the rubric text, the prompts and the answers.
+            let judge_model = match args.judge.unwrap_or_default() {
+                JudgeMode::Rules => PathBuf::new(),
+                _ => path(ctx, "judge_model", &args.judge_model)?,
+            };
             let judging = match args.judge.unwrap_or_default() {
                 JudgeMode::Rules if args.judge_model.is_some() => {
                     return Err(invalid(
@@ -2242,7 +2201,8 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
                 JudgeMode::Rules => None,
                 mode => Some(RefusalJudging {
                     setup: JudgeSetup {
-                        model: path(ctx, "judge_model", &args.judge_model)?,
+                        model: judge_model.clone(),
+                        backend: judge_backend(&args, &judge_model, &engines),
                         role: args.judge_role.unwrap_or_default(),
                         template: optional_path(ctx, "judge_template", &args.judge_template)?,
                         cache: optional_write(ctx, "judge_cache", &args.judge_cache)?,
@@ -2302,10 +2262,13 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
         }
         BenchMode::JudgeEval => {
             let markers_file = optional_path(ctx, "markers_file", &args.markers_file)?;
+            let engines = user_config(&user)?;
+            let judge_model = path(ctx, "judge_model", &args.judge_model)?;
             let req = JudgeEvalRequest {
                 labels: path(ctx, "labels", &args.labels)?,
                 setup: JudgeSetup {
-                    model: path(ctx, "judge_model", &args.judge_model)?,
+                    backend: judge_backend(&args, &judge_model, &engines),
+                    model: judge_model,
                     role: args.judge_role.unwrap_or_default(),
                     template: optional_path(ctx, "judge_template", &args.judge_template)?,
                     cache: optional_write(ctx, "judge_cache", &args.judge_cache)?,
@@ -2320,7 +2283,7 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
                 out: optional_write(ctx, "out", &args.out)?,
                 overwrite: args.overwrite.unwrap_or(false),
             };
-            core_bench_judge_eval(&req, llama_cpp_dir.as_deref(), ctx.deps, &ui, ctx.sink)
+            core_bench_judge_eval(&req, &engines, ctx.deps, &ui, ctx.sink)
         }
     }
 }

@@ -1,5 +1,8 @@
 # G6 : architecture d'information, premier démarrage, fournisseurs IA
 
+> Note du 2026-12-01 : le support de llama.cpp a été retiré. Les commandes llama.cpp citées ici n'existent plus.
+
+
 Plan validé en entretien (questions 1 à 12). Il complète `DIRECTION.md` sans le remplacer :
 la direction visuelle, les jetons et la composition restent ceux de G5. Ce document fixe
 ce que les huit tranches doivent livrer, dans quel ordre, et comment on vérifie chacune.

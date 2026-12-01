@@ -1,6 +1,6 @@
 //! One pillar measured on one model directory, through the same library functions as
 //! `bench refusal`, `bench eval`, `bench dump` and `bench logits`, greedy. The binary pillars
-//! generate with the job's backend (native CPU, or llama-server on the GPU); the drift
+//! generate with the job's backend (native CPU, or its GPU engine); the drift
 //! pillars always read native logits. Deterministic on a given machine and backend.
 
 use std::path::{Path, PathBuf};
@@ -102,8 +102,8 @@ fn native(model: &Path, deps: &AppDeps) -> bench::Result<Box<dyn TextGenerator>>
 }
 
 /// The generator of the job's backend: native without one, else its GPU server.
-/// The same factory as bench eval and bench refusal (conversion to a temporary GGUF,
-/// server started here and killed with the generator).
+/// The same factory as bench eval and bench refusal (a server started here is killed with
+/// the generator).
 pub(super) fn generator(
     model: &Path,
     backend: Option<&BackendConfig>,
@@ -121,21 +121,18 @@ pub(super) fn generator(
         generation,
         &None,
         cfg,
-        "pipeline",
         deps,
         &sink,
     )
 }
 
-/// How the job's backend generates: its batching, layers and GGUF type (greedy, one sample).
+/// How the job's backend generates: its batching (greedy, one sample).
 pub(super) fn options(backend: Option<&BackendConfig>) -> GenOptions {
     let Some(cfg) = backend else {
         return GenOptions::default();
     };
     GenOptions {
         batch_size: cfg.batch_size.unwrap_or(1),
-        gpu_layers: cfg.gpu_layers,
-        gguf_dtype: cfg.gguf_dtype.unwrap_or_default(),
         batch_auto: cfg.batch_size.is_none(),
         ..GenOptions::default()
     }
@@ -217,7 +214,6 @@ pub fn binary(
                 template,
                 chat_template: pillar.chat_template.unwrap_or_default(),
                 format: pillar.format.unwrap_or_default(),
-                llama_cpp_dir: backend.and_then(|b| b.llama_cpp_dir.clone()),
                 timeout: None,
                 min_accuracy: None,
                 generation,
@@ -226,8 +222,7 @@ pub fn binary(
             let mut make = |m: &Path| generator(m, backend, &req.generation, deps);
             let mut measure = || -> bench::Result<(Vec<bench::report::ItemResult>, u64)> {
                 let started = std::time::Instant::now();
-                let run =
-                    bench::score::run(&req, deps.runner.as_ref(), &mut make, cancel, on_item)?;
+                let run = bench::score::run(&req, &mut make, cancel, on_item)?;
                 Ok((run.report.items, started.elapsed().as_millis() as u64))
             };
             let items = match cache {

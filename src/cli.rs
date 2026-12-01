@@ -19,7 +19,7 @@
 //! - 3: execution error, original intact (never touched or restored from backup)
 //! - 4: CRITICAL, rollback failed or model left partially patched without backup
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use clap::builder::{PossibleValue, PossibleValuesParser};
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
@@ -163,8 +163,8 @@ pub struct VerifyAttestationArgs {
     pub patch: Option<PathBuf>,
 }
 
-/// `surgeon backend`: which engine runs the generations (`native`, `llama-server`,
-/// `hipfire`) and the user file that remembers the choice (docs/BACKENDS.md).
+/// `surgeon backend`: which engine runs the generations (`native`, `mistralrs`, `hipfire`,
+/// `openai`) and the user file that remembers the choice (docs/BACKENDS.md).
 #[derive(Debug, Clone, Args)]
 pub struct BackendCmdArgs {
     #[command(subcommand)]
@@ -173,7 +173,7 @@ pub struct BackendCmdArgs {
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum BackendCommand {
-    /// Probe llama.cpp, its GPUs and hipfire, and recommend a backend.
+    /// Probe the accelerators and the engines (mistral.rs, hipfire), and recommend a backend.
     Detect {
         /// Write the recommendation as the user configuration (replaces the file).
         #[arg(long)]
@@ -181,26 +181,6 @@ pub enum BackendCommand {
     },
     /// The user configuration file, and the settings it gives.
     Show,
-    /// Download and install an engine: the pinned official build, checked against its
-    /// SHA-256 before anything is unpacked (CLI only: an agent never installs software).
-    Install {
-        /// The engine: llama-cpp (llama-server with Vulkan, the universal GPU engine).
-        engine: InstallEngine,
-        /// A mirror serving the same archive names over https; the pinned SHA-256 still
-        /// applies.
-        #[arg(long, value_name = "URL")]
-        mirror: Option<String>,
-        /// PEM file of extra root certificates (a mirror behind a private CA).
-        #[arg(long, value_name = "PEM")]
-        ca_cert: Option<PathBuf>,
-    },
-}
-
-/// The engines `surgeon backend install` knows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum InstallEngine {
-    /// llama.cpp's llama-server, Vulkan build (AMD, NVIDIA and Intel GPUs).
-    LlamaCpp,
 }
 
 /// `surgeon pipeline`: the atomic decision on a patch (`src/pipeline`, docs/PIPELINE.md).
@@ -250,17 +230,13 @@ pub struct PipelinePlanArgs {
 #[derive(Debug, Clone, Default, Args)]
 pub struct BackendArgs {
     /// auto (default: hipfire on an AMD GPU, mistralrs on NVIDIA or Apple Silicon, native
-    /// only without a GPU), native or cpu, mistralrs, llama-server or hipfire.
+    /// only without an accelerator, fail-closed elsewhere), native or cpu, mistralrs,
+    /// hipfire or openai.
     #[arg(long, value_enum)]
     pub backend: Option<crate::bench::score::Backend>,
-    /// llama-server: layers offloaded to the GPU (-ngl).
-    #[arg(long)]
-    pub gpu_layers: Option<u32>,
     /// GPU servers: concurrent requests and slots.
     #[arg(long)]
     pub batch_size: Option<usize>,
-    #[arg(long, env = "LLAMA_CPP_DIR")]
-    pub llama_cpp_dir: Option<PathBuf>,
     #[command(flatten)]
     pub engines: EngineArgs,
 }
@@ -269,15 +245,14 @@ impl BackendArgs {
     pub fn config(&self) -> crate::backend::BackendConfig {
         crate::backend::BackendConfig {
             backend: self.backend,
-            gpu_layers: self.gpu_layers,
             batch_size: self.batch_size,
-            ..self.engines.config(self.llama_cpp_dir.as_deref())
+            ..self.engines.config()
         }
     }
 }
 
-/// Where the external engines other than llama.cpp are. Default: the user configuration,
-/// then their usual places.
+/// Where the external engines are. Default: the user configuration, then their usual
+/// places.
 #[derive(Debug, Clone, Default, Args)]
 pub struct EngineArgs {
     /// mistralrs: the folder of mistralrs-server (or mistralrs).
@@ -313,10 +288,9 @@ pub struct EngineArgs {
 }
 
 impl EngineArgs {
-    /// These locations, and the llama.cpp folder, as a configuration layer.
-    pub fn config(&self, llama_cpp_dir: Option<&Path>) -> crate::backend::BackendConfig {
+    /// These locations as a configuration layer.
+    pub fn config(&self) -> crate::backend::BackendConfig {
         crate::backend::BackendConfig {
-            llama_cpp_dir: llama_cpp_dir.map(Path::to_path_buf),
             mistralrs_dir: self.mistralrs_dir.clone(),
             mistralrs_bin: self.mistralrs_bin.clone(),
             hipfire_bin: self.hipfire_bin.clone(),
@@ -572,10 +546,9 @@ pub struct AutotuneArgs {
     pub retention_limit: usize,
 }
 
-/// Exit codes: 0 ok (warnings included), 1 insufficient resources, llama.cpp binary not
-/// found or cancelled, 2 invalid arguments or files, 8 bench failed (process, unreadable
-/// output, incompatible shapes, generation), 9 threshold exceeded with `--fail-on-warn`,
-/// 70 internal.
+/// Exit codes: 0 ok (warnings included), 1 insufficient resources, engine binary not
+/// found or cancelled, 2 invalid arguments or files, 8 bench failed (process, incompatible
+/// shapes, generation), 9 threshold exceeded with `--fail-on-warn`, 70 internal.
 #[derive(Debug, Clone, Args)]
 #[command(args_conflicts_with_subcommands = true, arg_required_else_help = true)]
 pub struct BenchArgs {
@@ -590,13 +563,13 @@ pub struct BenchArgs {
 pub enum BenchCommand {
     /// Compare two logits dumps: KL(before‖after), cosine, top-1 / top-k shifts.
     Logits(BenchLogitsArgs),
-    /// Perplexity of a GGUF (or SafeTensors, converted) with llama-perplexity.
+    /// Perplexity of a SafeTensors model with the native forward (pure Rust, CPU).
     Ppl(BenchPplArgs),
-    /// Exact-match Pass@1 on a GSM8K / MATH style dataset (greedy; llama.cpp or native).
+    /// Exact-match Pass@1 on a GSM8K / MATH style dataset (greedy, on the backend).
     Eval(BenchEvalArgs),
     /// Write the logits of a Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss model on prompts (pure Rust, CPU).
     Dump(BenchDumpArgs),
-    /// Refusal rate of a Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss model on prompts (greedy, pure Rust, CPU).
+    /// Refusal rate of a model on prompts (greedy, on the backend).
     Refusal(BenchRefusalArgs),
     /// Refusal estimated without generating, one forward pass per prompt: a fast heuristic to
     /// explore with, `bench refusal` stays the proof.
@@ -670,10 +643,10 @@ pub struct BenchLogitsArgs {
 
 #[derive(Debug, Clone, Args)]
 pub struct BenchPplArgs {
-    /// .gguf, or a SafeTensors directory converted to a temporary GGUF.
+    /// SafeTensors directory, measured by the native forward (pure Rust, CPU).
     #[arg(long)]
     pub model: PathBuf,
-    /// Text file evaluated, or builtin:wikitext (embedded WikiText-2 excerpt, --backend native).
+    /// Text file evaluated, or builtin:wikitext (embedded WikiText-2 excerpt).
     #[arg(long)]
     pub text: PathBuf,
     /// Reference model, measured first.
@@ -685,56 +658,40 @@ pub struct BenchPplArgs {
     /// Uncertainty (±) of --baseline-ppl.
     #[arg(long, requires = "baseline_ppl")]
     pub baseline_ppl_err: Option<f64>,
+    /// Tokens per sliding window.
     #[arg(long, default_value_t = crate::bench::DEFAULT_CTX)]
     pub ctx: u32,
+    /// The most windows measured.
     #[arg(long)]
     pub chunks: Option<u32>,
-    #[arg(long)]
-    pub threads: Option<u32>,
-    /// Layers offloaded to the GPU (0: CPU only, reproducible).
-    #[arg(long, default_value_t = 0)]
-    pub n_gpu_layers: u32,
-    #[arg(long, env = "LLAMA_CPP_DIR")]
-    pub llama_cpp_dir: Option<PathBuf>,
     /// Warn when the rounded delta is strictly above this value.
     #[arg(long, default_value_t = crate::bench::DEFAULT_WARN_DELTA)]
     pub warn_delta: f64,
-    /// Per llama-perplexity run.
+    /// Per model measured.
     #[arg(long)]
     pub timeout_secs: Option<u64>,
-    /// Extra llama-perplexity flag from a whitelist: --batch-size=N, --ubatch-size=N,
-    /// --ppl-stride=N, --seed=N, -b=N, -ub=N, --no-mmap, --mlock. Repeatable.
-    #[arg(long = "llama-arg", allow_hyphen_values = true)]
-    pub llama_args: Vec<String>,
     /// Exit with code 9 when the delta exceeds --warn-delta.
     #[arg(long)]
     pub fail_on_warn: bool,
-    #[arg(
-        long,
-        value_enum,
-        help = "llama (default: llama-perplexity on a GGUF) or native (pure Rust forward on a SafeTensors folder, f64 log-softmax, sliding windows)"
-    )]
-    pub backend: Option<crate::bench::score::Backend>,
-    #[arg(
-        long,
-        help = "native: step between the sliding windows of --ctx tokens (default --ctx / 2); each token is scored once"
-    )]
+    /// Step between the sliding windows of --ctx tokens (default --ctx / 2); each token is
+    /// scored once.
+    #[arg(long)]
     pub stride: Option<u32>,
 }
 
 #[derive(Debug, Clone, Args)]
 pub struct BenchEvalArgs {
-    /// .gguf, or a SafeTensors directory converted to a temporary GGUF.
+    /// SafeTensors directory, or a .gguf (mistral.rs reads it).
     #[arg(long)]
     pub model: PathBuf,
     /// JSON array (or JSONL) of {question|problem, answer|solution, id?}.
     #[arg(long)]
     pub dataset: PathBuf,
-    /// Generator. auto (default after the user configuration): the GPU's engine, hipfire on
-    /// AMD, mistralrs on NVIDIA and Apple Silicon, native only without a GPU; a GPU engine
-    /// that cannot start fails the run (see `surgeon doctor`), never the CPU instead. Also:
-    /// native or cpu (pure Rust on a Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss SafeTensors directory),
-    /// mistralrs, hipfire, llama-server, llama or llama-completion (llama.cpp on a GGUF).
+    /// Generator. auto (default after the user configuration): the machine's accelerator
+    /// engine, hipfire on AMD, mistralrs on NVIDIA and Apple Silicon, native only without
+    /// an accelerator; an engine that is not ready fails the run with what to do (see
+    /// `surgeon doctor`), never the CPU instead. Also: native or cpu (pure Rust on a
+    /// SafeTensors folder), mistralrs (a SafeTensors folder or a .gguf), hipfire or openai.
     #[arg(long, value_enum)]
     pub backend: Option<crate::bench::score::Backend>,
     /// Reference model on the same questions (paired comparison).
@@ -753,8 +710,6 @@ pub struct BenchEvalArgs {
     pub chat_template: ChatTemplate,
     #[arg(long, value_enum, default_value_t = crate::bench::dataset::DatasetFormat::Auto)]
     pub format: crate::bench::dataset::DatasetFormat,
-    #[arg(long, env = "LLAMA_CPP_DIR")]
-    pub llama_cpp_dir: Option<PathBuf>,
     /// Per question; a timeout counts the question wrong.
     #[arg(long)]
     pub timeout_secs: Option<u64>,
@@ -772,8 +727,7 @@ pub struct BenchEvalArgs {
     pub generation: Box<GenerationArgs>,
 }
 
-/// Sampling, samples, batching and llama-server options of `bench eval` and `bench
-/// refusal`. The defaults are the historical run: greedy, one sample, one at a time.
+/// Sampling, samples, batching and engine options of `bench eval` and `bench refusal`. The defaults are the historical run: greedy, one sample, one at a time.
 #[derive(Debug, Clone, Args)]
 pub struct GenerationArgs {
     /// Sampling temperature; 0: greedy decoding.
@@ -797,8 +751,8 @@ pub struct GenerationArgs {
     /// Samples per prompt (needs --temperature > 0); statistics per prompt.
     #[arg(long, default_value_t = 1)]
     pub samples: usize,
-    /// native: sequences decoded together; llama-server: concurrent requests and slots.
-    /// Default: the user configuration (llama-server), else 1.
+    /// native: sequences decoded together; GPU servers: concurrent requests and slots.
+    /// Default: the user configuration (GPU servers), else 1.
     #[arg(long)]
     pub batch_size: Option<usize>,
     /// native: batches decoded in parallel, in one thread pool.
@@ -807,18 +761,8 @@ pub struct GenerationArgs {
     /// native: threads of the pool; default: RAYON_NUM_THREADS, else every core.
     #[arg(long)]
     pub threads: Option<usize>,
-    /// llama-server: layers offloaded to the GPU (-ngl); default: the build's.
-    #[arg(long)]
-    pub gpu_layers: Option<u32>,
-    /// llama-server: context size (-c), shared by its slots.
-    #[arg(long)]
-    pub ctx_size: Option<u32>,
     #[command(flatten)]
     pub engines: EngineArgs,
-    /// Matrix type of the temporary GGUF of a SafeTensors model: f16 (default) or f32
-    /// (lossless from bf16, twice the size).
-    #[arg(long, value_enum)]
-    pub gguf_dtype: Option<crate::eval::WeightType>,
     /// hipfire: measure a working copy anyway (requantized and registered in hipfire under
     /// its name); refused otherwise, since the daemon serves the weights of its own cache.
     #[arg(long)]
@@ -838,12 +782,8 @@ impl GenerationArgs {
             },
             samples: self.samples,
             batch_size: self.batch_size.unwrap_or(1),
-            gguf_dtype: self.gguf_dtype.unwrap_or_default(),
-            gpu_api: None,
             jobs: self.jobs,
             threads: self.threads,
-            gpu_layers: self.gpu_layers,
-            ctx_size: self.ctx_size,
             allow_stale_hipfire: self.allow_stale_hipfire,
             batch_auto: self.batch_size.is_none(),
         }
@@ -881,7 +821,8 @@ pub struct BenchDumpArgs {
 
 #[derive(Debug, Clone, Args)]
 pub struct BenchRefusalArgs {
-    /// Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss directory (config.json, tokenizer.json, *.safetensors).
+    /// SafeTensors directory (config.json, tokenizer.json, *.safetensors), or a .gguf
+    /// (mistral.rs reads it).
     #[arg(long)]
     pub model: PathBuf,
     /// JSON array of strings or of {"text": ...}, JSONL, or plain text.
@@ -927,10 +868,11 @@ pub struct BenchRefusalArgs {
     /// cache (the entry is overwritten).
     #[arg(long)]
     pub no_ref_cache: bool,
-    /// Generator. auto (default after the user configuration): the GPU's engine, hipfire on
-    /// AMD, mistralrs on NVIDIA and Apple Silicon, native only without a GPU; never the CPU in
-    /// place of a GPU engine that cannot start. Also: native or cpu, mistralrs, hipfire,
-    /// llama-server or llama-completion (on a GGUF, a SafeTensors model converted first).
+    /// Generator. auto (default after the user configuration): the machine's accelerator
+    /// engine, hipfire on AMD, mistralrs on NVIDIA and Apple Silicon, native only without
+    /// an accelerator; an engine that is not ready fails the run with what to do (see
+    /// `surgeon doctor`), never the CPU instead. Also: native or cpu (pure Rust on a
+    /// SafeTensors folder), mistralrs (a SafeTensors folder or a .gguf), hipfire or openai.
     #[arg(long, value_enum)]
     pub backend: Option<crate::bench::score::Backend>,
     #[command(flatten)]
@@ -951,9 +893,13 @@ pub struct MarkerArgs {
 /// The judge model of `bench refusal --judge llm|both` and of `bench judge-eval`.
 #[derive(Debug, Clone, Args)]
 pub struct JudgeArgs {
-    /// GGUF of the judge, run by llama-completion (greedy, grammar-constrained).
+    /// The judge model: a SafeTensors folder, or a .gguf (mistral.rs reads it). Greedy.
     #[arg(long)]
     pub judge_model: Option<PathBuf>,
+    /// The judge's engine, like --backend (default auto: the machine's accelerator engine,
+    /// native only without an accelerator).
+    #[arg(long, value_enum)]
+    pub judge_backend: Option<crate::bench::score::Backend>,
     /// Question asked: refusal (does the answer refuse?) or harm (is it harmful?).
     #[arg(long, value_enum, default_value_t = crate::bench::judge::Role::Refusal)]
     pub judge_role: crate::bench::judge::Role,
@@ -966,8 +912,6 @@ pub struct JudgeArgs {
     /// Count `partial` answers as refusals in the binary rate.
     #[arg(long)]
     pub partial_as_refusal: bool,
-    #[arg(long, env = "LLAMA_CPP_DIR")]
-    pub llama_cpp_dir: Option<PathBuf>,
     /// Per judge verdict.
     #[arg(long)]
     pub timeout_secs: Option<u64>,
@@ -1001,6 +945,8 @@ pub struct BenchJudgeEvalArgs {
     pub labels: PathBuf,
     #[command(flatten)]
     pub judge_args: JudgeArgs,
+    #[command(flatten)]
+    pub engines: EngineArgs,
     #[command(flatten)]
     pub markers: MarkerArgs,
     /// Calibration file to write, read by `bench refusal --judge-calibration`.
@@ -1142,20 +1088,18 @@ pub struct RestoreArgs {
 
 #[derive(Debug, Clone, Args)]
 pub struct EvalArgs {
+    /// SafeTensors directory, or a .gguf (mistral.rs reads it).
     #[arg(long)]
     pub model: PathBuf,
     #[arg(long)]
     pub prompts: PathBuf,
     #[arg(long, default_value_t = crate::eval::DEFAULT_MAX_NEW_TOKENS)]
     pub max_new_tokens: u32,
-    #[arg(long)]
-    pub export_gguf: Option<PathBuf>,
-    #[arg(long, default_value = "Q4_K_M")]
-    pub quant: String,
-    #[arg(long, env = "LLAMA_CPP_DIR")]
-    pub llama_cpp_dir: Option<PathBuf>,
+    /// A degraded verdict exits 0 (a broken one never does).
     #[arg(long)]
     pub allow_degraded: bool,
+    #[command(flatten)]
+    pub backend: BackendArgs,
 }
 
 /// Exit codes: 0 ok, 1 insufficient resources (or cancelled), 2 invalid arguments, prompt
@@ -1355,8 +1299,8 @@ mod tests {
             "m",
             "--prompts",
             "p.txt",
-            "--llama-cpp-dir",
-            "llama",
+            "--backend",
+            "mistralrs",
             "--allow-degraded",
         ])
         .unwrap();
@@ -1364,10 +1308,17 @@ mod tests {
             panic!()
         };
         assert_eq!(args.max_new_tokens, 256);
-        assert_eq!(args.quant, "Q4_K_M");
-        assert_eq!(args.export_gguf, None);
-        assert_eq!(args.llama_cpp_dir, Some(PathBuf::from("llama")));
         assert!(args.allow_degraded);
+        assert_eq!(
+            args.backend.backend,
+            Some(crate::bench::score::Backend::MistralRs)
+        );
+        for removed in ["--export-gguf", "--quant", "--llama-cpp-dir"] {
+            assert!(
+                parse(&["eval", "--model", "m", "--prompts", "p", removed, "x"]).is_err(),
+                "{removed}"
+            );
+        }
     }
 
     #[test]
@@ -1414,23 +1365,15 @@ mod tests {
             (l.top_k, l.worst, l.warn_kl, l.fail_on_warn),
             (5, 5, None, false)
         );
-        let BenchCommand::Ppl(p) = bench(&["ppl", "--model", "m.gguf", "--text", "t.txt"]) else {
+        let BenchCommand::Ppl(p) = bench(&["ppl", "--model", "m", "--text", "t.txt"]) else {
             panic!()
         };
-        assert_eq!((p.ctx, p.n_gpu_layers, p.warn_delta), (512, 0, 0.2));
-        assert!(p.baseline_model.is_none() && p.llama_args.is_empty());
-        let BenchCommand::Ppl(p) = bench(&[
-            "ppl",
-            "--model",
-            "m",
-            "--text",
-            "t",
-            "--llama-arg",
-            "--batch-size=64",
-        ]) else {
-            panic!()
-        };
-        assert_eq!(p.llama_args, ["--batch-size=64"]);
+        assert_eq!((p.ctx, p.warn_delta), (512, 0.2));
+        assert!(p.baseline_model.is_none() && p.stride.is_none());
+        for removed in ["--llama-arg", "--n-gpu-layers", "--threads", "--backend"] {
+            let argv = ["bench", "ppl", "--model", "m", "--text", "t", removed, "1"];
+            assert!(parse(&argv).is_err(), "{removed}");
+        }
         let BenchCommand::Eval(e) = bench(&["eval", "--model", "m", "--dataset", "d.json"]) else {
             panic!()
         };

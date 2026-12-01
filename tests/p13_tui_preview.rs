@@ -20,7 +20,6 @@ use tokenizers::pre_tokenizers::whitespace::Whitespace;
 use tokenizers::{AddedToken, Tokenizer};
 use weight_surgeon::app::{self, exit, AppDeps};
 use weight_surgeon::cli::{Commands, TuiArgs};
-use weight_surgeon::eval::{CommandOutput, CommandRunner, EvalError};
 use weight_surgeon::extract::generate::{
     eos_ids_from_dir, GenRequest, GenStats, Qwen2State, Steering, TokenSource,
 };
@@ -73,28 +72,10 @@ impl HardwareProbe for FakeProbe {
     }
 }
 
-struct NullRunner;
-
-impl CommandRunner for NullRunner {
-    fn run(
-        &self,
-        _program: &Path,
-        _args: &[String],
-        _cwd: Option<&Path>,
-    ) -> weight_surgeon::eval::Result<CommandOutput> {
-        Ok(CommandOutput {
-            status_code: 0,
-            stdout: String::new(),
-            stderr: String::new(),
-        })
-    }
-}
-
 fn deps(available: u64) -> AppDeps {
     AppDeps {
         probe: Box::new(FakeProbe(available)),
-        runner: Box::new(NullRunner),
-        generator_factory: Box::new(|_, _| Err(EvalError::InvalidConfig("unused".into()))),
+        generator_factory: None,
         interrupted: Arc::new(AtomicBool::new(false)),
         ui: UiConfig {
             out: ColorMode::Plain,

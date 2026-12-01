@@ -53,7 +53,7 @@ Both approaches have their place. This table is qualitative: it contains no meas
 - It does not train or fine-tune anything, and it does not download models.
 - `patch.json` edits MLP projections only. `diff` and `lora` also cover attention tensors.
 - `extract`, `autotune`, `bench dump` and the preview tab run Qwen2 / Qwen2.5 (`model_type: "qwen2"`) only, on the CPU.
-- It does not run a chat server or an inference API. `eval` and `bench ppl|eval` drive an external llama.cpp that you provide.
+- It does not run a chat server or an inference API. `eval` and `bench eval|refusal` generate through the inference engines described in [section 4.6](#engines); `bench ppl` is a native Rust forward.
 - The `.surgery` format is applied from the CLI only, not through MCP, and the dashboard is not exposed through MCP either.
 - It cannot guarantee that an edit does what you intend or keeps the model safe: you must measure.
 
@@ -430,17 +430,17 @@ What it means: this patch changed the model a lot on these prompts (KL 0.41 agai
 
 `surgeon-gui.exe` is a double-click application on top of the same engine: an AI agent you
 talk to in an IDE-like window (a full scan of the model, or one precise problem), a first-run
-wizard that checks your machine (GPU, Vulkan, RAM, disk) and installs llama.cpp for you, and
+wizard that checks your machine (GPU, RAM, disk) and picks the inference engine for you, and
 the 3D weight graph. Nothing is downloaded without your explicit
 consent next to the URL, size and SHA-256, and nothing is sent anywhere.
 
 - **Install**: the per-user installer (no administrator rights) or the portable ZIP from the
   release page, with `SHA256SUMS`. Both include the `surgeon` command line. Unsigned builds
   trigger a Windows SmartScreen warning: see [DESKTOP.md](DESKTOP.md).
-- **First run**: language, machine diagnostic, llama.cpp (Vulkan GPU or CPU, recorded as your
-  trusted toolchain), workspace folder, optional sample model (Qwen2.5-0.5B-Instruct), tour.
+- **First run**: language, machine diagnostic, inference engine (mistral.rs or hipfire from your
+  GPU), workspace folder, optional sample model (Qwen2.5-0.5B-Instruct), tour.
   Replay it from the home screen; the **Diagnostics** page repairs or reinstalls each part.
-- **Results and model export**: a perplexity run in the Results tab shows `before → after · Δ %` with a green, amber or red dot (up to +2 %, up to +5 %, above). The export button offers `SafeTensors` (the Modelfile points at the working copy), `GGUF Q8_0` or `GGUF Q4_K_M`: the Studio then quantizes the SafeTensors copy natively in Rust (no llama.cpp, no python), as a cancellable job; see [STUDIO.md](STUDIO.md).
+- **Results and model export**: a perplexity run in the Results tab shows `before → after · Δ %` with a green, amber or red dot (up to +2 %, up to +5 %, above). The export button offers `SafeTensors` (the Modelfile points at the working copy), `GGUF Q8_0` or `GGUF Q4_K_M`: the Studio then quantizes the SafeTensors copy natively in Rust (no external tool, no python), as a cancellable job; see [STUDIO.md](STUDIO.md).
 - **Check it works**: run the self-test below (exit code 0 or 1).
 - **Your own agent instead**: Claude Code, Codex or OpenCode can drive the same engine with
   the `weight-surgeon` skill; see [two ways to work](#two-modes).
@@ -472,7 +472,7 @@ The Model Context Protocol (MCP) lets an AI assistant call external tools throug
 | `surgeon_inspect` | Layers and MLP matrices, optional statistics. |
 | `surgeon_apply` | Applies a patch in place (`dry_run` to check first); `gguf: true` for a quantized GGUF. |
 | `surgeon_restore` | Puts the model back byte for byte from the last checkpoint (the state before the last `surgeon_apply`), named backups or the origin model (`from_origin`, read in `--allow-read`); SHA-256 of every file before and after. The rollback after a regression measured by `surgeon_bench`. |
-| `surgeon_doctor` | Whether the machine is ready for a campaign: RAM and the largest model in f32 or bf16, cores, reference cache, hipfire daemon (a GPU at 0 MB means a restart), the GPU (vendor, engine `auto` runs, `llama-server` found and the GPUs it lists). Read only. |
+| `surgeon_doctor` | Whether the machine is ready for a campaign: RAM and the largest model in f32 or bf16, cores, reference cache, hipfire daemon (a GPU at 0 MB means a restart), the GPU (vendor, engine `auto` runs). Read only. |
 | `surgeon_compose` | One direction from several extracted vectors, orthogonal to the capability directions to preserve (modified Gram-Schmidt, f64), and the `project_out` patch that removes it with its recipe. Writes files, never a model. |
 | `surgeon_eval` | Loop and expectation checks, conditional GGUF export. |
 | `surgeon_extract` | Steering vector from a Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss layer, or from every layer of a sweep (`layers`). |
@@ -483,7 +483,7 @@ The Model Context Protocol (MCP) lets an AI assistant call external tools throug
 | `surgeon_lora` | `mode` `merge` (adapter folded in place) or `extract` (adapter written). |
 | `surgeon_pipeline` | Decision on a patch: `action` `plan`, `start` (background worker, returns a `job_id` at once), `status`, `cancel`, `report`, `promote_patch` ([PIPELINE.md](PIPELINE.md)). |
 | `surgeon_graph` | Residual-stream write/read graph with certified spectral bounds; bounded summary, or files with `out_dir`. |
-| `surgeon_backends` | GPUs and inference engines of the machine (hipfire for AMD, mistralrs for NVIDIA and Apple Silicon, `llama-server` as the universal GPU engine, native without a GPU), the user configuration and the recommended backend; read only. |
+| `surgeon_backends` | GPUs and inference engines of the machine (hipfire for AMD, mistralrs for NVIDIA and Apple Silicon, native without a GPU), the user configuration and the recommended backend; read only. |
 | `surgeon_files` | Working files of an agent without file tools: `list` and `read` in the allowed folders, read-only roots included, `write` of text files under `work/` only. |
 | `surgeon_checkpoint` | Instant snapshots of a working copy under `work/checkpoints/<id>/`: `action` `create` (hard links, a copy on another volume, SHA-256 manifest, label, metrics and parent), `list` (the tree and the real disk footprint, a shared file counted once) and `restore` (checkpoint verified, then an atomic folder swap). An apply copies a file shared with a checkpoint before writing it, so a checkpoint never changes; tools cannot write under the store. |
 | `surgeon_sweep` | Automatic Pareto sweep: every point of vectors x `layers` windows x `alphas` is applied to the working copy, measured (target success rate, drift against the start), kept as a checkpoint when it improves the front within `max_drift`, rolled back otherwise; returns the non-dominated points and leaves the copy on the best compromise. |
@@ -519,7 +519,7 @@ The first call (`surgeon_check` on `qwen2-mini`) succeeds; the second asks for `
 - `--allow-dir` (repeatable, else `SURGEON_MCP_ALLOW_DIRS`, else the current folder): every path is resolved by the system (symbolic links, `..`) and must fall under an allowed folder; relative paths are relative to the first one.
 - `--read-only`: refuses every tool that writes (`surgeon_apply`, `surgeon_restore`, `surgeon_compose`, `surgeon_extract`, GGUF exports, `surgeon_bench` in `dump` and `judge_sample` modes or `judge_eval` with `out`, `surgeon_autotune` with `out`, `surgeon_diff`, `surgeon_lora`, `surgeon_graph` with `out_dir` or `cache_dir`, `surgeon_pipeline` `start`, `cancel` and `promote_patch`).
 - Backup imposed: a verified SHA-256 backup precedes any write, and a failed backup blocks the write. `backup: false` in a patch is honored only with `--allow-no-backup`.
-- Cancellation: `notifications/cancelled` stops the running call, rolls back a partial patch and kills the running llama.cpp process; a cancelled extraction or dump leaves no file.
+- Cancellation: `notifications/cancelled` stops the running call, rolls back a partial patch and kills the running engine process; a cancelled extraction or dump leaves no file.
 - Shutdown: closing stdin, which is how an MCP client stops the server, cancels the running call the same way and answers nothing more, not even requests already sent. The server exits once that call has returned, and after 3 s even if it has not. A script must read its replies before it closes stdin.
 - Progress: with a `progressToken`, a `notifications/progress` is sent per tensor, prompt or chunk.
 - A panic during a tool becomes a JSON-RPC error and the server keeps running.
@@ -577,49 +577,29 @@ If the client cannot find `surgeon`, use the absolute path of the binary as `com
 4. `surgeon_extract` a direction (at least eight prompts per set).
 5. `surgeon_apply` with `dry_run: true`, read the tensors it lists.
 6. `surgeon_apply` for real; the backup is imposed.
-7. `surgeon_bench` `dump` again, then `logits`, then `ppl` and `eval` if llama.cpp is available.
+7. `surgeon_bench` `dump` again, then `logits`, then `ppl` and `eval`.
 8. Decide from the measured numbers. If it is bad, restore the backup. Announce no result that was not measured.
 
 This is what the `safe-surgery-workflow` skill of the Claude Code plugin tells the agent; the `weight-surgeon` skill ([section 4.8](#two-modes)) teaches the Studio's whole method. The same recipe from a shell, with the commands of [path A](#path-a): `check`, `extract`, `apply --dry-run`, `apply`, `bench dump`, `bench logits`.
 
-<a id="llama-cpp"></a>
-### 4.6 llama.cpp: what is used and how it is found
+<a id="engines"></a>
+### 4.6 Inference engines: what is used and how it is found
 
-llama.cpp is optional and never bundled. It is used only by `eval`, `bench ppl`, `bench eval|refusal` with a llama backend (`--backend llama`, `llama-server`, `llama-completion`), and for the GGUF export. The binaries and scripts looked for by the code:
+Nothing external is bundled. `bench ppl` is a native Rust forward on a SafeTensors folder (sliding windows, log-softmax in f64). `eval`, `bench eval`, `bench refusal`, the LLM judges and `pipeline` generate through `--backend`: `auto` (default: hipfire on AMD, mistralrs on NVIDIA and Apple Silicon, native only without a GPU; an engine that is not ready fails the run, there is no silent CPU fallback), `native` (alias `cpu`), `mistralrs`, `hipfire` or `openai`. A `.gguf` model is run by mistral.rs.
 
-| Used by | File looked for |
+| Backend | Where it is found |
 | --- | --- |
-| `eval` | `llama-cli` |
-| `eval --export-gguf` | `convert_hf_to_gguf.py` (or the legacy `convert-hf-to-gguf.py`) and its Python requirements, then `llama-quantize` (or `quantize`) |
-| `bench ppl` | `llama-perplexity` (or the older `perplexity`) |
-| `bench eval` | `llama-completion`, else `llama-cli` |
-| `bench eval --backend llama-server` | `llama-server` |
-
-Search order: the folder given by `--llama-cpp-dir`, then the folder of the `LLAMA_CPP_DIR` environment variable (in both, the sub-folders `build/bin`, `build/bin/Release` and `build` are tried too), then the copy installed by `surgeon backend install llama-cpp` (Vulkan `llama-server`, no manual download), then the folders of `PATH`.
-
-A SafeTensors folder given to a llama.cpp backend is converted to a temporary GGUF. With a `--llama-cpp-dir` that holds `convert_hf_to_gguf.py` that script does it (any supported architecture, Python required). Otherwise, for a Qwen2, Llama (2, 3, 3.1, 3.2), Mistral, Gemma, Gemma 2 or Phi-3 model, `surgeon` converts it itself in pure Rust (f16 matrices, f32 norms and biases, the vocabulary of `tokenizer.json`, the Q/K layout and rope tensors llama.cpp expects): no Python, so the prebuilt binaries-only releases work. What is refused, and why, is in [BACKENDS.md](BACKENDS.md).
+| `native` | built in |
+| `mistralrs` | `--mistralrs-bin`, else `--mistralrs-dir` or `$MISTRALRS_DIR`, else the `PATH`; or built into `surgeon` with `--features cuda` or `metal` |
+| `hipfire` | a running daemon (`--hipfire-url`), or the `hipfire` binary (`--hipfire-bin`) |
+| `openai` | `--url` of a remote OpenAI-compatible server |
 
 ```bash
-# bash: pass the folder once per command, or export it for the session
-export LLAMA_CPP_DIR=$HOME/llama.cpp
-surgeon bench ppl --model model.gguf --text text.txt --llama-cpp-dir $HOME/llama.cpp
+surgeon backend detect          # what this machine offers and what auto runs
+surgeon bench eval --model ./patched --dataset gsm_dev.jsonl --backend mistralrs
 ```
 
-```powershell
-# PowerShell
-$env:LLAMA_CPP_DIR = "$env:USERPROFILE\llama.cpp"
-```
-
-Through MCP the operator sets `LLAMA_CPP_DIR` for the server; the agent does not choose it.
-
-**GPU on Windows (Vulkan, AMD or any Vulkan 1.2 card).** Download the `llama-<build>-bin-win-vulkan-x64.zip` asset of a [llama.cpp release](https://github.com/ggml-org/llama.cpp/releases) into `%USERPROFILE%\tools\llama-vulkan`, outside any repository, let `surgeon backend detect --save` find it and remember it (it lists the card, then writes the user configuration, see [BACKENDS.md](BACKENDS.md)), or point `LLAMA_CPP_DIR` at it for the session (`$env:LLAMA_CPP_DIR = "$env:USERPROFILE\tools\llama-vulkan"`) or pass `--llama-cpp-dir`, then run the bench:
-
-```powershell
-& "$env:LLAMA_CPP_DIR\llama-server.exe" --list-devices
-surgeon bench eval --model C:\models\Qwen2.5-0.5B-Instruct --dataset gsm_dev.jsonl --backend llama-server --gpu-layers 99
-```
-
-`--gpu-layers 99` offloads every layer. Measured on a Radeon RX 7600 XT (16 GB), Qwen2.5-0.5B-Instruct, 30 GSM8K questions of 256 tokens: 17 min 02 s on the CPU, 39 s on the GPU, the same 26/30 ([details](validation/qwen2.5-0.5b-validation.md)). `surgeon pipeline` takes the same backend (`--backend llama-server`, a `backend` block in `pipeline.json`, or the user configuration) for its binary pillars; the drift pillars stay native.
+The LLM judges take their own engine with `--judge-backend` (same values, default `auto`). Details and the user configuration: [BACKENDS.md](BACKENDS.md).
 
 <a id="architecture"></a>
 ### 4.7 Architecture and plugins

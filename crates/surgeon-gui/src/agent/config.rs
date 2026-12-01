@@ -23,7 +23,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub enum ProviderKind {
     Anthropic,
     OpenAi,
-    /// Any OpenAI-compatible endpoint: OpenRouter, Ollama, LM Studio, `llama-server`.
+    /// Any OpenAI-compatible endpoint: OpenRouter, Ollama, LM Studio, vLLM.
     Compatible,
     /// The Claude Code CLI, on the claude.ai account it is signed in with: its own loop.
     ClaudeCode,

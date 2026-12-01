@@ -17,7 +17,6 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use weight_surgeon::app::{self, AppDeps};
-use weight_surgeon::eval::{CommandOutput, CommandRunner, EvalError};
 use weight_surgeon::graph::layout;
 use weight_surgeon::graph::output::GraphReport;
 use weight_surgeon::graph::stream::GraphPatch;
@@ -42,24 +41,10 @@ impl HardwareProbe for FakeProbe {
     }
 }
 
-struct NoRunner;
-
-impl CommandRunner for NoRunner {
-    fn run(
-        &self,
-        _: &Path,
-        _: &[String],
-        _: Option<&Path>,
-    ) -> weight_surgeon::eval::Result<CommandOutput> {
-        Err(EvalError::Generator("unused".into()))
-    }
-}
-
 fn deps() -> AppDeps {
     AppDeps {
         probe: Box::new(FakeProbe),
-        runner: Box::new(NoRunner),
-        generator_factory: Box::new(|_, _| Err(EvalError::Generator("unused".into()))),
+        generator_factory: None,
         interrupted: Arc::new(AtomicBool::new(false)),
         ui: weight_surgeon::ui::UiConfig {
             out: weight_surgeon::ui::ColorMode::Plain,

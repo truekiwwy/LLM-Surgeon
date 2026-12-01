@@ -188,14 +188,8 @@ pub fn worker_command(
     if let Some(b) = flags.backend {
         cmd.args(["--backend", b.label()]);
     }
-    if let Some(n) = flags.gpu_layers {
-        cmd.arg("--gpu-layers").arg(n.to_string());
-    }
     if let Some(n) = flags.batch_size {
         cmd.arg("--batch-size").arg(n.to_string());
-    }
-    if let Some(dir) = &flags.llama_cpp_dir {
-        cmd.arg("--llama-cpp-dir").arg(dir);
     }
     for (flag, path) in [
         ("--mistralrs-dir", &flags.mistralrs_dir),
