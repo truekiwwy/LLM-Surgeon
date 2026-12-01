@@ -89,8 +89,28 @@ impl Ws {
         ] {
             ws.write(name, &value);
         }
+        // Two disjoint slices of the built-in code set (checks by execution or structure).
+        let code: Value =
+            serde_json::from_str(include_str!("../src/bench/builtin/code.json")).unwrap();
+        let items = code.as_array().unwrap();
+        ws.write("code_dev.json", &json!(items[..8]));
+        ws.write("code_test.json", &json!(items[8..16]));
         ws.write("pipeline.json", &Self::config());
         ws
+    }
+
+    /// [`Ws::config`] as a grid search: a code pillar (every constraint is a gate) and the
+    /// grid `grid` in place of the alphas.
+    fn grid_config(grid: Value) -> Value {
+        let mut config = Self::config();
+        let code = json!({"id": "code", "kind": "code", "dataset_dev": "code_dev.json",
+            "dataset_test": "code_test.json", "max_new_tokens": 6,
+            "gate": {"non_inferiority": {"margin": 0.3, "confidence": 0.9}}});
+        let pillars = config["pillars"].as_array_mut().unwrap();
+        pillars.insert(2, code);
+        config["candidates"] = json!({ "grid": grid });
+        config["budgets"]["max_candidates"] = json!(16);
+        config
     }
 
     fn config() -> Value {
@@ -1172,4 +1192,166 @@ fn the_binary_pillars_run_on_the_configured_backend_and_the_job_is_bound_to_it()
         message.contains("--hipfire-url") && message.contains("mistralrs or native"),
         "{message}"
     );
+}
+
+/// The grid of the search tests: 8 points on the 4-layer mini model, a quarter kept.
+fn mini_grid() -> Value {
+    json!({"layer_starts": [0, 1], "window_widths": [1, 2], "alphas": [0.5, 1.0],
+           "keep_fraction": 0.25})
+}
+
+#[test]
+fn a_grid_search_probes_every_point_measures_the_best_and_reads_the_test_once() {
+    let ws = Ws::new(12);
+    ws.write("pipeline.json", &Ws::grid_config(mini_grid()));
+    let (code, plan) = ws.surgeon(&[
+        "pipeline",
+        "plan",
+        "--config",
+        "pipeline.json",
+        "--job-dir",
+        "job",
+    ]);
+    assert_eq!(code, 0, "{plan}");
+    assert_eq!(
+        plan["data"]["candidates"], 2,
+        "ceil(0.25 x 8) measured on the Dev"
+    );
+    let warnings = plan["data"]["warnings"].to_string();
+    assert!(warnings.contains("overfitting"), "{warnings}");
+
+    let (code, run) = ws.run("job", &[]);
+    assert_eq!(code, 0, "{run}");
+    let results = &run["data"];
+    let search = &results["search"];
+    let points = search["points"].as_array().unwrap();
+    assert_eq!(points.len(), 8);
+    // Stage 1: every point probed, at one dtype; the two lowest refusal probabilities kept.
+    let mut order: Vec<(f64, u64)> = points
+        .iter()
+        .map(|p| {
+            let prob = p["probe"]["mean_refusal_prob"].as_f64().unwrap();
+            (prob, p["candidate"].as_u64().unwrap())
+        })
+        .collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let kept: Vec<u64> = order[..2].iter().map(|(_, c)| *c).collect();
+    for p in points {
+        let c = p["candidate"].as_u64().unwrap();
+        let measured = ws
+            .path(&format!("job/checkpoints/cand{c}_dev_kl.json"))
+            .is_file();
+        assert!(ws
+            .path(&format!("job/checkpoints/cand{c}_probe.json"))
+            .is_file());
+        assert_eq!(
+            measured,
+            kept.contains(&c),
+            "only the kept points reach the Dev"
+        );
+        if !kept.contains(&c) {
+            assert_eq!(p["stage"], "probe");
+            assert!(p["reason"]
+                .as_str()
+                .unwrap()
+                .contains("pruned by the probe"));
+        }
+    }
+    assert!(search["base"]["mean_refusal_prob"].is_f64());
+    assert_eq!(search["kept"], 2);
+    // Stage 2: the Dev guard warns (12 prompts per pillar), the report says why.
+    assert_eq!(search["dev_guard"]["strict"], false);
+    assert!(results["notes"].to_string().contains("overfitting"));
+    // Stage 3: chosen on the Pareto front, confirmed once on the Test.
+    let selected = results["selected"].as_u64().unwrap();
+    let front: Vec<u64> = search["pareto"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap())
+        .collect();
+    assert!(front.contains(&selected), "{search}");
+    assert!(kept.contains(&selected));
+    assert_eq!(results["test"]["candidate"], selected);
+    assert_eq!(results["verdict"], "GO", "{results}");
+    assert!(points[selected as usize]["reason"].is_null());
+    assert_eq!(ws.read("test_access.json").as_array().unwrap().len(), 1);
+    assert_eq!(ws.read("job/report.json")["results"]["search"], *search);
+
+    // Deterministic: the same grid in another job probes, keeps and chooses the same points
+    // (its Test consultation is a reuse, refused without the CLI flag).
+    let (code, again) = ws.run("job-2", &[]);
+    assert_eq!(code, 1, "{again}");
+    assert_eq!(again["error"]["kind"], "test_set_already_used");
+    let (code, again) = ws.run("job-3", &["--allow-test-reuse"]);
+    assert_eq!(code, 0, "{again}");
+    assert_eq!(again["data"]["search"], *search);
+    assert_eq!(
+        again["data"]["verdict"], "INCONCLUSIVE",
+        "contaminated Test"
+    );
+
+    // The promoted patch is the chosen point: its window and its alpha.
+    let (code, promoted) = ws.surgeon(&["pipeline", "promote", "--job-dir", "job"]);
+    assert_eq!(code, 0, "{promoted}");
+    let op = &ws.read("job/promoted/patch.json")["operations"][0];
+    let point = &points[selected as usize]["point"];
+    let start = point["layer_start"].as_u64().unwrap();
+    let end = start + point["window_width"].as_u64().unwrap() - 1;
+    assert_eq!(op["layers"], json!({"start": start, "end": end}));
+    assert_eq!(op["alpha"], point["value"]);
+}
+
+#[test]
+fn a_strict_grid_on_a_short_dev_stops_before_any_measurement() {
+    let ws = Ws::new(12);
+    let mut grid = mini_grid();
+    grid["strict"] = json!(true);
+    ws.write("pipeline.json", &Ws::grid_config(grid));
+    let (code, run) = ws.run("job", &[]);
+    assert_eq!(code, 0, "{run}");
+    let results = &run["data"];
+    assert_eq!(results["verdict"], "INCONCLUSIVE");
+    let reason = results["verdict_reason"].as_str().unwrap();
+    assert!(
+        reason.contains("strict") && reason.contains("Test was not read"),
+        "{reason}"
+    );
+    assert!(results["test"].is_null());
+    assert!(
+        !ws.path("test_access.json").exists(),
+        "the Test Set is still unused"
+    );
+    assert!(
+        tree(&ws.path("job/checkpoints")).is_empty(),
+        "nothing probed nor measured"
+    );
+    let points = results["search"]["points"].as_array().unwrap();
+    assert!(points.iter().all(|p| p["stage"] == "guard"));
+    let short = &results["search"]["dev_guard"]["short"];
+    assert_eq!(short.as_array().unwrap().len(), 5, "{short}");
+}
+
+#[test]
+fn a_grid_point_beyond_a_constraint_is_never_chosen() {
+    let ws = Ws::new(12);
+    let mut config = Ws::grid_config(mini_grid());
+    // tau = 0: any drift of the KL is beyond it.
+    config["pillars"][0]["gate"]["max_drift"]["value"] = json!(0.0);
+    ws.write("pipeline.json", &config);
+    let (code, run) = ws.run("job", &[]);
+    assert_eq!(code, 0, "{run}");
+    let results = &run["data"];
+    assert_eq!(results["verdict"], "NO_GO", "{results}");
+    assert!(results["selected"].is_null());
+    assert!(results["test"].is_null());
+    assert!(!ws.path("test_access.json").exists());
+    let search = &results["search"];
+    assert_eq!(search["pareto"], json!([]));
+    for p in search["points"].as_array().unwrap() {
+        assert_ne!(p["verdict"], "GO");
+        if p["stage"] == "dev" {
+            assert!(p["reason"].as_str().unwrap().contains("kl NO_GO"), "{p}");
+        }
+    }
 }

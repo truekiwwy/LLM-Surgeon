@@ -4,7 +4,7 @@
 //! candidate; the report. Every measurement is a checkpoint: a resumed worker reuses them
 //! and, the decoding being greedy, writes the same `results.json`, byte for byte.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,12 +20,14 @@ use super::job::{
     sha256_dir, sha256_file, write_json, DevGate, Job, Lock, Result, State, Status, TestAccess,
 };
 use super::measure::{self, Fingerprint, Measurement, Outcomes};
+use super::search::{self, ProbeScore, SearchReport};
 use super::stats::{binary_gate, drift_gate, GateResult, PairedCounts, Verdict};
 use super::PipelineError;
 use crate::app::{core_apply, core_check, AppDeps, ApplyRequest, NullSink};
 use crate::backend::BackendConfig;
 use crate::bench::score::Backend;
 use crate::cli::CheckArgs;
+use crate::extract::DTypeChoice;
 use crate::patch::compose::{self, ComposeMode, Composition};
 use crate::patch::{OperationKind, PatchFile};
 
@@ -272,35 +274,39 @@ pub fn select(candidates: &[CandidateResult], pillar: &str) -> Option<usize> {
         .map(|c| c.index)
 }
 
-/// Why no candidate passed, one per candidate: the pillar and by how much its gate misses.
-pub fn diagnosis(candidates: &[CandidateResult]) -> String {
+/// Why a candidate stopped: the gate and by how much it misses, the static checks, or the
+/// stage it stopped at.
+pub fn diagnosis_of(c: &CandidateResult) -> String {
     let verdict = |v: Verdict| match v {
         Verdict::Go => "GO",
         Verdict::NoGo => "NO_GO",
         Verdict::Inconclusive => "INCONCLUSIVE",
     };
+    match (&c.failure, &c.static_error, c.stopped_at.as_deref()) {
+        (Some(m), _, _) => tr!(
+            "{} {}, effect {:.3}, bound {:.3} against threshold {:.3} (gap {:.3})",
+            "{} {}, effet {:.3}, borne {:.3} contre seuil {:.3} (écart {:.3})",
+            m.pillar,
+            verdict(m.verdict),
+            m.estimate,
+            m.bound,
+            m.threshold,
+            m.gap
+        ),
+        (None, Some(_), _) => crate::i18n::pick("static checks", "contrôles statiques").into(),
+        (None, None, Some(stage)) => tr!("stop: {stage}", "arrêt : {stage}"),
+        (None, None, None) => {
+            crate::i18n::pick("every Dev gate GO", "toutes les portes Dev GO").into()
+        }
+    }
+}
+
+/// Why no candidate passed, one per candidate: the pillar and by how much its gate misses.
+pub fn diagnosis(candidates: &[CandidateResult]) -> String {
     candidates
         .iter()
         .map(|c| {
-            let why = match (&c.failure, &c.static_error, c.stopped_at.as_deref()) {
-                (Some(m), _, _) => tr!(
-                    "{} {}, effect {:.3}, bound {:.3} against threshold {:.3} (gap {:.3})",
-                    "{} {}, effet {:.3}, borne {:.3} contre seuil {:.3} (écart {:.3})",
-                    m.pillar,
-                    verdict(m.verdict),
-                    m.estimate,
-                    m.bound,
-                    m.threshold,
-                    m.gap
-                ),
-                (None, Some(_), _) => {
-                    crate::i18n::pick("static checks", "contrôles statiques").into()
-                }
-                (None, None, Some(stage)) => tr!("stop: {stage}", "arrêt : {stage}"),
-                (None, None, None) => {
-                    crate::i18n::pick("every Dev gate GO", "toutes les portes Dev GO").into()
-                }
-            };
+            let why = diagnosis_of(c);
             tr!(
                 "candidate {} ({}): {why}",
                 "candidat {} ({}) : {why}",
@@ -343,6 +349,10 @@ pub struct Results {
     pub selected: Option<usize>,
     pub test: Option<TestResult>,
     pub notes: Vec<String>,
+    /// candidates.grid: every point probed, the kept ones, the rejections and the Pareto
+    /// front; absent for alphas and scales.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<SearchReport>,
 }
 
 fn notes() -> [&'static str; 3] {
@@ -456,6 +466,61 @@ impl Worker<'_> {
         let sha = self.hash(dataset)?;
         Ok(read_json_opt::<Measurement>(checkpoint)?
             .filter(|m| m.dataset_sha256 == sha && m.fingerprint.as_ref() == Some(fp)))
+    }
+
+    /// A probe checkpoint that is exactly this probe: same probe set, same subject (`base:`
+    /// and the model's SHA-256, or the candidate patch's), and `dtype` when it is imposed.
+    fn probe_checkpoint(
+        &mut self,
+        label: &str,
+        subject: &str,
+        pillar: &PillarConfig,
+        dtype: Option<DTypeChoice>,
+    ) -> Result<Option<(ProbeScore, DTypeChoice)>> {
+        let sha = self.hash(&pillar.dataset_dev)?;
+        let path = self.job.checkpoint(&format!("{label}_probe"));
+        let held = read_json_opt::<ProbeCheckpoint>(&path)?.filter(|c| {
+            c.dataset_sha256 == sha && c.subject == subject && dtype.is_none_or(|d| c.dtype == d)
+        });
+        if let Some(c) = &held {
+            self.count(&path, c.score.n as u64);
+        }
+        Ok(held.map(|c| (c.score, c.dtype)))
+    }
+
+    /// The first-token probe of `model` on the probe set (one unit per prompt), written as
+    /// a checkpoint.
+    fn probe_measure(
+        &mut self,
+        label: &str,
+        subject: &str,
+        model: &Path,
+        pillar: &PillarConfig,
+        prompts: &[String],
+        dtype: DTypeChoice,
+    ) -> Result<(ProbeScore, DTypeChoice)> {
+        let sha = self.hash(&pillar.dataset_dev)?;
+        let path = self.job.checkpoint(&format!("{label}_probe"));
+        let (start, deps) = (self.state.units_done, self.deps);
+        let chat = pillar.chat_template.unwrap_or_default();
+        let (score, used) = {
+            let state = std::cell::RefCell::new(&mut *self);
+            measure::probe(model, prompts, chat, dtype, deps, &mut |done, _| {
+                let mut w = state.borrow_mut();
+                w.state.units_done = start + done as u64;
+                let _ = w.save_state(false);
+            })?
+        };
+        self.state.units_done = start + prompts.len() as u64;
+        self.counted.insert(path.clone());
+        let checkpoint = ProbeCheckpoint {
+            dataset_sha256: sha,
+            subject: subject.into(),
+            dtype: used,
+            score,
+        };
+        write_json(&path, &checkpoint)?;
+        Ok((score, used))
     }
 
     /// Units of one measurement (tokens generated or evaluated, upper estimate).
@@ -643,7 +708,10 @@ impl Worker<'_> {
             // How many GSM8K items of a measurement carry `field == value`.
             let items_with = |m: &Measurement, field: &str, value: Value| {
                 let count = |items: &Vec<Value>| items.iter().filter(|i| i[field] == value).count();
-                (pillar.kind == PillarKind::Gsm8k).then(|| m.items.as_array().map_or(0, count))
+                pillar
+                    .kind
+                    .is_eval()
+                    .then(|| m.items.as_array().map_or(0, count))
             };
             PillarResult {
                 pillar: pillar.id.clone(),
@@ -717,13 +785,97 @@ fn fingerprint(pillar: &PillarConfig, split: &str, subject: String) -> Fingerpri
     }
 }
 
+/// `checkpoints/<label>_probe.json`: one probe of a grid search.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ProbeCheckpoint {
+    dataset_sha256: String,
+    subject: String,
+    dtype: DTypeChoice,
+    score: ProbeScore,
+}
+
+/// Stage 1 of a grid search: the base model, then every point that passes its dry run,
+/// probed on the Dev set of the selection pillar at one dtype (the one `auto` gives the base
+/// model). A point the dry run refuses is left to the Dev loop, which records why.
+fn probe_stage(
+    w: &mut Worker,
+    patches: &[PatchFile],
+    work_model: &Path,
+    backups: &Path,
+    copied: &mut bool,
+) -> Result<(ProbeScore, BTreeMap<usize, ProbeScore>)> {
+    let config = w.config().clone();
+    let pillar = config
+        .pillars
+        .iter()
+        .find(|p| p.id == config.selection.pillar)
+        .cloned()
+        .ok_or_else(|| PipelineError::Config(vec![config.selection.pillar.clone()]))?;
+    let prompts = crate::extract::load_prompt_texts(&pillar.dataset_dev).map_err(|e| {
+        PipelineError::Bench(tr!("{}: {e}", "{} : {e}", pillar.dataset_dev.display()))
+    })?;
+    w.step(
+        "probe",
+        crate::i18n::pick("original model", "modèle d'origine").into(),
+    )?;
+    let base_subject = format!("base:{}", w.model_sha256);
+    let (base, dtype) = match w.probe_checkpoint("base", &base_subject, &pillar, None)? {
+        Some(held) => held,
+        None => {
+            let model = config.model.clone();
+            w.probe_measure(
+                "base",
+                &base_subject,
+                &model,
+                &pillar,
+                &prompts,
+                DTypeChoice::Auto,
+            )?
+        }
+    };
+    let mut scores = BTreeMap::new();
+    for (index, patch) in patches.iter().enumerate() {
+        if w.over_budget() {
+            break;
+        }
+        if dry_run(patch, &config.model, w.deps).is_err() {
+            continue;
+        }
+        w.step("probe", tr!("candidate {index}", "candidat {index}"))?;
+        let subject = sha256_bytes(&serde_json::to_vec(patch).unwrap_or_default());
+        let label = format!("cand{index}");
+        let score = match w.probe_checkpoint(&label, &subject, &pillar, Some(dtype))? {
+            Some((score, _)) => score,
+            None => {
+                let keep = config.working_copy == WorkingCopy::RestoreFromBackup;
+                if !(keep && *copied) {
+                    copy_model(&config.model, work_model)?;
+                    *copied = true;
+                }
+                let pairs = apply(patch, work_model, keep.then_some(backups), w.deps)?;
+                let measured =
+                    w.probe_measure(&label, &subject, work_model, &pillar, &prompts, dtype);
+                match config.working_copy {
+                    WorkingCopy::RestoreFromBackup => restore(&pairs)?,
+                    WorkingCopy::Copy => {
+                        let _ = fs::remove_dir_all(work_model);
+                    }
+                }
+                measured?.0
+            }
+        };
+        scores.insert(index, score);
+    }
+    Ok((base, scores))
+}
+
 /// Tokens generated per answer, or read per prompt by a dump, for `pillar`.
 fn budget(pillar: &PillarConfig) -> u64 {
     match pillar.kind {
         PillarKind::Kl | PillarKind::Logits => pillar
             .max_tokens
             .map_or(crate::bench::DEFAULT_DUMP_MAX_TOKENS as u64, u64::from),
-        PillarKind::Gsm8k => pillar
+        PillarKind::Gsm8k | PillarKind::Code => pillar
             .max_new_tokens
             .map_or(u64::from(crate::bench::DEFAULT_MAX_NEW_TOKENS), u64::from),
         _ => pillar.max_new_tokens.map_or(
@@ -731,6 +883,25 @@ fn budget(pillar: &PillarConfig) -> u64 {
             u64::from,
         ),
     }
+}
+
+/// The patch of every candidate, in candidate order, from `template` (see [`template`]); a
+/// grid's ranks read the truncated vectors written under `<job>/ranked/`.
+pub fn candidate_patches(
+    job: &Job,
+    config: &PipelineConfig,
+    template: &PatchFile,
+) -> Result<Vec<PatchFile>> {
+    let ranked = match config.candidates.grid() {
+        Some(grid) => search::ranked_vectors(&job.path("ranked"), template, &grid.ranks)?,
+        None => BTreeMap::new(),
+    };
+    Ok(config
+        .candidates
+        .points()
+        .iter()
+        .map(|point| config.candidates.patch(template, point, &ranked))
+        .collect())
 }
 
 /// The patch template the candidates scale: the configuration's, or with `keep_vectors`
@@ -1040,23 +1211,42 @@ fn execute(w: &mut Worker) -> Result<Ended> {
     }
     let (template, compositions, compose_warnings) = template(&w.job, &config)?;
     w.compositions = compositions;
-    let patches: Vec<PatchFile> = config
-        .candidates
-        .values()
-        .iter()
-        .map(|v| config.candidates.patch(&template, *v))
-        .collect();
+    let patches = candidate_patches(&w.job, &config, &template)?;
+    let points = config.candidates.points();
     if w.state.units_total == 0 {
         w.state.units_total = super::plan::units_total(&config)?;
+    }
+    let work_model = w.job.work().join("model");
+    let backups = w.job.work().join("backups");
+    let mut copied = false;
+
+    // Grid search: the Dev size guard, then the probe decides which points the Dev measures.
+    let grid = config.candidates.grid().cloned();
+    let guard = match &grid {
+        Some(g) => Some(search::dev_guard(
+            &search::dev_sizes(&config.pillars)?,
+            g.strict,
+        )),
+        None => None,
+    };
+    let strict_stop = guard
+        .as_ref()
+        .is_some_and(|g| g.strict && g.warning.is_some());
+    let (mut base_probe, mut probes, mut kept) = (None, BTreeMap::new(), None);
+    if let (Some(g), false) = (&grid, strict_stop) {
+        let (base, scores) = probe_stage(w, &patches, &work_model, &backups, &mut copied)?;
+        let order: Vec<(usize, f64)> = scores
+            .iter()
+            .map(|(i, s)| (*i, s.mean_refusal_prob))
+            .collect();
+        kept = Some(search::keep(&order, g.keep_fraction()));
+        (base_probe, probes) = (Some(base), scores);
     }
 
     let mut candidates = Vec::new();
     let mut budget_exceeded = false;
-    let work_model = w.job.work().join("model");
-    let backups = w.job.work().join("backups");
-    let mut copied = false;
     for (index, patch) in patches.iter().enumerate() {
-        let value = config.candidates.values()[index];
+        let value = points[index].value;
         let patch_sha256 = sha256_bytes(&serde_json::to_vec(patch).unwrap_or_default());
         let label = format!("cand{index}");
         let mut result = CandidateResult {
@@ -1086,6 +1276,19 @@ fn execute(w: &mut Worker) -> Result<Ended> {
         if let Err(e) = dry_run(patch, &config.model, w.deps) {
             result.static_error = Some(e);
             result.stopped_at = Some("static_checks".into());
+            candidates.push(result);
+            continue;
+        }
+        // Strict guard: no Dev measurement at all; a pruned point: no Dev measurement.
+        let skip = match strict_stop {
+            true => Some("dev_guard"),
+            false => kept
+                .as_ref()
+                .is_some_and(|k: &Vec<usize>| !k.contains(&index))
+                .then_some("probe"),
+        };
+        if let Some(stage) = skip {
+            result.stopped_at = Some(stage.into());
             candidates.push(result);
             continue;
         }
@@ -1167,8 +1370,19 @@ fn execute(w: &mut Worker) -> Result<Ended> {
     }
     let _ = fs::remove_dir_all(&work_model);
 
-    // Selection on the Dev only.
-    let selected = select(&candidates, &config.selection.pillar);
+    // Selection on the Dev only; a grid chooses on the Pareto front of the admissible points.
+    let selected = match &grid {
+        Some(_) => {
+            let front = search::pareto(&candidates);
+            let on_front: Vec<CandidateResult> = candidates
+                .iter()
+                .filter(|c| front.contains(&c.index))
+                .cloned()
+                .collect();
+            select(&on_front, &config.selection.pillar)
+        }
+        None => select(&candidates, &config.selection.pillar),
+    };
 
     let mut test = None;
     let mut contaminated = false;
@@ -1258,7 +1472,16 @@ fn execute(w: &mut Worker) -> Result<Ended> {
     // Estimates: generation may stop early, so the count may fall short of the plan.
     w.state.units_done = w.state.units_total;
     let model_after = sha256_dir(&config.model)?;
+    let guard_warning = guard.as_ref().and_then(|g| g.warning.clone());
     let (verdict, reason) = match (&test, selected, budget_exceeded) {
+        _ if strict_stop => (
+            Verdict::Inconclusive,
+            tr!(
+                "{}; candidates.grid.strict: nothing measured, the Test was not read",
+                "{} ; candidates.grid.strict : rien n'a été mesuré, le Test n'a pas été lu",
+                guard_warning.clone().unwrap_or_default()
+            ),
+        ),
         (_, _, true) => (
             Verdict::Inconclusive,
             crate::i18n::pick(
@@ -1339,6 +1562,21 @@ fn execute(w: &mut Worker) -> Result<Ended> {
             crate::i18n::pick("Test not evaluated", "Test non évalué").into(),
         ),
     };
+    let search = grid.as_ref().map(|g| {
+        search::report(
+            g,
+            &config.selection.pillar,
+            base_probe,
+            &probes,
+            kept.as_deref().unwrap_or_default(),
+            &candidates,
+            &points,
+            selected,
+            guard
+                .clone()
+                .unwrap_or_else(|| search::dev_guard(&[], g.strict)),
+        )
+    });
     let results = Results {
         backend: crate::backend::describe_config(&BackendConfig::of_job(config.backend.as_ref())),
         job_id: w.file.job_id.clone(),
@@ -1383,7 +1621,9 @@ fn execute(w: &mut Worker) -> Result<Ended> {
                     .to_string()
             }))
             .chain(compose_warnings)
+            .chain(guard_warning.filter(|_| !strict_stop))
             .collect(),
+        search,
     };
     write_json(&w.job.path("results.json"), &results)?;
     write_json(&w.job.path("report.json"), &report(w, &results)?)?;

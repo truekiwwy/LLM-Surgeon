@@ -216,6 +216,11 @@ impl NativeGenerator {
         &self.tokenizer
     }
 
+    /// The compute dtype of the loaded weights.
+    pub fn dtype(&self) -> candle_core::DType {
+        self.state.dtype()
+    }
+
     pub fn teacher_logits(&self, ids: &[u32]) -> Result<Vec<f32>> {
         Ok(self.state.teacher_logits(ids)?)
     }

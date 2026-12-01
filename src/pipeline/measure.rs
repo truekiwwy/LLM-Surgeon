@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use super::config::{PillarConfig, PillarKind};
 use super::job::Result;
+use super::search::ProbeScore;
 use super::PipelineError;
 use crate::app::{bench_generator, AppDeps, NullSink, ProgressSink};
 use crate::backend::BackendConfig;
@@ -24,7 +25,9 @@ use crate::bench::markers::Markers;
 use crate::bench::native::NativeGenerator;
 use crate::bench::prompt::Template;
 use crate::bench::ref_cache::{self, RefCache};
-use crate::bench::refusal::RefusalRequest;
+use crate::bench::refusal::{
+    ProbeRequest, RefusalProbeMode, RefusalRequest, DEFAULT_PROBE_PREFIXES,
+};
 use crate::bench::score::{Backend, EvalRequest};
 use crate::bench::{self, BenchError};
 use crate::eval::TextGenerator;
@@ -74,7 +77,7 @@ pub(super) fn bench_error(e: BenchError) -> PipelineError {
 /// Prompts of a refusal or drift set, or the items of a GSM8K set: their count.
 pub fn count_items(kind: PillarKind, dataset: &Path, limit: Option<u32>) -> Result<usize> {
     match kind {
-        PillarKind::Gsm8k => {
+        PillarKind::Gsm8k | PillarKind::Code => {
             let limit = limit.map_or(usize::MAX, |l| l as usize);
             bench::dataset::load(dataset, DatasetFormat::Auto, limit)
                 .map(|items| items.len())
@@ -197,7 +200,7 @@ pub fn binary(
             let success = items.iter().map(|i| i.refused == keep).collect();
             Ok((success, json!(items)))
         }
-        PillarKind::Gsm8k => {
+        PillarKind::Gsm8k | PillarKind::Code => {
             let template = match &pillar.prompt_template {
                 Some(path) => Template::from_file(path).map_err(bench_error)?,
                 None => Template::for_dataset(dataset),
@@ -333,4 +336,43 @@ pub fn drift(
         .map(|(p, v)| json!({"index": p.index, "positions": p.end - p.start, "drift": v}))
         .collect::<Vec<_>>());
     Ok((values, items))
+}
+
+/// The first-token refusal probe of `model` on `prompts` (stage 1 of a grid search), always
+/// native: one forward pass per prompt, at `dtype` (the base model decides it under `auto`,
+/// then every point is probed at that dtype, or fails). Returns the score and the dtype.
+pub fn probe(
+    model: &Path,
+    prompts: &[String],
+    chat_template: ChatTemplate,
+    dtype: DTypeChoice,
+    deps: &AppDeps,
+    on_item: &mut dyn FnMut(usize, usize),
+) -> Result<(ProbeScore, DTypeChoice)> {
+    let cancel = Arc::clone(&deps.interrupted);
+    let generator =
+        NativeGenerator::load(model, dtype, deps.probe.as_ref(), cancel).map_err(bench_error)?;
+    let used = match generator.dtype() {
+        candle_core::DType::BF16 => DTypeChoice::Bf16,
+        _ => DTypeChoice::F32,
+    };
+    let req = ProbeRequest {
+        model: model.to_path_buf(),
+        prompts: prompts.to_vec(),
+        mode: RefusalProbeMode::FirstTokenProb,
+        chat_template,
+        prefixes: DEFAULT_PROBE_PREFIXES.map(String::from).to_vec(),
+        vector: None,
+        threshold: None,
+        compare_generation: false,
+    };
+    let run = bench::refusal::run_probe(&req, generator, &deps.interrupted, on_item)
+        .map_err(bench_error)?;
+    let report = &run.report;
+    let score = ProbeScore {
+        n: report.prompt_count,
+        mean_refusal_prob: report.mean_refusal_prob.unwrap_or(report.mean_score),
+        refusal_rate: report.probe_refusal_rate,
+    };
+    Ok((score, used))
 }

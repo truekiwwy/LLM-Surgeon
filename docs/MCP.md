@@ -901,7 +901,9 @@ Flat arguments: `action`, `job_dir`, `config` (for `plan` and `start`; absent fo
    `job_id` right away; a single job at a time per server (`error.kind = "busy"`).
 3. `status` until `report_available`: stage, `units_done` / `units_total`,
    `eta_secs`, Dev gates already decided.
-4. `report`: verdict `GO`, `NO_GO` or `INCONCLUSIVE`, aggregates only for the Test.
+4. `report`: verdict `GO`, `NO_GO` or `INCONCLUSIVE`, aggregates only for the Test. For a
+   `grid` search, `results.search` lists every point with its probe, stage, verdict and
+   rejection reason, and the Pareto front ([PIPELINE.md](PIPELINE.md), section 2 bis).
 5. `promote_patch` after a GO: writes `promoted/patch.json`; applying it is a separate
    decision (`surgeon_apply`, enforced backup).
 

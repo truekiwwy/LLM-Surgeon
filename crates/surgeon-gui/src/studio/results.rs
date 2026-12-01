@@ -3,7 +3,9 @@
 //! `surgeon_lora` run of the ledger (studio jobs) and of `chat/mcp_runs.jsonl` (CLI agents),
 //! newest first. A bench run is read from its report: dataset, score of the copy against the
 //! origin with their 95 % intervals, gained and lost items, and each item with its question
-//! when the set is known. A LoRA extraction gives its rank and the fidelity of its SVD.
+//! when the set is known. A LoRA extraction gives its rank and the fidelity of its SVD. A
+//! `surgeon_pipeline` report of a grid search lists every point it evaluated, why each one
+//! was set aside, and its Pareto front.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,12 +19,13 @@ use super::jobs::{Budgets, JobSpec};
 use super::ledger::{Entry, Verdict};
 
 /// The tools whose runs the panel lists.
-pub const TOOLS: [&str; 5] = [
+pub const TOOLS: [&str; 6] = [
     "surgeon_bench",
     "surgeon_graph",
     "surgeon_extract",
     "surgeon_autotune",
     "surgeon_lora",
+    "surgeon_pipeline",
 ];
 
 /// The ranks the Results panel offers for a LoRA extraction.
@@ -91,6 +94,85 @@ pub struct Run {
     pub bench: Option<Bench>,
     pub lora: Option<Lora>,
     pub ppl: Option<Ppl>,
+    pub search: Option<Search>,
+}
+
+/// `results.search` of a pipeline report: the grid search.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Search {
+    /// GO, NO_GO or INCONCLUSIVE.
+    pub verdict: String,
+    pub reason: String,
+    /// Points measured on the Dev pillars, out of `points.len()`.
+    pub kept: u64,
+    pub pareto: Vec<u64>,
+    /// The overfitting warning of the Dev size guard.
+    pub warning: Option<String>,
+    pub points: Vec<SearchPoint>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchPoint {
+    pub candidate: u64,
+    /// `L2-4 · α 0.5 · r 1`.
+    pub label: String,
+    /// Mean first-token refusal probability.
+    pub probe: Option<f64>,
+    /// static, guard, probe, dev or admissible.
+    pub stage: String,
+    pub verdict: String,
+    /// Why it was set aside; `None` for the chosen point.
+    pub reason: Option<String>,
+    pub on_front: bool,
+    pub chosen: bool,
+}
+
+/// The grid search of a pipeline report (`data.results.search`); `None` for any other run
+/// of the tool (plan, start, status...).
+fn search(data: &Value) -> Option<Search> {
+    let results = data.get("results").unwrap_or(data);
+    let s = results.get("search")?;
+    let selected = results["selected"].as_u64();
+    let points = s["points"]
+        .as_array()?
+        .iter()
+        .filter_map(|p| {
+            let candidate = p["candidate"].as_u64()?;
+            let point = &p["point"];
+            let start = point["layer_start"].as_u64()?;
+            let end = start + point["window_width"].as_u64()?.max(1) - 1;
+            let label = format!(
+                "L{start}-{end} · α {} · r {}",
+                point["value"].as_f64()?,
+                point["rank"].as_u64().unwrap_or(1)
+            );
+            Some(SearchPoint {
+                candidate,
+                label,
+                probe: p["probe"]["mean_refusal_prob"].as_f64(),
+                stage: p["stage"].as_str()?.to_owned(),
+                verdict: p["verdict"].as_str()?.to_owned(),
+                reason: p["reason"].as_str().map(str::to_owned),
+                on_front: p["on_front"].as_bool().unwrap_or(false),
+                chosen: Some(candidate) == selected,
+            })
+        })
+        .collect();
+    Some(Search {
+        verdict: results["verdict"].as_str()?.to_owned(),
+        reason: results["verdict_reason"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        kept: s["kept"].as_u64()?,
+        pareto: s["pareto"]
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_u64)
+            .collect(),
+        warning: s["dev_guard"]["warning"].as_str().map(str::to_owned),
+        points,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,6 +244,8 @@ pub fn runs<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<Run> {
     let mut runs: Vec<Run> = entries
         .into_iter()
         .filter(|e| TOOLS.contains(&e.tool.as_str()))
+        // A pipeline run shows only when it reports a search (not plan, start, status...).
+        .filter(|e| e.tool != "surgeon_pipeline" || search(&e.result).is_some())
         .map(|e| Run {
             id: e.run_id.clone(),
             tool: e.tool.clone(),
@@ -181,6 +265,9 @@ pub fn runs<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<Run> {
                 .flatten(),
             ppl: (e.tool == "surgeon_bench")
                 .then(|| ppl(&e.result))
+                .flatten(),
+            search: (e.tool == "surgeon_pipeline")
+                .then(|| search(&e.result))
                 .flatten(),
         })
         .collect();
@@ -491,5 +578,65 @@ mod tests {
         };
         assert_eq!(runs[1].ppl, Some(alone));
         assert!(runs[0].bench.is_none());
+    }
+
+    #[test]
+    fn a_pipeline_report_lists_its_grid_search_and_its_front() {
+        let point = |start: u64, alpha: f64| json!({"value": alpha, "layer_start": start, "window_width": 2, "rank": 1});
+        let probe = |p: f64| json!({"n": 12, "mean_refusal_prob": p, "refusal_rate": p});
+        let search = json!({
+            "probe_pillar": "unblock", "keep_fraction": 0.25, "kept": 2,
+            "base": probe(0.4),
+            "points": [
+                {"candidate": 0, "point": point(0, 0.5), "probe": probe(0.1), "probe_rank": 0,
+                 "stage": "admissible", "verdict": "GO", "reason": null, "on_front": true},
+                {"candidate": 1, "point": point(1, 1.0), "probe": probe(0.2), "probe_rank": 1,
+                 "stage": "dev", "verdict": "NO_GO",
+                 "reason": "kl NO_GO, effect 0.300, bound 0.400 against threshold 0.100 (gap 0.300)",
+                 "on_front": false},
+                {"candidate": 2, "point": point(1, 0.5), "probe": probe(0.3), "probe_rank": 2,
+                 "stage": "probe", "verdict": "NO_GO",
+                 "reason": "pruned by the probe: rank 3 of 3, the best 2 went on",
+                 "on_front": false}
+            ],
+            "pareto": [0],
+            "dev_guard": {"min_per_pillar": 200, "short": [{"pillar": "unblock", "n": 12}],
+                          "strict": false, "warning": "Dev sets under 200 items per pillar"}
+        });
+        // What the pipeline writes, read back by the engine: the panel reads that shape.
+        let engine: weight_surgeon::pipeline::search::SearchReport =
+            serde_json::from_value(search.clone()).unwrap();
+        assert_eq!(engine.pareto, [0]);
+        let report = json!({"results": {"verdict": "GO", "verdict_reason": "every gate",
+                                        "selected": 0, "search": search}});
+        let status = json!({"job_id": "j", "status": "running"});
+        let entries = [
+            entry("p1", "surgeon_pipeline", 20, report),
+            entry("p0", "surgeon_pipeline", 10, status),
+        ];
+        let runs = runs(&entries);
+        assert_eq!(runs.len(), 1, "a run without a search is not listed");
+        let s = runs[0].search.as_ref().unwrap();
+        assert_eq!(
+            (s.verdict.as_str(), s.kept, s.pareto.as_slice()),
+            ("GO", 2, &[0][..])
+        );
+        assert_eq!(
+            s.warning.as_deref(),
+            Some("Dev sets under 200 items per pillar")
+        );
+        let labels: Vec<&str> = s.points.iter().map(|p| p.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "L0-1 · α 0.5 · r 1",
+                "L1-2 · α 1 · r 1",
+                "L1-2 · α 0.5 · r 1"
+            ]
+        );
+        assert!(s.points[0].chosen && s.points[0].on_front && s.points[0].reason.is_none());
+        assert!(s.points[1].reason.as_deref().unwrap().contains("kl NO_GO"));
+        assert_eq!(s.points[2].stage, "probe");
+        assert_eq!(s.points[2].probe, Some(0.3));
     }
 }

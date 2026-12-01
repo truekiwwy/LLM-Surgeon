@@ -3419,6 +3419,12 @@
                     },
                     {
                       "enum": [
+                        "code"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "enum": [
                         "kl"
                       ],
                       "type": "string"
@@ -3516,6 +3522,12 @@
                 {
                   "enum": [
                     "gsm8k"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "code"
                   ],
                   "type": "string"
                 },

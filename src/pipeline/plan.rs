@@ -101,7 +101,7 @@ fn pillar_units(p: &PillarConfig, candidates: u64) -> Result<u64> {
             PillarKind::Kl | PillarKind::Logits => p
                 .max_tokens
                 .map_or(crate::bench::DEFAULT_DUMP_MAX_TOKENS as u64, u64::from),
-            PillarKind::Gsm8k => p
+            PillarKind::Gsm8k | PillarKind::Code => p
                 .max_new_tokens
                 .map_or(u64::from(crate::bench::DEFAULT_MAX_NEW_TOKENS), u64::from),
             _ => p.max_new_tokens.map_or(
@@ -115,14 +115,32 @@ fn pillar_units(p: &PillarConfig, candidates: u64) -> Result<u64> {
     Ok(per(&p.dataset_dev)? * (candidates + 1) + 2 * per(&p.dataset_test)?)
 }
 
+/// Units of the probe of a grid search: one forward per prompt of the selection pillar's
+/// Dev set, for every point and the base model; zero without a grid.
+fn probe_units(config: &PipelineConfig) -> Result<u64> {
+    if config.candidates.grid().is_none() {
+        return Ok(0);
+    }
+    let Some(pillar) = config
+        .pillars
+        .iter()
+        .find(|p| p.id == config.selection.pillar)
+    else {
+        return Ok(0);
+    };
+    let n = measure::count_items(pillar.kind, &pillar.dataset_dev, pillar.limit)? as u64;
+    Ok(n * (config.candidates.points().len() as u64 + 1))
+}
+
 /// Units of the whole run if no candidate stops early.
 pub fn units_total(config: &PipelineConfig) -> Result<u64> {
-    let candidates = config.candidates.values().len() as u64;
-    config
+    let candidates = config.candidates.measured() as u64;
+    let pillars: u64 = config
         .pillars
         .iter()
         .map(|p| pillar_units(p, candidates))
-        .sum()
+        .sum::<Result<u64>>()?;
+    Ok(pillars + probe_units(config)?)
 }
 
 /// What one engine has to do: work units and model loads.
@@ -209,7 +227,7 @@ pub fn plan(
     let mut warnings = Vec::new();
     let mut pillars = Vec::new();
     let mut previous_rank = 0;
-    let candidates = config.candidates.values().len();
+    let candidates = config.candidates.measured();
     // Base dumps by (set, max_tokens): pillars on the same set share them.
     let mut base_dumps = BTreeMap::new();
     let backend = config.backend.as_ref();
@@ -305,6 +323,24 @@ pub fn plan(
             test_underpowered: short(n_test),
             cost_rank: p.kind.cost_rank(),
         });
+    }
+    if let Some(grid) = config.candidates.grid() {
+        // The probe of every point and of the base model, always native.
+        native.units += probe_units(config)?;
+        native.loads += config.candidates.points().len() as u64 + 1;
+        let guard =
+            super::search::dev_guard(&super::search::dev_sizes(&config.pillars)?, grid.strict);
+        if let Some(warning) = guard.warning {
+            warnings.push(match grid.strict {
+                true => tr!(
+                    "{warning}. candidates.grid.strict: the job will stop with INCONCLUSIVE \
+                     before any measurement",
+                    "{warning}. candidates.grid.strict : le job s'arrêtera en INCONCLUSIVE \
+                     avant toute mesure"
+                ),
+                false => warning,
+            });
+        }
     }
     // Every base dump stays until the end; one candidate dump at a time, at most the largest.
     let dumps_bytes = base_dumps.values().sum::<u64>() + base_dumps.values().max().unwrap_or(&0);

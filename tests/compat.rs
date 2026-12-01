@@ -166,6 +166,10 @@
 //!   rewrite added that subcommand (and its `help` mirror) to `cli_surface.json` and nothing
 //!   else; no tool schema, no output hash moved. `backend detect` and `doctor` (no reference
 //!   command) gained `llama_server` and `gpu`.
+//! - multi-fidelity grid search of the pipeline: the value `code` of a pillar `kind`, which
+//!   the MCP tool schemas list (two enums gained it, additive); `candidates.grid` and
+//!   `results.search` live in pipeline.json and its reports, which no tool schema embeds.
+//!   No CLI entry changed; only the tool schema hash moved.
 //!
 //! Apart from that value, no entry changed or disappeared, and the only output hashes that moved are the two
 //! schemas, which list those properties; every extraction file is still byte for byte what

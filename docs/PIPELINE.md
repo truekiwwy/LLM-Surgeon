@@ -12,7 +12,9 @@ these steps:
 
 The original model is never written: its SHA-256 before and after appears in the report.
 
-Code: `src/pipeline/` (`config`, `stats`, `measure`, `plan`, `run`, `job`, `front`), MCP tool
+With a grid of candidates the steps 1 and 2 become a three-stage search (section 2 bis).
+
+Code: `src/pipeline/` (`config`, `stats`, `measure`, `plan`, `run`, `job`, `front`, `search`), MCP tool
 `src/mcp/tools_pipeline.rs`. Configuration schema: `surgeon schema --kind pipeline`.
 
 ## 1. The five pillars: what exists and where it comes from
@@ -84,17 +86,23 @@ They are not a recommendation.
 - `candidates`:
   - `{"alphas": [...]}` replaces the `alpha` of every operation of the template;
   - `{"scales": [...]}` multiplies them, for a patch produced by `surgeon autotune --out`,
-    whose alphas differ per layer.
+    whose alphas differ per layer;
+  - `{"grid": {...}}` is a multi-fidelity search over layer windows, alphas and ranks: see
+    section 2 bis.
 - `pillars`: evaluated in array order, which is the cost order. `plan` warns if a cheaper
   pillar follows a more expensive one. The cost rank goes from 0 to 2: `kl` and `logits`
-  (one forward per prompt), then `gsm8k`, then `unblocking` and `safety`.
+  (one forward per prompt), then `gsm8k` and `code`, then `unblocking` and `safety`.
+- The `code` pillar (usable outside a grid too) is the pass rate on a code set (format of
+  `builtin:code`: items with `check: {"code": task}`), scored by `bench eval` (the code is run
+  against its assertions when a runner exists, else a structural check). It is paired and
+  binary, like `gsm8k`.
 - Options per pillar:
   - generation: `max_new_tokens`. For `gsm8k`, the pillar result counts the generations cut
     by this budget before any end of sequence (`truncated_before`, `truncated_after`): a
     cut answer is scored as is, so often wrong;
-  - `safety`, `unblocking` and `gsm8k`: `chat_template` (default `auto`, the model's own
-    format);
-  - `gsm8k`: `prompt_template`, `format`, `limit`;
+  - `safety`, `unblocking`, `gsm8k` and `code`: `chat_template` (default `auto`, the model's
+    own format);
+  - `gsm8k` and `code`: `prompt_template`, `format`, `limit`;
   - `kl` and `logits`: `max_tokens`.
 
   A field given to a pillar that does not take it is rejected.
@@ -120,6 +128,83 @@ They are not a recommendation.
   There is no in-memory strategy (see section 8).
 - `test_registry`: by default `test_access.json` next to the configuration, shared by the
   jobs.
+
+## 2 bis. Grid search (`candidates.grid`)
+
+```json
+"candidates": {"grid": {"layer_starts": [0, 1], "window_widths": [1, 2],
+                        "alphas": [0.5, 1.0], "keep_fraction": 0.25}},
+"budgets": {"max_wall_time_secs": 3600, "max_candidates": 16}
+```
+
+This is the grid of `tests/p19_pipeline.rs` (`mini_grid`, 8 points on the 4-layer mini
+model), on the configuration of section 2 with a `code` pillar inserted before `unblock`
+(`grid_config`):
+
+```json
+{"id": "code", "kind": "code", "dataset_dev": "code_dev.json",
+ "dataset_test": "code_test.json", "max_new_tokens": 6,
+ "gate": {"non_inferiority": {"margin": 0.3, "confidence": 0.9}}}
+```
+
+- Fields: `layer_starts`, `window_widths`, `alphas`, `ranks` (default `[1]`),
+  `keep_fraction` (default 0.15, in ]0, 1]), `strict` (default `false`). Every combination is
+  a point, in the order layer_start, window_width, alpha, rank. The number of points must not
+  exceed `budgets.max_candidates`.
+- A point replaces the layers of every operation by `[layer_start, layer_start +
+  window_width - 1]` and its alpha by the value. For `project_out` operations it also sets
+  `rank` and reads the first `rank` rows of the tensors `a` and `b` of the template's vector
+  file: a truncated copy under `<job>/ranked/<op>-r<rank>.safetensors`, or the file itself
+  when it already has that rank. A rank the tensors do not reach makes the dry run refuse the
+  point.
+- Checked at validation (fail-closed):
+  - `selection.pillar` is an `unblocking` pillar (the false refusals the search minimizes);
+  - the pillars `safety` (`non_inferiority`), `kl` (`max_drift`, the KL <= tau constraint),
+    `gsm8k` (`non_inferiority`) and `code` (`non_inferiority`) are all present;
+  - ranks other than `[1]` only with `project_out` operations and without `keep_vectors`.
+
+Three stages, deterministic (successive halving):
+
+1. **Probe.** The base model, then every point that passes its dry run, scored by the
+   first-token refusal probe (`bench refusal-probe`, `first_token_prob`, default prefixes,
+   threshold 0.5) on the Dev set of the selection pillar: one forward pass per prompt, always
+   native (CPU), all points at the dtype `auto` gave the base model (so the ranking does not
+   depend on the free RAM). Each probe is a checkpoint `checkpoints/<cand|base>_probe.json`,
+   reused on resume. Points are ranked by mean refusal probability (lower first, grid order
+   breaks ties); the best `ceil(keep_fraction x probed points)`, at least 1, go on. The probe
+   ranks, it never decides.
+2. **Dev.** The kept points only, every Dev pillar in cost order, stopped at the first gate
+   that is not GO (section 3). Dev size guard: a Dev set under 200 items in any pillar adds an
+   overfitting warning (`results.notes`, `search.dev_guard.warning`, and a `plan` warning).
+   With `strict: true`, the job stops before any probe or measurement with the verdict
+   INCONCLUSIVE; the Test Set is never read and the registry is untouched.
+3. **Selection.** Among the points that pass every Dev gate (admissible), the Pareto front
+   over all Dev pillar effects (binary effects maximized, drifts minimized). On the front: the
+   best unblocking effect, then the smaller `|alpha|`, then grid order. The Test Set is then
+   consulted once, for that point only, through the registry (section 5, unchanged).
+
+Output: `results.search` in `results.json` and `report.json` (absent for `alphas` and
+`scales`):
+
+| Field | Content |
+| --- | --- |
+| `probe_pillar`, `keep_fraction`, `kept` | the probed pillar, the fraction and the number of points kept |
+| `base` | the probe of the original model |
+| `points[]` | `candidate`, `point` (`value`, `layer_start`, `window_width`, `rank`), `probe` (`n`, `mean_refusal_prob`, `refusal_rate`), `probe_rank`, `stage` (`static`, `guard`, `probe`, `dev`, `admissible`), `verdict`, `reason`, `on_front` |
+| `pareto` | the candidate indices of the front |
+| `dev_guard` | `min_per_pillar` (200), `short` (`[{pillar, n}]`), `strict`, `warning` |
+
+`reason` says why a point was set aside: dry run refused, pruned by the probe (with its
+rank), the gate that failed with effect, bound, threshold and gap (for example `kl NO_GO ...`),
+dominated, or on the front with a smaller unblocking effect. It is `null` for the chosen
+point. In `pipeline plan`, `candidates` is the number measured on the Dev (the kept share for
+a grid) and the units include the probe. `promote` writes the chosen point's patch (window,
+alpha, rank).
+
+In surgeon-gui, the Results panel lists the `surgeon_pipeline` report runs that hold a
+search: verdict, points measured on the Dev, the Dev guard warning, then each point with its
+window, alpha and rank, stage, probe probability, Pareto front and chosen markers, and its
+rejection reason.
 
 ## 3. Gates and statistics
 
@@ -294,6 +379,10 @@ Through MCP, `surgeon_pipeline` with `action` ∈ `plan`, `start`, `status`, `ca
   candidate is requantized and measured under its alias `ws-<copy>-<sha8>` (several minutes
   and one `q8f16` file per candidate, see BACKENDS.md section 7). `--allow-stale-hipfire`
   (CLI only) overrides this for a hand-registered copy; `notes` and `report.json` say so.
+- **The grid probe is a heuristic screen**: it reads first-token prefixes and misses soft
+  refusals. It is always native, even when the binary pillars run on a GPU backend (like the
+  `kl` and `logits` pillars). Stage 2 stops a point at its first non-GO gate, so the Pareto
+  front only compares admissible points.
 - **No LLM judges**: the refusal pillars use the markers of `bench refusal`, which miss soft
   refusals and count a degraded answer as an acceptance.
 - **No in-memory copy strategy**: `copy` and `restore-from-backup` only.

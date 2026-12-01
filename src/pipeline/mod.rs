@@ -9,8 +9,10 @@
 //! ```text
 //! config (pipeline.json, schemars) -> plan (disk, time, power) -> run (worker, lock)
 //!   static_checks (check, dry-run per candidate)
+//!   grid only: probe of every point (search), the best fraction kept, Dev size guard
 //!   per candidate: working copy -> apply -> pillars in order (checkpoints) -> gates (stats)
-//!   selection (Dev) -> registry (test_access.json) -> Test (private/) -> results, report
+//!   selection (Dev; a grid: on the Pareto front) -> registry (test_access.json)
+//!   -> Test (private/) -> results, report
 //! status / cancel / report / promote read or write the job directory only
 //! ```
 
@@ -22,6 +24,7 @@ pub mod job;
 pub mod measure;
 pub mod plan;
 pub mod run;
+pub mod search;
 pub mod stats;
 
 use std::io::Read;
@@ -152,9 +155,9 @@ pub fn promote(job: &Job, deps: &AppDeps) -> job::Result<PathBuf> {
         }
     };
     let config = &file.config;
-    let value = config.candidates.values()[index];
+    let value = config.candidates.points()[index].value;
     let (template, _, _) = run::template(job, config)?;
-    let mut patch = config.candidates.patch(&template, value);
+    let mut patch = run::candidate_patches(job, config, &template)?.swap_remove(index);
     patch.backup = true;
     patch.description = Some(tr!(
         "pipeline {}: candidate {index} (value {value}), verdict GO",

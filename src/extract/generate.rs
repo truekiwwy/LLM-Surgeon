@@ -382,6 +382,11 @@ impl DecoderState {
         &self.cfg
     }
 
+    /// The compute dtype the weights were loaded in.
+    pub fn dtype(&self) -> DType {
+        self.model.dtype()
+    }
+
     /// Notes raised while loading (f32 did not fit, bf16 used).
     pub fn warnings(&self) -> &[String] {
         &self.warnings

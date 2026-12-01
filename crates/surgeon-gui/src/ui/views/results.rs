@@ -1,6 +1,7 @@
 //! The Results panel of the agent: the project's measuring runs, newest first. A bench run
 //! unfolds into its dataset, the copy's score against the origin's with their 95 %
-//! intervals, the items gained and lost, then each item; a graph run opens in 3D.
+//! intervals, the items gained and lost, then each item; a graph run opens in 3D; a
+//! pipeline grid search lists its points, why each one was set aside, and its Pareto front.
 
 use eframe::egui::{self, ScrollArea, Sense, Ui, Vec2};
 use weight_surgeon::eval::GgufQuant;
@@ -16,7 +17,7 @@ use crate::app::{SurgeonApp, Tab};
 use crate::studio::ledger::{self, Verdict};
 use crate::studio::ollama::Artifact;
 use crate::studio::project::now_unix;
-use crate::studio::results::{self as runs, Answer, Bench, Lora, Mode, Ppl, Run, Score};
+use crate::studio::results::{self as runs, Answer, Bench, Lora, Mode, Ppl, Run, Score, Search};
 
 pub fn show(ui: &mut Ui, app: &mut SurgeonApp) {
     let entries = app.runs();
@@ -229,6 +230,10 @@ fn run_block(ui: &mut Ui, run: &Run) -> Option<std::path::PathBuf> {
         &run.ppl,
         run.bench.as_ref().and_then(|b| b.dataset.as_deref()),
     ) {
+        _ if run.search.is_some() => {
+            let s = run.search.as_ref().map_or("", |s| s.verdict.as_str());
+            format!("{tool} · {} · {s}", t("results.search"))
+        }
         (Some(l), _, _) => format!("{tool} · r{} · {:.1} %", l.rank, l.fidelity * 100.0),
         (None, Some(p), _) => format!("{tool} · {} {}", t("results.ppl"), ppl_text(p)),
         (None, None, Some(dataset)) => format!("{tool} · {dataset}"),
@@ -261,6 +266,9 @@ fn run_block(ui: &mut Ui, run: &Run) -> Option<std::path::PathBuf> {
         if let Some(lora) = &run.lora {
             lora_block(ui, lora);
         }
+        if let Some(search) = &run.search {
+            search_block(ui, search);
+        }
         let opened = run
             .graph
             .as_ref()
@@ -269,6 +277,46 @@ fn run_block(ui: &mut Ui, run: &Run) -> Option<std::path::PathBuf> {
         opened.cloned()
     })
     .inner
+}
+
+/// The verdict of a grid search, then every point: its probe, how far it went, whether it
+/// is on the Pareto front, and why it was set aside.
+fn search_block(ui: &mut Ui, s: &Search) {
+    c::kv(
+        ui,
+        t("results.search"),
+        &format!("{} · {}", s.verdict, s.reason),
+    );
+    let n = s.points.len();
+    c::kv(
+        ui,
+        t("results.search.kept"),
+        &tf("results.search.kept.value", &[("kept", &s.kept), ("n", &n)]),
+    );
+    if let Some(warning) = &s.warning {
+        c::status(ui, State::Warn, warning.as_str());
+    }
+    for p in &s.points {
+        let state = match p.verdict.as_str() {
+            "GO" => State::Ok,
+            "NO_GO" => State::Error,
+            _ => State::Warn,
+        };
+        let mut line = format!("#{} {} · {}", p.candidate, p.label, p.stage);
+        if let Some(prob) = p.probe {
+            line.push_str(&format!(" · p {prob:.3}"));
+        }
+        if p.on_front {
+            line.push_str(&format!(" · {}", t("results.search.front")));
+        }
+        if p.chosen {
+            line.push_str(&format!(" · {}", t("results.search.chosen")));
+        }
+        c::status(ui, state, line.as_str());
+        if let Some(reason) = &p.reason {
+            c::meta(ui, reason.as_str());
+        }
+    }
 }
 
 /// The fidelity of the adapter's SVD, its rank and size, the tensor it fits worst, its file.
