@@ -138,7 +138,8 @@ jobs:
         run: bash packaging/build-unix.sh "${GITHUB_REF_NAME#v}" "${{ matrix.platform }}"
 
       - name: The archive is for this target
-        run: test "$(rustc -vV | sed -n 's/^host: //p')" = "${{ matrix.target }}"
+        run: |
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "${{ matrix.target }}"
 
       - uses: actions/upload-artifact@v4
         with:
