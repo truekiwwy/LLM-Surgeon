@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Default)]
 pub struct Progress {
@@ -119,6 +119,7 @@ pub fn run_streamed(mut cmd: Command, handle: &Handle) -> Result<(), String> {
             }
         });
     }
+    drop(tx);
     let mut last = String::new();
     let status = loop {
         for line in lines.try_iter() {
@@ -136,8 +137,14 @@ pub fn run_streamed(mut cmd: Command, handle: &Handle) -> Result<(), String> {
             Err(e) => return Err(e.to_string()),
         }
     };
-    for line in lines.try_iter() {
-        last = line;
+    // The readers can still hold the last lines after the exit; a grandchild keeping a pipe
+    // open caps the wait instead of blocking it.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        match lines.recv_timeout(left) {
+            Ok(line) => last = line,
+            Err(_) => break,
+        }
     }
     match status.success() {
         true => Ok(()),
@@ -188,7 +195,6 @@ mod tests {
         };
         assert_eq!(result, Err("deux".into()));
     }
-    use std::time::{Duration, Instant};
 
     #[test]
     fn a_job_reports_progress_and_returns() {
