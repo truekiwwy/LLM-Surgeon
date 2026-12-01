@@ -1,4 +1,5 @@
-//! Built-in architectures, each checked against the official definitions on 2026-11-11:
+//! Built-in architectures, each checked against the official definitions on 2026-11-11
+//! (mistral3 and gpt_oss on 2026-12-01):
 //! the `modeling_*.py` files of transformers `main` (layer order, norms, biases, attribute
 //! names), `gguf-py/gguf/constants.py` of llama.cpp `master` (`MODEL_ARCH_NAMES`,
 //! `TENSOR_NAMES`, `MODEL_TENSORS` per architecture), and the `model.safetensors.index.json`
@@ -280,6 +281,60 @@ static BUILTINS: LazyLock<Vec<ArchSpec>> = LazyLock::new(|| {
             Topo(RmsNorm, true, false, true),
             sources(&["gemma3/modeling_gemma3.py"], &[]),
         ),
+        // Mistral 3 (Mistral Small 3.1/3.2, Ministral 3): the text decoder of a multimodal
+        // checkpoint under `language_model.model.`, which the patterns match as any prefix;
+        // the Pixtral vision tower names its blocks `attention` / `feed_forward`, never
+        // matched. Published checkpoints ship their own lm_head.
+        spec(
+            Base {
+                id: "mistral3",
+                model_types: &["mistral3", "ministral3"],
+                architectures: &["Mistral3ForConditionalGeneration", "Ministral3ForCausalLM"],
+                gguf_arch: &[],
+            },
+            hf_dense(true),
+            gguf(&dense_ffn, false, false, &[]),
+            Topo(RmsNorm, false, false, false),
+            sources(
+                &[
+                    "mistral3/modeling_mistral3.py",
+                    "ministral3/modeling_ministral3.py",
+                ],
+                &[],
+            ),
+        ),
+        // gpt-oss: the experts' writer is fused `down_proj` `[experts, in, out]`, MXFP4 in
+        // the release (`down_proj_blocks`), with a bias: project_out cannot edit it, so an
+        // ablation by weights is refused.
+        ArchSpec {
+            unprojected_writers: vec![
+                "layers.{layer}.mlp.experts.down_proj ([experts, in, out], MXFP4 in the \
+                 release, with a bias)"
+                    .into(),
+            ],
+            ..spec(
+                Base {
+                    id: "gpt_oss",
+                    model_types: &["gpt_oss"],
+                    architectures: &["GptOssForCausalLM"],
+                    gguf_arch: &["gpt-oss"],
+                },
+                RoleNames {
+                    embed: names(&["embed_tokens.weight"]),
+                    attn_out: names(&["layers.{layer}.self_attn.o_proj.weight"]),
+                    mlp_gate: Vec::new(),
+                    mlp_up: Vec::new(),
+                    mlp_out: Vec::new(),
+                    router: names(&["layers.{layer}.mlp.router.weight"]),
+                },
+                gguf(&[], true, false, &["ffn_gate_inp"]),
+                Topo(RmsNorm, false, false, false),
+                sources(
+                    &["gpt_oss/modeling_gpt_oss.py"],
+                    &["https://huggingface.co/openai/gpt-oss-20b/blob/main/model.safetensors.index.json"],
+                ),
+            )
+        },
         // Phi-3: fused qkv_proj and gate_up_proj (llama.cpp keeps the fused gate+up in
         // ffn_up): neither gate_proj nor up_proj is a target.
         spec(

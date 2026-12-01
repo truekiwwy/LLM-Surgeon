@@ -605,7 +605,16 @@ pub fn resolve(
 
 /// Ids with a native forward (extraction, generation, `bench dump`): `extract::forward`
 /// accepts exactly these, the others are `unsupported_architecture` there.
-pub const FORWARD_IDS: [&str; 3] = ["llama", "qwen2", "qwen3"];
+pub const FORWARD_IDS: [&str; 8] = [
+    "llama",
+    "qwen2",
+    "qwen3",
+    "mistral3",
+    "qwen3_moe",
+    "gemma2",
+    "gemma3",
+    "gpt_oss",
+];
 
 /// How the classification of an architecture was checked numerically (`tests/arch.rs`):
 /// on its real forward, or on a residual stack with its topology only.

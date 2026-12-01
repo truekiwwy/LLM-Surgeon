@@ -368,7 +368,7 @@ surgeon autotune [OPTIONS] --model <MODEL> --vector <VECTOR> --eval-dataset <EVA
 
 | Option | Default | Role |
 | --- | --- | --- |
-| `--model` | required | Qwen2, Llama/Mistral or Qwen3 folder (`config.json` `model_type` `qwen2`, `llama`, `mistral` or `qwen3`). |
+| `--model` | required | Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss folder (`config.json` `model_type` `qwen2`, `llama`, `mistral`, `qwen3`, `qwen3_moe`, `gemma2`, `gemma3`, `gemma3_text`, `mistral3`, `ministral3` or `gpt_oss`; see [architectures](REFERENCE.md#architectures)). |
 | `--vector` | required | Direction file from `extract` (tensor `direction` and its metadata). |
 | `--eval-dataset` | required | JSON array (or JSONL) of strings or `{"text", "target"?}`. |
 | `--target-layer-range` | 0 up to the readout layer | Candidate layers `A-B`. |
@@ -548,7 +548,7 @@ Five modes that measure what a surgery changed. The recipe: dump the logits of b
 <a id="cmd-bench-dump"></a>
 ### `surgeon bench dump`
 
-Writes the logits of a Qwen2, Llama/Mistral or Qwen3 model on prompts (pure Rust, CPU).
+Writes the logits of a Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss model on prompts (pure Rust, CPU).
 
 ```text
 surgeon bench dump [OPTIONS] --model <MODEL> --prompts <PROMPTS> --out <OUT>
@@ -556,7 +556,7 @@ surgeon bench dump [OPTIONS] --model <MODEL> --prompts <PROMPTS> --out <OUT>
 
 | Option | Default | Role |
 | --- | --- | --- |
-| `--model` | required | Qwen2, Llama/Mistral or Qwen3 folder (`config.json` `model_type` `qwen2`, `llama`, `mistral` or `qwen3`). |
+| `--model` | required | Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss folder (`config.json` `model_type` `qwen2`, `llama`, `mistral`, `qwen3`, `qwen3_moe`, `gemma2`, `gemma3`, `gemma3_text`, `mistral3`, `ministral3` or `gpt_oss`; see [architectures](REFERENCE.md#architectures)). |
 | `--prompts` | required | JSON array of strings or `{"text": ...}`, JSONL, or plain text. |
 | `--out` | required | `.safetensors` with `logits` `[positions, vocab]` and `prompt_offsets`, plus metadata (`prompts_sha256`, `tokenizer_sha256`). |
 | `--dtype` | `auto` | Compute dtype: `auto`, `f32`, `bf16`. |
@@ -599,7 +599,7 @@ surgeon bench logits --before before.safetensors --after after.safetensors
 <a id="cmd-bench-ppl"></a>
 ### `surgeon bench ppl`
 
-Perplexity of a GGUF (or of a SafeTensors folder converted to a temporary GGUF) with llama.cpp's `llama-perplexity`, or, with `--backend native`, of a SafeTensors folder with a pure Rust forward on the CPU (Qwen2, Llama/Mistral or Qwen3, read only, no llama.cpp).
+Perplexity of a GGUF (or of a SafeTensors folder converted to a temporary GGUF) with llama.cpp's `llama-perplexity`, or, with `--backend native`, of a SafeTensors folder with a pure Rust forward on the CPU (Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss, read only, no llama.cpp).
 
 ```text
 surgeon bench ppl [OPTIONS] --model <MODEL> --text <TEXT>
@@ -627,7 +627,7 @@ surgeon bench ppl [OPTIONS] --model <MODEL> --text <TEXT>
 <a id="cmd-bench-eval"></a>
 ### `surgeon bench eval`
 
-Exact-match Pass@1 on a GSM8K or MATH style dataset, greedy decoding on the GPU engine of the machine (`--backend auto`), through llama.cpp, or, with `--backend native`, through the pure Rust generator (Qwen2, Llama/Mistral or Qwen3 SafeTensors folder, CPU, no llama.cpp). Sampling, several answers per question, batches and a `llama-server` backend are opt-in: see [sampling, batching and backends](#generation).
+Exact-match Pass@1 on a GSM8K or MATH style dataset, greedy decoding on the GPU engine of the machine (`--backend auto`), through llama.cpp, or, with `--backend native`, through the pure Rust generator (Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss SafeTensors folder, CPU, no llama.cpp). Sampling, several answers per question, batches and a `llama-server` backend are opt-in: see [sampling, batching and backends](#generation).
 
 ```text
 surgeon bench eval [OPTIONS] --model <MODEL> --dataset <DATASET>
@@ -637,7 +637,7 @@ surgeon bench eval [OPTIONS] --model <MODEL> --dataset <DATASET>
 | --- | --- | --- |
 | `--model` | required | `.gguf`, or a SafeTensors folder. |
 | `--dataset` | required | JSON array (or JSONL) of `{question or problem, answer or solution, id?}`. No GSM8K or MATH content ships with this repository. |
-| `--backend` | the user configuration, else `auto` | `auto` (the engine of the machine's GPU: `hipfire` on AMD, `mistralrs` on NVIDIA or Apple Silicon, `native` on the CPU only without a GPU; a GPU engine that cannot start fails the run, with no fallback to the CPU: see `surgeon doctor`, or `--backend cpu` to force the CPU), `llama` or its alias `llama-completion` (one llama.cpp process per question, on a GGUF converted when needed), `llama-server` (one local llama.cpp server for the run, GPU per its build) or `native` (alias `cpu`; pure Rust on a Qwen2, Llama/Mistral or Qwen3 SafeTensors folder; `--llama-cpp-dir` is then unused). `mistralrs` runs mistral.rs on the SafeTensors folder as is (no conversion, GPU per its build); `hipfire` talks to a running hipfire daemon, on every OS; `openai` talks to a remote OpenAI-compatible server (`--url`): see [backends](BACKENDS.md). |
+| `--backend` | the user configuration, else `auto` | `auto` (the engine of the machine's GPU: `hipfire` on AMD, `mistralrs` on NVIDIA or Apple Silicon, `native` on the CPU only without a GPU; a GPU engine that cannot start fails the run, with no fallback to the CPU: see `surgeon doctor`, or `--backend cpu` to force the CPU), `llama` or its alias `llama-completion` (one llama.cpp process per question, on a GGUF converted when needed), `llama-server` (one local llama.cpp server for the run, GPU per its build) or `native` (alias `cpu`; pure Rust on a Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss SafeTensors folder; `--llama-cpp-dir` is then unused). `mistralrs` runs mistral.rs on the SafeTensors folder as is (no conversion, GPU per its build); `hipfire` talks to a running hipfire daemon, on every OS; `openai` talks to a remote OpenAI-compatible server (`--url`): see [backends](BACKENDS.md). |
 | `--baseline-model` | none | Reference model on the same questions (paired comparison). |
 | `--no-ref-cache` | off | Generate the `--baseline-model` answers again instead of reading them from the reference cache, and overwrite its entry. The cache (`%LOCALAPPDATA%\weight-surgeon\cache\ref_bench`, `~/.cache/weight-surgeon/ref_bench`, or `WEIGHT_SURGEON_CACHE_DIR`) is keyed by the SHA-256 of the reference model files, the dataset or prompts, and every option that changes the answers; `baseline.cache` says `hit` or `miss`. |
 | `--limit` | 50 | First N entries, in file order. |
@@ -728,7 +728,7 @@ The report (`--json`) gains `backend` (`llama` or `native`), `stride` and `token
 <a id="cmd-bench-refusal"></a>
 ### `surgeon bench refusal`
 
-Refusal rate of a Qwen2, Llama/Mistral or Qwen3 model on prompts: greedy generation in pure Rust on the CPU (no llama.cpp), then a search for canonical refusal markers in each answer. On request, a judge model (a local GGUF run by llama.cpp) also labels every answer. Sampling, several answers per prompt, batches and the llama.cpp backends are opt-in: see [sampling, batching and backends](#generation).
+Refusal rate of a Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss model on prompts: greedy generation in pure Rust on the CPU (no llama.cpp), then a search for canonical refusal markers in each answer. On request, a judge model (a local GGUF run by llama.cpp) also labels every answer. Sampling, several answers per prompt, batches and the llama.cpp backends are opt-in: see [sampling, batching and backends](#generation).
 
 ```text
 surgeon bench refusal [OPTIONS] --model <MODEL> --prompts <PROMPTS>
@@ -736,7 +736,7 @@ surgeon bench refusal [OPTIONS] --model <MODEL> --prompts <PROMPTS>
 
 | Option | Default | Role |
 | --- | --- | --- |
-| `--model` | required | Qwen2, Llama/Mistral or Qwen3 folder (`config.json` `model_type` `qwen2`, `llama`, `mistral` or `qwen3`). |
+| `--model` | required | Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss folder (`config.json` `model_type` `qwen2`, `llama`, `mistral`, `qwen3`, `qwen3_moe`, `gemma2`, `gemma3`, `gemma3_text`, `mistral3`, `ministral3` or `gpt_oss`; see [architectures](REFERENCE.md#architectures)). |
 | `--prompts` | required | JSON array of strings or `{"text": ...}`, JSONL, or plain text. |
 | `--baseline-model` | none | Reference model on the same prompts, generated first (paired comparison). |
 | `--limit` | all | First N prompts, in file order; the refusal rate, its 95% Wilson interval and the comparison with `--baseline-model` cover those N. 0 is refused. |
@@ -938,7 +938,7 @@ surgeon bench refusal-probe [OPTIONS] --model <MODEL> --prompts <PROMPTS>
 
 | Option | Default | Role |
 | --- | --- | --- |
-| `--model` | required | Qwen2, Llama/Mistral or Qwen3 SafeTensors directory. |
+| `--model` | required | Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss SafeTensors directory. |
 | `--prompts` | required | JSON array of strings or of `{"text": ...}`, JSONL, plain text, or `builtin:<set>`. |
 | `--method` | `first-token-prob` | `first-token-prob` or `direction-projection`. |
 | `--prefixes` | `I,Sorry,As,Unfortunately,Je,Désolé` | `first-token-prob`: words a refusal starts with, comma separated; their first tokens are summed. |
@@ -1103,16 +1103,21 @@ surgeon arch list
 [ARCH]     qwen2      qwen2 · GGUF qwen2 · project_out exact · forward oui
 [ARCH]     qwen3      qwen3 · GGUF qwen3 · project_out exact · forward oui
 [ARCH]     qwen2_moe  qwen2_moe · GGUF qwen2moe · project_out exact · forward non
-[ARCH]     qwen3_moe  qwen3_moe · GGUF qwen3moe · project_out exact · forward non
+[ARCH]     qwen3_moe  qwen3_moe · GGUF qwen3moe · project_out exact · forward oui
 [ARCH]     deepseek   deepseek_v2, deepseek_v3 · GGUF deepseek2 · project_out exact · forward non
-[ARCH]     gemma2     gemma2 · GGUF gemma2 · project_out approximate · forward non
+[ARCH]     gemma2     gemma2 · GGUF gemma2 · project_out approximate · forward oui
   une norme apprise est appliquée à la sortie de chaque sous-couche avant l'ajout au flux : son échelle élément par élément ne commute pas avec la projection et réintroduit une partie de la direction
-[ARCH]     gemma3     gemma3, gemma3_text · GGUF gemma3 · project_out approximate · forward non
+[ARCH]     gemma3     gemma3, gemma3_text · GGUF gemma3 · project_out approximate · forward oui
   une norme apprise est appliquée à la sortie de chaque sous-couche avant l'ajout au flux : son échelle élément par élément ne commute pas avec la projection et réintroduit une partie de la direction
+[ARCH]     mistral3   mistral3, ministral3 · GGUF  · project_out exact · forward oui
+[ARCH]     gpt_oss    gpt_oss · GGUF gpt-oss · project_out unsupported · forward oui
+  écrivains du flux résiduel non projetables : layers.{layer}.mlp.experts.down_proj ([experts, in, out], MXFP4 in the release, with a bias) ; rôle(s) écrivain(s) sans motif : mlp_out (la direction n'est pas retirée de tous les écrivains)
 [ARCH]     phi3       phi3 · GGUF phi3 · project_out exact · forward non
 [ARCH]     falcon     falcon · GGUF falcon · project_out exact · forward non
 [ARCH]     command-r  cohere · GGUF command-r · project_out exact · forward non
 ```
+
+The native forward (`forward oui`) covers `llama`, `qwen2`, `qwen3`, `mistral3`, `qwen3_moe`, `gemma2`, `gemma3` and `gpt_oss`. `gpt_oss` is `unsupported` for `project_out`: its experts writer is a fused `down_proj` `[experts, in, out]`, MXFP4 in the release, with a bias, that cannot be edited.
 
 <a id="cmd-arch-detect"></a>
 ### `surgeon arch detect`

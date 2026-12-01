@@ -545,8 +545,8 @@ fn qwen3_forward_matches_candle_qwen3_with_a_wider_head_dim() {
 }
 
 #[test]
-fn moe_and_unknown_types_have_no_forward() {
-    for t in ["qwen3_moe", "qwen2_moe", "deepseek_v3", "gemma2", "falcon"] {
+fn other_types_have_no_forward() {
+    for t in ["qwen2_moe", "deepseek_v3", "phi3", "falcon", "cohere"] {
         let err = parse_config(&tiny(t, "")).unwrap_err();
         assert_eq!(err.kind(), "unsupported_architecture", "{t}");
     }
@@ -608,8 +608,19 @@ fn ablate(w: &mut HashMap<String, Tensor>, b: &[f32]) {
 }
 
 #[test]
-fn ablation_is_exact_on_the_forwards_of_llama_qwen2_and_qwen3() {
-    for (t, extra) in [("llama", ""), ("qwen2", ""), ("qwen3", r#","head_dim":12"#)] {
+fn ablation_on_every_forward_agrees_with_the_classification() {
+    let moe = r#","num_experts":4,"num_experts_per_tok":2,"moe_intermediate_size":16"#;
+    let oss = r#","head_dim":8,"num_local_experts":4,"num_experts_per_tok":2"#;
+    for (t, extra) in [
+        ("llama", ""),
+        ("qwen2", ""),
+        ("qwen3", r#","head_dim":12"#),
+        ("ministral3", r#","head_dim":8"#),
+        ("qwen3_moe", moe),
+        ("gemma2", r#","head_dim":8"#),
+        ("gemma3_text", r#","head_dim":8"#),
+        ("gpt_oss", oss),
+    ] {
         let json = tiny(t, extra);
         let mut rng = Rng(21);
         let b = unit(&mut rng, 32);
@@ -621,9 +632,13 @@ fn ablation_is_exact_on_the_forwards_of_llama_qwen2_and_qwen3() {
             before > 1e-2,
             "{t}: the direction is present before ({before})"
         );
-        assert!(after < 1e-5, "{t}: exact, {after} left");
         let id = arch::detect_config(&json!({"model_type": t})).spec.id;
-        assert_eq!(arch::builtin(&id).unwrap().exactness(), Exactness::Exact);
+        // Gemma's sandwich norms bring the direction back; gpt-oss keeps its unpatchable
+        // experts (and the attention biases), which write it again.
+        match arch::builtin(&id).unwrap().exactness() {
+            Exactness::Exact => assert!(after < 1e-5, "{t}: exact, {after} left"),
+            other => assert!(after > 1e-3, "{t}: {} but only {after} left", other.label()),
+        }
         assert_eq!(arch::verification(&id), "forward");
     }
 }
@@ -781,7 +796,12 @@ fn every_builtin_classification_agrees_with_its_topology_measured() {
                     spec.id
                 )
             }
-            Exactness::Unsupported { .. } => panic!("{} has no unsupported built-in", spec.id),
+            // Refused for a writer it cannot patch, not for its topology.
+            Exactness::Unsupported { .. } => assert!(
+                !spec.unprojected_writers.is_empty() && after < 1e-12,
+                "{}",
+                spec.id
+            ),
         }
     }
     // The brief's hypothesis, checked: parallel blocks and LayerNorm stay exact (the norms
@@ -798,7 +818,12 @@ fn every_builtin_classification_agrees_with_its_topology_measured() {
         arch::builtin("gemma2").unwrap().exactness().label(),
         "approximate"
     );
-    assert_eq!(arch::verification("gemma2"), "topology");
+    assert_eq!(arch::verification("gemma2"), "forward");
+    assert_eq!(arch::verification("falcon"), "topology");
+    assert_eq!(
+        arch::builtin("gpt_oss").unwrap().exactness().label(),
+        "unsupported"
+    );
 }
 
 // ------------------------------------------------------------------ MoE: SafeTensors
@@ -1378,7 +1403,12 @@ fn arch_list_detect_and_schema() {
     assert_eq!(list.len(), arch::builtins().len());
     let gemma = list.iter().find(|a| a["id"] == "gemma2").unwrap();
     assert_eq!(gemma["exactness"]["kind"], "approximate");
-    assert_eq!(gemma["verification"], "topology");
+    assert_eq!(gemma["verification"], "forward");
+    let falcon = list.iter().find(|a| a["id"] == "falcon").unwrap();
+    assert_eq!(
+        (falcon["forward"].as_bool(), falcon["verification"].as_str()),
+        (Some(false), Some("topology"))
+    );
     let qwen2 = list.iter().find(|a| a["id"] == "qwen2").unwrap();
     assert_eq!(
         (qwen2["forward"].as_bool(), qwen2["verification"].as_str()),

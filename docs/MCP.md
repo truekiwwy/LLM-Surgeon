@@ -622,8 +622,8 @@ and `surgeon_apply` report it in `data.arch` (`id`, `source`, `roles`, `writer_b
 An invalid specification gives `error.kind = "invalid_arch_spec"`. `add` / `subtract` are
 never filtered. MoE experts (per expert, merged `[E, hidden, inter]`, shared)
 are `down_proj` targets; the router never is. Extraction, generation and
-`surgeon_bench` in `dump` / `refusal` mode have a native forward for Qwen2, Llama/Mistral and
-Qwen3 only (`unsupported_architecture` otherwise).
+`surgeon_bench` in `dump` / `refusal` mode have a native forward for Qwen2, Llama/Mistral, Qwen3,
+Qwen3-MoE, Gemma 2/3, Mistral 3 and gpt-oss only (`unsupported_architecture` otherwise).
 
 ## Quantized GGUF (`surgeon_apply` with `gguf: true`)
 

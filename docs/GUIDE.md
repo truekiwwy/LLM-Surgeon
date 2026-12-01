@@ -475,7 +475,7 @@ The Model Context Protocol (MCP) lets an AI assistant call external tools throug
 | `surgeon_doctor` | Whether the machine is ready for a campaign: RAM and the largest model in f32 or bf16, cores, reference cache, hipfire daemon (a GPU at 0 MB means a restart). Read only. |
 | `surgeon_compose` | One direction from several extracted vectors, orthogonal to the capability directions to preserve (modified Gram-Schmidt, f64), and the `project_out` patch that removes it with its recipe. Writes files, never a model. |
 | `surgeon_eval` | Loop and expectation checks, conditional GGUF export. |
-| `surgeon_extract` | Steering vector from a Qwen2, Llama/Mistral or Qwen3 layer, or from every layer of a sweep (`layers`). |
+| `surgeon_extract` | Steering vector from a Qwen2, Llama/Mistral, Qwen3, Qwen3-MoE, Gemma 2/3, Mistral 3 or gpt-oss layer, or from every layer of a sweep (`layers`). |
 | `surgeon_causal_trace` | Causal tracing: the clean output of the residual stream, attention or MLP restored layer by layer at the last token of a corrupted prompt; per-layer score, ranking and the causal window as a `layers` spec for `surgeon_compose` and `surgeon_graph`. Read only. |
 | `surgeon_bench` | Measurement, with `mode` `dump`, `logits`, `ppl`, `eval` or `refusal`, the heuristic `refusal_probe` (no generation, never a final proof), and the judge calibration `judge_sample`, `judge_eval`; built-in probe sets need no file: `builtin:math`, `builtin:logic`, `builtin:general` (eval) and `builtin:refusals` (refusal). |
 | `surgeon_autotune` | Per-layer coefficients by ridge regression, and with `refusal_prompts` the smallest scale of them that reaches a target refusal rate in generation (probe first, then the finalists generated). |

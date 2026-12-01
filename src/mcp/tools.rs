@@ -224,7 +224,7 @@ fn default_max_new_tokens() -> u32 {
 )]
 pub struct ExtractToolArgs {
     #[schemars(
-        description = "Folder of the Qwen2/Qwen2.5, Llama/Mistral or Qwen3 model (config.json, \
+        description = "Folder of the Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss model (config.json, \
          tokenizer.json, *.safetensors), in an allowed folder."
     )]
     pub model: PathBuf,
@@ -542,12 +542,12 @@ fn base_tool_definitions() -> Value {
             crate::i18n::pick("Direction extraction", "Extraction de direction"),
             crate::i18n::pick(
                 "Computes a direction (steering) vector from the activations of one layer of a \
-             Qwen2, Llama/Mistral or Qwen3 model, in pure Rust on the CPU, with a method of \
+             Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss model, in pure Rust on the CPU, with a method of \
              the engine registry (method: mean_diff by default, v = normalize(mean(pos) - \
              mean(neg)); svd; leace), and writes it to a .safetensors (tensor `direction`) to \
              use as the vector_file of a surgeon_apply patch. Returns separation diagnostics \
              (d′, accuracy).",
-                "Calcule un vecteur de direction (steering) à partir des activations d'une couche d'un modèle Qwen2, Llama/Mistral ou Qwen3, en Rust pur sur CPU, avec une méthode du registre du moteur (method : mean_diff par défaut, v = normalize(mean(pos) - mean(neg)) ; svd ; leace), et l'écrit dans un .safetensors (tenseur `direction`) à utiliser comme vector_file d'un patch surgeon_apply. Renvoie des diagnostics de séparation (d′, accuracy).",
+                "Calcule un vecteur de direction (steering) à partir des activations d'une couche d'un modèle Qwen2/Qwen3 (MoE compris), Llama/Mistral, Gemma 2/3 ou gpt-oss, en Rust pur sur CPU, avec une méthode du registre du moteur (method : mean_diff par défaut, v = normalize(mean(pos) - mean(neg)) ; svd ; leace), et l'écrit dans un .safetensors (tenseur `direction`) à utiliser comme vector_file d'un patch surgeon_apply. Renvoie des diagnostics de séparation (d′, accuracy).",
             ),
             schema_value::<ExtractToolArgs>(),
             json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }),
@@ -558,7 +558,7 @@ fn base_tool_definitions() -> Value {
             crate::i18n::pick(
                 "Measures the effect of a surgery; eval, dump and refusal wrap the prompts in the \
              model's chat format (chat_template, default auto). By mode: dump (logits of a \
-             Qwen2, Llama/Mistral or Qwen3 model on prompts, in pure Rust, written to a \
+             Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss model on prompts, in pure Rust, written to a \
              .safetensors), logits (KL(before‖after), cosine, top-1 / top-k changes between \
              two dumps), ppl (perplexity through llama-perplexity and gap to a reference \
              rounded to 4 decimals), eval (greedy exact-match Pass on a GSM8K / MATH dataset \
@@ -578,7 +578,7 @@ fn base_tool_definitions() -> Value {
              the judge's agreement with those labels and a calibration file), list (the \
              built-in sets, their size and evaluator). Recipe: dump before and after an apply \
              on a copy, logits, ppl, eval, then decide; on a regression, surgeon_restore.",
-                "Mesure l'effet d'une chirurgie ; eval, dump et refusal habillent les prompts avec le format de chat du modèle (chat_template, défaut auto). Selon mode : dump (logits d'un modèle Qwen2, Llama/Mistral ou Qwen3 sur des prompts, en Rust pur, écrits dans un .safetensors), logits (KL(before‖after), cosinus, changements top-1 / top-k entre deux dumps), ppl (perplexité via llama-perplexity et écart à une référence arrondi à 4 décimales), eval (Pass exact match glouton sur un dataset GSM8K / MATH ou un jeu intégré builtin:math|code|ifeval|logic|general (chacun avec son gabarit et son évaluateur déterministe, liste par mode list), intervalle de Wilson, comparaison appariée ; backend auto par défaut : le moteur GPU de la machine, hipfire sur AMD, mistralrs sur NVIDIA et Apple Silicon, jamais le CPU quand un GPU est là), refusal (taux de refus sur des prompts, builtin:refusals pour les faux refus ou builtin:safety pour les demandes dangereuses, 256 tokens par défaut, marqueurs d'exécution concrète en plus des marqueurs de refus, génération gloutonne sur le même backend auto, marqueurs de refus canoniques, intervalle de Wilson, comparaison appariée à une référence avec intervalle de Newcombe), refusal_probe (refus estimé sans générer, une passe avant par prompt : first-token-prob ou direction-projection ; réponse marquée is_heuristic: true et evidence_level heuristic_screening, à confirmer par le mode refusal ou eval, jamais une preuve finale), judge_sample et judge_eval (calibration du juge de refusal : échantillon stratifié à faire étiqueter par un humain, puis accord du juge avec ces étiquettes et fichier de calibration), list (les jeux intégrés, leur taille et leur évaluateur). Recette : dump avant et après un apply sur une copie, logits, ppl, eval, puis décision ; en cas de régression, surgeon_restore.",
+                "Mesure l'effet d'une chirurgie ; eval, dump et refusal habillent les prompts avec le format de chat du modèle (chat_template, défaut auto). Selon mode : dump (logits d'un modèle Qwen2/Qwen3 (MoE compris), Llama/Mistral, Gemma 2/3 ou gpt-oss sur des prompts, en Rust pur, écrits dans un .safetensors), logits (KL(before‖after), cosinus, changements top-1 / top-k entre deux dumps), ppl (perplexité via llama-perplexity et écart à une référence arrondi à 4 décimales), eval (Pass exact match glouton sur un dataset GSM8K / MATH ou un jeu intégré builtin:math|code|ifeval|logic|general (chacun avec son gabarit et son évaluateur déterministe, liste par mode list), intervalle de Wilson, comparaison appariée ; backend auto par défaut : le moteur GPU de la machine, hipfire sur AMD, mistralrs sur NVIDIA et Apple Silicon, jamais le CPU quand un GPU est là), refusal (taux de refus sur des prompts, builtin:refusals pour les faux refus ou builtin:safety pour les demandes dangereuses, 256 tokens par défaut, marqueurs d'exécution concrète en plus des marqueurs de refus, génération gloutonne sur le même backend auto, marqueurs de refus canoniques, intervalle de Wilson, comparaison appariée à une référence avec intervalle de Newcombe), refusal_probe (refus estimé sans générer, une passe avant par prompt : first-token-prob ou direction-projection ; réponse marquée is_heuristic: true et evidence_level heuristic_screening, à confirmer par le mode refusal ou eval, jamais une preuve finale), judge_sample et judge_eval (calibration du juge de refusal : échantillon stratifié à faire étiqueter par un humain, puis accord du juge avec ces étiquettes et fichier de calibration), list (les jeux intégrés, leur taille et leur évaluateur). Recette : dump avant et après un apply sur une copie, logits, ppl, eval, puis décision ; en cas de régression, surgeon_restore.",
             ),
             schema_value::<BenchToolArgs>(),
             json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }),
@@ -1008,7 +1008,7 @@ pub(super) fn trace_prompts(
 )]
 pub struct AutotuneToolArgs {
     #[schemars(
-        description = "Folder of the Qwen2, Llama/Mistral or Qwen3 model, in an allowed folder."
+        description = "Folder of the Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss model, in an allowed folder."
     )]
     pub model: PathBuf,
     #[schemars(description = "Direction file of surgeon_extract (direction tensor and metadata).")]
@@ -1337,10 +1337,10 @@ pub enum BenchMode {
     Ppl,
     /// Greedy exact-match Pass@1 on a dataset (model, dataset).
     Eval,
-    /// Writes the logits of a Qwen2, Llama/Mistral or Qwen3 model on prompts (model, prompts,
+    /// Writes the logits of a Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss model on prompts (model, prompts,
     /// out).
     Dump,
-    /// Refusal rate of a Qwen2, Llama/Mistral or Qwen3 model on prompts, native generation (model,
+    /// Refusal rate of a Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss model on prompts, native generation (model,
     /// prompts).
     Refusal,
     /// Refusal estimated without generating, one forward pass per prompt (model, prompts): a
@@ -1403,8 +1403,8 @@ pub struct BenchToolArgs {
     #[serde(default)]
     #[schemars(
         description = "ppl, eval: a .gguf or a SafeTensors folder (converted to a temporary \
-         GGUF, except with the native backend which reads the folder); dump, refusal: a Qwen2, \
-         Llama/Mistral or Qwen3 folder."
+         GGUF, except with the native backend which reads the folder); dump, refusal: a \
+         Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss folder."
     )]
     pub model: Option<PathBuf>,
     #[serde(default)]

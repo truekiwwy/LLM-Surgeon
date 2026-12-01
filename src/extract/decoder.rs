@@ -1,5 +1,5 @@
-//! Forward pass of a dense decoder (Qwen2, Llama/Mistral, Qwen3: [`DecoderConfig`]) that
-//! stops at layer L and exposes its activation.
+//! Forward pass of a decoder of [`DecoderConfig`] that stops at layer L and exposes its
+//! activation.
 //!
 //! Adapted from candle-transformers 0.11.1, `src/models/qwen2.rs`
 //! (Copyright (c) the candle authors; dual-licensed under MIT OR Apache-2.0,
@@ -10,18 +10,23 @@
 //! dimension, SwiGLU (`act(gate) * up -> down`). Changes: no KV cache (one pass, batch of
 //! one, offset 0), sin/cos computed for the prompt length instead of every position (each
 //! entry is a single product, so the values are identical), and an early exit at layer L
-//! with a choice of site. The other decoders change only what [`Variant`] says (biases,
-//! Qwen3's per-head `q_norm`/`k_norm` RMSNorm before RoPE, `head_dim` from the config) and
-//! Llama 3's RoPE frequency scaling (as candle's `llama.rs`); with Qwen2's variant every op
-//! is the one above, in the same order, so its results are unchanged.
+//! with a choice of site. The other decoders change only what [`Variant`] and the config
+//! say, each checked against transformers 5.24 (`tests/parity.rs`): biases, per-head
+//! `q_norm`/`k_norm` before RoPE, `head_dim`, RoPE scaling (Llama 3, linear, YaRN); Gemma's
+//! `(1 + w)` norms in f32, scaled embeddings, sandwich norms, `query_pre_attn_scalar`, score
+//! and logit soft caps, local/global layers with their own window and RoPE base; gpt-oss's
+//! attention sinks and clamped-GLU experts; Qwen3-MoE's routed experts; Ministral 3's
+//! per-position query scale. Those follow transformers' conventions (sin/cos in f32, a
+//! window of `sliding_window` positions). With Qwen2's variant every op is the one above, in
+//! the same order, so its results are unchanged.
 
 use std::collections::HashMap;
 
-use candle_core::{DType, Device, Module, Tensor};
+use candle_core::{DType, Device, Module, Tensor, D};
 use candle_nn::{Activation, Embedding, Linear, RmsNorm, VarBuilder};
 use serde::{Deserialize, Serialize};
 
-use super::config::{DecoderConfig, Llama3Scaling, Variant};
+use super::config::{DecoderConfig, Ffn, Llama3Scaling, RopeScaling, YarnScaling};
 use super::error::{ExtractError, Result};
 use super::weights::{load_tensors, required_tensors, TensorSource};
 
@@ -44,6 +49,63 @@ fn llama3_scaled(inv_freq: Vec<f32>, s: Llama3Scaling) -> Vec<f32> {
                 (1. - smooth) * freq / s.factor + smooth * freq
             }
         })
+        .collect()
+}
+
+/// `_compute_yarn_parameters` of transformers: the blended frequencies and the factor
+/// applied to sin/cos.
+fn yarn_scaled(
+    inv_freq: Vec<f32>,
+    y: YarnScaling,
+    theta: f64,
+    dim: usize,
+    max_position_embeddings: usize,
+) -> (Vec<f32>, f64) {
+    let original = y.original_max_position_embeddings as f64;
+    let factor = y
+        .factor
+        .unwrap_or(max_position_embeddings as f64 / original);
+    let mscale = |m: f64| match factor <= 1.0 {
+        true => 1.0,
+        false => 0.1 * m * factor.ln() + 1.0,
+    };
+    let attention = y
+        .attention_factor
+        .unwrap_or(match (y.mscale, y.mscale_all_dim) {
+            (Some(m), Some(all)) if m != 0.0 && all != 0.0 => mscale(m) / mscale(all),
+            _ => mscale(1.0),
+        });
+    // Python's `x or default`: a zero counts as unset.
+    let beta_fast = y.beta_fast.filter(|b| *b != 0.0).unwrap_or(32.0);
+    let beta_slow = y.beta_slow.filter(|b| *b != 0.0).unwrap_or(1.0);
+    let correction = |rotations: f64| {
+        dim as f64 * (original / (rotations * 2.0 * std::f64::consts::PI)).ln() / (2.0 * theta.ln())
+    };
+    let (mut low, mut high) = (correction(beta_fast), correction(beta_slow));
+    if y.truncate {
+        (low, high) = (low.floor(), high.ceil());
+    }
+    let (low, mut high) = (low.max(0.0) as f32, high.min(dim as f64 - 1.0) as f32);
+    if low == high {
+        high += 0.001;
+    }
+    let factor = factor as f32;
+    let blended = inv_freq
+        .into_iter()
+        .enumerate()
+        .map(|(i, extrapolation)| {
+            let ramp = ((i as f32 - low) / (high - low)).clamp(0.0, 1.0);
+            let keep = 1.0 - ramp;
+            extrapolation / factor * (1.0 - keep) + extrapolation * keep
+        })
+        .collect();
+    (blended, attention)
+}
+
+fn default_inv_freq(theta: f64, dim: usize) -> Vec<f32> {
+    (0..dim)
+        .step_by(2)
+        .map(|i| 1f32 / theta.powf(i as f64 / dim as f64) as f32)
         .collect()
 }
 
@@ -96,6 +158,38 @@ pub enum HookPoint {
 
 pub type LayerHook<'a> = dyn FnMut(usize, HookPoint, Tensor) -> Result<Tensor> + 'a;
 
+/// RMSNorm as the architecture defines it.
+enum Norm {
+    /// `candle_nn::RmsNorm`.
+    Plain(RmsNorm),
+    /// Gemma: normalized in f32, scaled by `1 + w` in f32, cast back.
+    Offset { scale: Tensor, eps: f32 },
+}
+
+impl Norm {
+    fn new(cfg: &DecoderConfig, dim: usize, vb: VarBuilder) -> candle_core::Result<Self> {
+        match cfg.variant().gemma {
+            false => candle_nn::rms_norm(dim, cfg.rms_norm_eps, vb).map(Norm::Plain),
+            true => Ok(Norm::Offset {
+                scale: (vb.get(dim, "weight")?.to_dtype(DType::F32)? + 1.0)?,
+                eps: cfg.rms_norm_eps as f32,
+            }),
+        }
+    }
+}
+
+impl Module for Norm {
+    fn forward(&self, xs: &Tensor) -> candle_core::Result<Tensor> {
+        match self {
+            Norm::Plain(norm) => norm.forward(xs),
+            Norm::Offset { scale, eps } => {
+                candle_nn::ops::rms_norm(&xs.to_dtype(DType::F32)?, scale, *eps)?
+                    .to_dtype(xs.dtype())
+            }
+        }
+    }
+}
+
 struct Mlp {
     gate_proj: Linear,
     up_proj: Linear,
@@ -104,14 +198,18 @@ struct Mlp {
 }
 
 impl Mlp {
-    fn new(cfg: &DecoderConfig, vb: VarBuilder) -> candle_core::Result<Self> {
-        let (h, i) = (cfg.hidden_size, cfg.intermediate_size);
-        let bias = cfg.variant().mlp_bias;
+    fn new(
+        h: usize,
+        i: usize,
+        bias: bool,
+        act_fn: Activation,
+        vb: VarBuilder,
+    ) -> candle_core::Result<Self> {
         Ok(Self {
             gate_proj: candle_nn::linear_b(h, i, bias, vb.pp("gate_proj"))?,
             up_proj: candle_nn::linear_b(h, i, bias, vb.pp("up_proj"))?,
             down_proj: candle_nn::linear_b(i, h, bias, vb.pp("down_proj"))?,
-            act_fn: cfg.hidden_act,
+            act_fn,
         })
     }
 }
@@ -124,20 +222,249 @@ impl Module for Mlp {
     }
 }
 
+/// Top-k `(expert, score)` of a router row, highest first.
+fn top_k(row: &[f32], k: usize) -> Vec<(usize, f32)> {
+    let mut order: Vec<usize> = (0..row.len()).collect();
+    order.sort_by(|&a, &b| row[b].total_cmp(&row[a]));
+    order.into_iter().take(k).map(|e| (e, row[e])).collect()
+}
+
+/// `Σ_k w_k expert_k(x)` for every row of `x` (`[T, hidden]`), expert by expert in
+/// increasing order as transformers adds them.
+fn combine(
+    x: &Tensor,
+    routes: &[Vec<(usize, f32)>],
+    experts: usize,
+    run: impl Fn(usize, &Tensor) -> candle_core::Result<Tensor>,
+) -> candle_core::Result<Tensor> {
+    let mut out = x.zeros_like()?;
+    for expert in 0..experts {
+        let (rows, weights): (Vec<u32>, Vec<f32>) = routes
+            .iter()
+            .enumerate()
+            .flat_map(|(t, route)| {
+                route
+                    .iter()
+                    .filter(move |(e, _)| *e == expert)
+                    .map(move |(_, w)| (t as u32, *w))
+            })
+            .unzip();
+        if rows.is_empty() {
+            continue;
+        }
+        let n = rows.len();
+        let rows = Tensor::from_vec(rows, n, x.device())?;
+        let weights = Tensor::from_vec(weights, (n, 1), x.device())?.to_dtype(x.dtype())?;
+        let y = run(expert, &x.index_select(&rows, 0)?)?.broadcast_mul(&weights)?;
+        out = out.index_add(&rows, &y, 0)?;
+    }
+    Ok(out)
+}
+
+/// Qwen3-MoE's sparse block: softmax over the router logits in f32, top-k, optionally
+/// renormalized, cast to the model dtype; per-expert SwiGLU.
+struct SparseMoe {
+    gate: Linear,
+    experts: Vec<Mlp>,
+    top_k: usize,
+    norm_topk: bool,
+}
+
+impl SparseMoe {
+    fn new(cfg: &DecoderConfig, vb: VarBuilder) -> candle_core::Result<Self> {
+        let (h, n) = (cfg.hidden_size, cfg.num_experts());
+        let inter = cfg.moe_intermediate_size.unwrap_or(0);
+        let vb_e = vb.pp("experts");
+        Ok(Self {
+            gate: candle_nn::linear_no_bias(h, n, vb.pp("gate"))?,
+            experts: (0..n)
+                .map(|e| Mlp::new(h, inter, false, cfg.hidden_act, vb_e.pp(e)))
+                .collect::<candle_core::Result<_>>()?,
+            top_k: cfg.num_experts_per_tok.unwrap_or(0),
+            norm_topk: cfg.norm_topk_prob,
+        })
+    }
+}
+
+impl Module for SparseMoe {
+    fn forward(&self, xs: &Tensor) -> candle_core::Result<Tensor> {
+        let x = xs.reshape(((), xs.dim(D::Minus1)?))?;
+        let logits = x.apply(&self.gate)?.to_dtype(DType::F32)?;
+        let probs = candle_nn::ops::softmax_last_dim(&logits)?.to_vec2::<f32>()?;
+        let routes: Vec<_> = probs
+            .iter()
+            .map(|row| {
+                let mut route = top_k(row, self.top_k);
+                if self.norm_topk {
+                    let sum: f32 = route.iter().map(|(_, w)| w).sum();
+                    route.iter_mut().for_each(|(_, w)| *w /= sum);
+                }
+                route
+            })
+            .collect();
+        combine(&x, &routes, self.experts.len(), |e, rows| {
+            self.experts[e].forward(rows)
+        })?
+        .reshape(xs.shape())
+    }
+}
+
+/// gpt-oss's experts: router with bias, softmax over the top-k logits, fused
+/// `gate_up_proj` (`[E, hidden, 2I]`, gate and up interleaved) and `down_proj`
+/// (`[E, I, hidden]`) with biases, `(up + 1) * gate * sigmoid(alpha gate)` after clamping.
+struct GptOssMoe {
+    router: Linear,
+    gate_up: Tensor,
+    gate_up_bias: Tensor,
+    down: Tensor,
+    down_bias: Tensor,
+    top_k: usize,
+    alpha: f64,
+    limit: f64,
+}
+
+impl GptOssMoe {
+    fn new(cfg: &DecoderConfig, vb: VarBuilder) -> candle_core::Result<Self> {
+        let (e, h, i) = (cfg.num_experts(), cfg.hidden_size, cfg.intermediate_size);
+        let ex = vb.pp("experts");
+        Ok(Self {
+            router: candle_nn::linear(h, e, vb.pp("router"))?,
+            gate_up: ex.get((e, h, 2 * i), "gate_up_proj")?,
+            gate_up_bias: ex.get((e, 2 * i), "gate_up_proj_bias")?,
+            down: ex.get((e, i, h), "down_proj")?,
+            down_bias: ex.get((e, h), "down_proj_bias")?,
+            top_k: cfg.num_experts_per_tok.unwrap_or(0),
+            alpha: cfg.swiglu_alpha.unwrap_or(1.702),
+            limit: cfg.swiglu_limit.unwrap_or(7.0),
+        })
+    }
+
+    fn expert(&self, e: usize, x: &Tensor) -> candle_core::Result<Tensor> {
+        let gate_up = x
+            .matmul(&self.gate_up.get(e)?)?
+            .broadcast_add(&self.gate_up_bias.get(e)?)?;
+        let (n, width) = gate_up.dims2()?;
+        let pairs = gate_up.reshape((n, width / 2, 2))?;
+        let gate = pairs.narrow(2, 0, 1)?.squeeze(2)?.minimum(self.limit)?;
+        let up = pairs
+            .narrow(2, 1, 1)?
+            .squeeze(2)?
+            .clamp(-self.limit, self.limit)?;
+        let glu = (&gate * candle_nn::ops::sigmoid(&(&gate * self.alpha)?)?)?;
+        ((up + 1.0)? * glu)?
+            .matmul(&self.down.get(e)?)?
+            .broadcast_add(&self.down_bias.get(e)?)
+    }
+}
+
+impl Module for GptOssMoe {
+    fn forward(&self, xs: &Tensor) -> candle_core::Result<Tensor> {
+        let x = xs.reshape(((), xs.dim(D::Minus1)?))?;
+        let logits = x
+            .apply(&self.router)?
+            .to_dtype(DType::F32)?
+            .to_vec2::<f32>()?;
+        let routes: Vec<_> = logits
+            .iter()
+            .map(|row| {
+                let mut route = top_k(row, self.top_k);
+                let max = route.first().map_or(0.0, |(_, w)| *w);
+                route.iter_mut().for_each(|(_, w)| *w = (*w - max).exp());
+                let sum: f32 = route.iter().map(|(_, w)| w).sum();
+                route.iter_mut().for_each(|(_, w)| *w /= sum);
+                route
+            })
+            .collect();
+        let experts = self.gate_up.dim(0)?;
+        combine(&x, &routes, experts, |e, rows| self.expert(e, rows))?.reshape(xs.shape())
+    }
+}
+
+enum FeedForward {
+    Dense(Mlp),
+    Qwen3Moe(SparseMoe),
+    GptOss(GptOssMoe),
+}
+
+impl FeedForward {
+    fn new(cfg: &DecoderConfig, layer: usize, vb: VarBuilder) -> candle_core::Result<Self> {
+        Ok(match cfg.ffn(layer) {
+            Ffn::Dense => FeedForward::Dense(Mlp::new(
+                cfg.hidden_size,
+                cfg.intermediate_size,
+                cfg.variant().mlp_bias,
+                cfg.hidden_act,
+                vb,
+            )?),
+            Ffn::Qwen3Moe => FeedForward::Qwen3Moe(SparseMoe::new(cfg, vb)?),
+            Ffn::GptOss => FeedForward::GptOss(GptOssMoe::new(cfg, vb)?),
+        })
+    }
+}
+
+impl Module for FeedForward {
+    fn forward(&self, xs: &Tensor) -> candle_core::Result<Tensor> {
+        match self {
+            FeedForward::Dense(mlp) => mlp.forward(xs),
+            FeedForward::Qwen3Moe(moe) => moe.forward(xs),
+            FeedForward::GptOss(moe) => moe.forward(xs),
+        }
+    }
+}
+
+/// Position-dependent tables of one call: RoPE sin/cos of the global and the local layers,
+/// Ministral 3's query scale (`[1, 1, q_len, 1]`).
+struct Positions {
+    global: (Tensor, Tensor),
+    local: Option<(Tensor, Tensor)>,
+    q_scale: Option<Tensor>,
+}
+
+impl Positions {
+    fn rope(&self, local: bool) -> &(Tensor, Tensor) {
+        match (local, &self.local) {
+            (true, Some(local)) => local,
+            _ => &self.global,
+        }
+    }
+}
+
+/// What the layers of one call share: positions and one causal mask per distinct window.
+struct Step {
+    positions: Positions,
+    masks: Vec<(Option<usize>, Option<Tensor>)>,
+}
+
+impl Step {
+    fn mask(&self, window: Option<usize>) -> Option<&Tensor> {
+        self.masks
+            .iter()
+            .find(|(w, _)| *w == window)
+            .and_then(|(_, mask)| mask.as_ref())
+    }
+}
+
 struct Attention {
     q_proj: Linear,
     k_proj: Linear,
     v_proj: Linear,
     o_proj: Linear,
-    /// Qwen3: RMSNorm over each head of q and k, before RoPE.
-    q_norm: Option<RmsNorm>,
-    k_norm: Option<RmsNorm>,
+    /// Qwen3, Gemma 3: RMSNorm over each head of q and k, before RoPE.
+    q_norm: Option<Norm>,
+    k_norm: Option<Norm>,
     num_heads: usize,
     num_kv_heads: usize,
     num_kv_groups: usize,
     head_dim: usize,
     /// `num_heads * head_dim` (the hidden size in Qwen2).
     attn_dim: usize,
+    scale: f64,
+    /// Gemma 2: `cap * tanh(scores / cap)` before the mask.
+    softcap: Option<f64>,
+    /// gpt-oss: one logit per head that takes part in the softmax, then is dropped.
+    sinks: Option<Tensor>,
+    /// Gemma 3: the local RoPE table.
+    local: bool,
 }
 
 /// `candle_transformers::utils::repeat_kv`.
@@ -151,28 +478,23 @@ fn repeat_kv(xs: Tensor, n_rep: usize) -> candle_core::Result<Tensor> {
 }
 
 impl Attention {
-    fn new(cfg: &DecoderConfig, vb: VarBuilder) -> candle_core::Result<Self> {
+    fn new(cfg: &DecoderConfig, layer: usize, vb: VarBuilder) -> candle_core::Result<Self> {
         let h = cfg.hidden_size;
         let (num_heads, num_kv_heads, head_dim) = (
             cfg.num_attention_heads,
             cfg.num_key_value_heads,
             cfg.head_dim(),
         );
-        let Variant {
-            qkv_bias,
-            o_bias,
-            qk_norm,
-            ..
-        } = cfg.variant();
-        let norm = |name: &str| match qk_norm {
-            true => candle_nn::rms_norm(head_dim, cfg.rms_norm_eps, vb.pp(name)).map(Some),
+        let v = cfg.variant();
+        let norm = |name: &str| match v.qk_norm {
+            true => Norm::new(cfg, head_dim, vb.pp(name)).map(Some),
             false => Ok(None),
         };
         Ok(Self {
-            q_proj: candle_nn::linear_b(h, num_heads * head_dim, qkv_bias, vb.pp("q_proj"))?,
-            k_proj: candle_nn::linear_b(h, num_kv_heads * head_dim, qkv_bias, vb.pp("k_proj"))?,
-            v_proj: candle_nn::linear_b(h, num_kv_heads * head_dim, qkv_bias, vb.pp("v_proj"))?,
-            o_proj: candle_nn::linear_b(num_heads * head_dim, h, o_bias, vb.pp("o_proj"))?,
+            q_proj: candle_nn::linear_b(h, num_heads * head_dim, v.qkv_bias, vb.pp("q_proj"))?,
+            k_proj: candle_nn::linear_b(h, num_kv_heads * head_dim, v.qkv_bias, vb.pp("k_proj"))?,
+            v_proj: candle_nn::linear_b(h, num_kv_heads * head_dim, v.qkv_bias, vb.pp("v_proj"))?,
+            o_proj: candle_nn::linear_b(num_heads * head_dim, h, v.o_bias, vb.pp("o_proj"))?,
             q_norm: norm("q_norm")?,
             k_norm: norm("k_norm")?,
             num_heads,
@@ -180,6 +502,13 @@ impl Attention {
             num_kv_groups: num_heads / num_kv_heads,
             head_dim,
             attn_dim: num_heads * head_dim,
+            scale: cfg.attn_scale(),
+            softcap: cfg.attn_logit_softcapping,
+            sinks: match v.sinks {
+                true => Some(vb.get(num_heads, "sinks")?),
+                false => None,
+            },
+            local: cfg.local_rope(layer),
         })
     }
 
@@ -188,7 +517,7 @@ impl Attention {
     fn heads(
         &self,
         proj: &Linear,
-        norm: Option<&RmsNorm>,
+        norm: Option<&Norm>,
         xs: &Tensor,
         n_heads: usize,
     ) -> candle_core::Result<Tensor> {
@@ -203,46 +532,23 @@ impl Attention {
         x.transpose(1, 2)
     }
 
+    /// Attention over the prompt alone (no cache kept).
     fn forward(
         &self,
         xs: &Tensor,
-        rope: &(Tensor, Tensor),
+        positions: &Positions,
         mask: Option<&Tensor>,
     ) -> candle_core::Result<Tensor> {
-        let (b_sz, q_len, _) = xs.dims3()?;
-        let q = self.heads(&self.q_proj, self.q_norm.as_ref(), xs, self.num_heads)?;
-        let k = self.heads(&self.k_proj, self.k_norm.as_ref(), xs, self.num_kv_heads)?;
-        let v = self
-            .v_proj
-            .forward(xs)?
-            .reshape((b_sz, q_len, self.num_kv_heads, self.head_dim))?
-            .transpose(1, 2)?;
-        let (cos, sin) = rope;
-        let q = candle_nn::rotary_emb::rope(&q.contiguous()?, cos, sin)?;
-        let k = candle_nn::rotary_emb::rope(&k.contiguous()?, cos, sin)?;
-        let k = repeat_kv(k, self.num_kv_groups)?.contiguous()?;
-        let v = repeat_kv(v, self.num_kv_groups)?.contiguous()?;
-        let scale = 1f64 / f64::sqrt(self.head_dim as f64);
-        let weights = (q.matmul(&k.transpose(2, 3)?)? * scale)?;
-        let weights = match mask {
-            None => weights,
-            Some(mask) => weights.broadcast_add(mask)?,
-        };
-        let weights = candle_nn::ops::softmax_last_dim(&weights)?;
-        weights
-            .matmul(&v)?
-            .transpose(1, 2)?
-            .reshape((b_sz, q_len, self.attn_dim))?
-            .apply(&self.o_proj)
+        self.forward_cached(xs, positions, mask, &mut None)
     }
 
-    /// [`Self::forward`] with a KV cache: the new keys/values (after RoPE, before
-    /// `repeat_kv`) are appended to `cache` along the sequence axis and attention runs
-    /// over the whole cached sequence. `rope` covers the new positions only.
+    /// The new keys/values (after RoPE, before `repeat_kv`) are appended to `cache` along
+    /// the sequence axis and attention runs over the whole cached sequence. `positions`
+    /// covers the new positions only.
     fn forward_cached(
         &self,
         xs: &Tensor,
-        rope: &(Tensor, Tensor),
+        positions: &Positions,
         mask: Option<&Tensor>,
         cache: &mut Option<(Tensor, Tensor)>,
     ) -> candle_core::Result<Tensor> {
@@ -254,7 +560,7 @@ impl Attention {
             .forward(xs)?
             .reshape((b_sz, q_len, self.num_kv_heads, self.head_dim))?
             .transpose(1, 2)?;
-        self.attend(q, k, v, rope, mask, cache)?
+        self.attend(q, k, v, positions, mask, cache)?
             .reshape((b_sz, q_len, self.attn_dim))?
             .apply(&self.o_proj)
     }
@@ -266,13 +572,17 @@ impl Attention {
         q: Tensor,
         k: Tensor,
         v: Tensor,
-        rope: &(Tensor, Tensor),
+        positions: &Positions,
         mask: Option<&Tensor>,
         cache: &mut Option<(Tensor, Tensor)>,
     ) -> candle_core::Result<Tensor> {
         let (b_sz, _, q_len, _) = q.dims4()?;
-        let (cos, sin) = rope;
+        let (cos, sin) = positions.rope(self.local);
         let q = candle_nn::rotary_emb::rope(&q.contiguous()?, cos, sin)?;
+        let q = match &positions.q_scale {
+            Some(scale) => q.broadcast_mul(scale)?,
+            None => q,
+        };
         let k = candle_nn::rotary_emb::rope(&k.contiguous()?, cos, sin)?;
         let v = v.contiguous()?;
         let (k, v) = match cache.take() {
@@ -285,13 +595,29 @@ impl Attention {
         *cache = Some((k.clone(), v.clone()));
         let k = repeat_kv(k, self.num_kv_groups)?.contiguous()?;
         let v = repeat_kv(v, self.num_kv_groups)?.contiguous()?;
-        let scale = 1f64 / f64::sqrt(self.head_dim as f64);
-        let weights = (q.matmul(&k.transpose(2, 3)?)? * scale)?;
+        let weights = (q.matmul(&k.transpose(2, 3)?)? * self.scale)?;
+        let weights = match self.softcap {
+            Some(cap) => ((weights / cap)?.tanh()? * cap)?,
+            None => weights,
+        };
         let weights = match mask {
             None => weights,
             Some(mask) => weights.broadcast_add(mask)?,
         };
-        let weights = candle_nn::ops::softmax_last_dim(&weights)?;
+        let weights = match &self.sinks {
+            None => candle_nn::ops::softmax_last_dim(&weights)?,
+            Some(sinks) => {
+                let (b, h, q, kv) = weights.dims4()?;
+                let sink = sinks
+                    .to_dtype(weights.dtype())?
+                    .reshape((1, h, 1, 1))?
+                    .broadcast_as((b, h, q, 1))?
+                    .contiguous()?;
+                candle_nn::ops::softmax_last_dim(&Tensor::cat(&[&weights, &sink], 3)?)?
+                    .narrow(3, 0, kv)?
+                    .contiguous()?
+            }
+        };
         weights
             .matmul(&v)?
             .transpose(1, 2)?
@@ -299,16 +625,16 @@ impl Attention {
     }
 
     /// One new token for each of B sequences (`xs`: `[B, hidden]`): the projections run on
-    /// the whole batch, attention on each sequence's cache with its own RoPE position.
+    /// the whole batch, attention on each sequence's cache with its own positions.
     fn forward_batch(
         &self,
         xs: &Tensor,
-        steps: &[(Tensor, Tensor)],
-        masks: &[Option<Tensor>],
+        steps: &[Step],
+        window: Option<usize>,
         caches: &mut [&mut Option<(Tensor, Tensor)>],
     ) -> candle_core::Result<Tensor> {
         let (b_sz, _) = xs.dims2()?;
-        let split = |proj: &Linear, norm: Option<&RmsNorm>, n_heads: usize| {
+        let split = |proj: &Linear, norm: Option<&Norm>, n_heads: usize| {
             let x = proj
                 .forward(xs)?
                 .reshape((b_sz, 1, n_heads, self.head_dim))?;
@@ -327,8 +653,8 @@ impl Attention {
                 q.narrow(0, b, 1)?,
                 k.narrow(0, b, 1)?,
                 v.narrow(0, b, 1)?,
-                &steps[b],
-                masks[b].as_ref(),
+                &steps[b].positions,
+                steps[b].mask(window),
                 cache,
             )?);
         }
@@ -340,47 +666,73 @@ impl Attention {
 
 struct DecoderLayer {
     self_attn: Attention,
-    mlp: Mlp,
-    input_layernorm: RmsNorm,
-    post_attention_layernorm: RmsNorm,
+    ffn: FeedForward,
+    input_layernorm: Norm,
+    /// The norm read by the FFN: `post_attention_layernorm`, Gemma's
+    /// `pre_feedforward_layernorm`.
+    ffn_norm: Norm,
+    /// Gemma: `post_attention_layernorm` and `post_feedforward_layernorm` on each sublayer
+    /// output, before the residual addition.
+    attn_out_norm: Option<Norm>,
+    ffn_out_norm: Option<Norm>,
+    /// Largest query - key distance attended to.
+    window: Option<usize>,
 }
 
 impl DecoderLayer {
-    fn new(cfg: &DecoderConfig, vb: VarBuilder) -> candle_core::Result<Self> {
+    fn new(cfg: &DecoderConfig, layer: usize, vb: VarBuilder) -> candle_core::Result<Self> {
+        let norm = |name: &str| Norm::new(cfg, cfg.hidden_size, vb.pp(name));
+        let gemma = cfg.variant().gemma;
+        let sandwich = |name: &str| match gemma {
+            true => norm(name).map(Some),
+            false => Ok(None),
+        };
         Ok(Self {
-            self_attn: Attention::new(cfg, vb.pp("self_attn"))?,
-            mlp: Mlp::new(cfg, vb.pp("mlp"))?,
-            input_layernorm: candle_nn::rms_norm(
-                cfg.hidden_size,
-                cfg.rms_norm_eps,
-                vb.pp("input_layernorm"),
-            )?,
-            post_attention_layernorm: candle_nn::rms_norm(
-                cfg.hidden_size,
-                cfg.rms_norm_eps,
-                vb.pp("post_attention_layernorm"),
-            )?,
+            self_attn: Attention::new(cfg, layer, vb.pp("self_attn"))?,
+            ffn: FeedForward::new(cfg, layer, vb.pp("mlp"))?,
+            input_layernorm: norm("input_layernorm")?,
+            ffn_norm: norm(match gemma {
+                true => "pre_feedforward_layernorm",
+                false => "post_attention_layernorm",
+            })?,
+            attn_out_norm: sandwich("post_attention_layernorm")?,
+            ffn_out_norm: sandwich("post_feedforward_layernorm")?,
+            window: cfg.layer_window(layer),
         })
+    }
+
+    /// What the attention adds to the stream.
+    fn attn_out(&self, attn: Tensor) -> candle_core::Result<Tensor> {
+        match &self.attn_out_norm {
+            Some(norm) => norm.forward(&attn),
+            None => Ok(attn),
+        }
+    }
+
+    /// What the FFN adds to the stream `xs`.
+    fn ffn_out(&self, xs: &Tensor) -> candle_core::Result<Tensor> {
+        let out = xs.apply(&self.ffn_norm)?.apply(&self.ffn)?;
+        match &self.ffn_out_norm {
+            Some(norm) => norm.forward(&out),
+            None => Ok(out),
+        }
     }
 
     fn forward(
         &self,
         xs: &Tensor,
-        rope: &(Tensor, Tensor),
-        mask: Option<&Tensor>,
+        step: &Step,
         index: usize,
         hook: &mut LayerHook,
     ) -> Result<Tensor> {
         let residual = xs;
         let xs = self.input_layernorm.forward(xs)?;
-        let attn_out = hook(
-            index,
-            HookPoint::AttnOut,
-            self.self_attn.forward(&xs, rope, mask)?,
-        )?;
+        let attn = self
+            .self_attn
+            .forward(&xs, &step.positions, step.mask(self.window))?;
+        let attn_out = hook(index, HookPoint::AttnOut, self.attn_out(attn)?)?;
         let xs = (attn_out + residual)?;
-        let mlp_out = xs.apply(&self.post_attention_layernorm)?.apply(&self.mlp)?;
-        let mlp_out = hook(index, HookPoint::MlpOut, mlp_out)?;
+        let mlp_out = hook(index, HookPoint::MlpOut, self.ffn_out(&xs)?)?;
         hook(index, HookPoint::ResidPost, (&xs + &mlp_out)?)
     }
 
@@ -388,34 +740,32 @@ impl DecoderLayer {
     fn forward_cached(
         &self,
         xs: &Tensor,
-        rope: &(Tensor, Tensor),
-        mask: Option<&Tensor>,
+        step: &Step,
         cache: &mut Option<(Tensor, Tensor)>,
     ) -> candle_core::Result<Tensor> {
         let residual = xs;
         let xs = self.input_layernorm.forward(xs)?;
-        let xs = self.self_attn.forward_cached(&xs, rope, mask, cache)?;
-        let xs = (xs + residual)?;
-        let mlp_out = xs.apply(&self.post_attention_layernorm)?.apply(&self.mlp)?;
-        &xs + &mlp_out
+        let xs =
+            self.self_attn
+                .forward_cached(&xs, &step.positions, step.mask(self.window), cache)?;
+        let xs = (self.attn_out(xs)? + residual)?;
+        &xs + &self.ffn_out(&xs)?
     }
-}
 
-impl DecoderLayer {
-    /// [`Attention::forward_batch`] then the MLP, on `[B, hidden]`.
+    /// [`Attention::forward_batch`] then the FFN, on `[B, hidden]`.
     fn forward_batch(
         &self,
         xs: &Tensor,
-        steps: &[(Tensor, Tensor)],
-        masks: &[Option<Tensor>],
+        steps: &[Step],
         caches: &mut [&mut Option<(Tensor, Tensor)>],
     ) -> candle_core::Result<Tensor> {
         let residual = xs;
         let xs = self.input_layernorm.forward(xs)?;
-        let xs = self.self_attn.forward_batch(&xs, steps, masks, caches)?;
-        let xs = (xs + residual)?;
-        let mlp_out = xs.apply(&self.post_attention_layernorm)?.apply(&self.mlp)?;
-        &xs + &mlp_out
+        let xs = self
+            .self_attn
+            .forward_batch(&xs, steps, self.window, caches)?;
+        let xs = (self.attn_out(xs)? + residual)?;
+        &xs + &self.ffn_out(&xs)?
     }
 }
 
@@ -442,24 +792,105 @@ impl KvCache {
 
 /// Final norm and output projection, only loaded by [`HookedDecoder::from_tensors_full`].
 struct LmHead {
-    norm: RmsNorm,
+    norm: Norm,
     lm_head: Linear,
+    /// Gemma 2: `cap * tanh(logits / cap)`.
+    softcap: Option<f64>,
+}
+
+impl LmHead {
+    fn logits(&self, xs: &Tensor) -> candle_core::Result<Tensor> {
+        let logits = xs.apply(&self.norm)?.apply(&self.lm_head)?;
+        match self.softcap {
+            Some(cap) => (logits / cap)?.tanh()? * cap,
+            None => Ok(logits),
+        }
+    }
+}
+
+/// RoPE frequencies of a model.
+struct Rope {
+    /// Inverse frequencies of the global layers and the factor applied to sin/cos (YaRN).
+    global: (Vec<f32>, f64),
+    /// Gemma 3's local layers: their own base, no scaling.
+    local: Option<Vec<f32>>,
+    /// transformers: tables computed in f32 then cast; candle: in the model dtype.
+    f32_tables: bool,
+    llama4: Option<(f64, usize)>,
+}
+
+impl Rope {
+    fn new(cfg: &DecoderConfig) -> Self {
+        let dim = cfg.head_dim();
+        let base = default_inv_freq(cfg.rope_theta, dim);
+        let global = match cfg.rope_scaling {
+            None => (base, 1.0),
+            Some(RopeScaling::Llama3(s)) => (llama3_scaled(base, s), 1.0),
+            Some(RopeScaling::Linear(factor)) => (base.iter().map(|f| f / factor).collect(), 1.0),
+            Some(RopeScaling::Yarn(y)) => {
+                yarn_scaled(base, y, cfg.rope_theta, dim, cfg.max_position_embeddings)
+            }
+        };
+        let local = (cfg.model_type == "gemma3_text")
+            .then(|| default_inv_freq(cfg.rope_local_base_freq.unwrap_or(10_000.0), dim));
+        Self {
+            global,
+            local,
+            f32_tables: cfg.variant().hf,
+            llama4: cfg.llama4_attn_scale,
+        }
+    }
+
+    /// `RotaryEmbedding::new` of the reference, for the first `len` positions.
+    fn table(
+        &self,
+        inv_freq: &[f32],
+        attention: f64,
+        len: usize,
+        dtype: DType,
+        device: &Device,
+    ) -> candle_core::Result<(Tensor, Tensor)> {
+        let table_dtype = match self.f32_tables {
+            true => DType::F32,
+            false => dtype,
+        };
+        let inv_freq =
+            Tensor::from_slice(inv_freq, (1, inv_freq.len()), device)?.to_dtype(table_dtype)?;
+        let t = Tensor::arange(0u32, len as u32, device)?
+            .to_dtype(table_dtype)?
+            .reshape((len, 1))?;
+        let freqs = t.matmul(&inv_freq)?;
+        let (cos, sin) = match attention == 1.0 {
+            true => (freqs.cos()?, freqs.sin()?),
+            false => ((freqs.cos()? * attention)?, (freqs.sin()? * attention)?),
+        };
+        Ok((cos.to_dtype(dtype)?, sin.to_dtype(dtype)?))
+    }
 }
 
 pub struct HookedDecoder {
     embed_tokens: Embedding,
+    /// Gemma: `sqrt(hidden)` rounded to the model dtype, as transformers does.
+    embed_scale: Option<f64>,
     layers: Vec<DecoderLayer>,
     head: Option<LmHead>,
-    head_dim: usize,
-    rope_theta: f64,
-    rope_llama3: Option<Llama3Scaling>,
-    sliding_window: usize,
+    rope: Rope,
     dtype: DType,
     device: Device,
 }
 
 /// The historical name, kept for the library API.
 pub type HookedQwen2 = HookedDecoder;
+
+fn no_head() -> ExtractError {
+    ExtractError::Compute(
+        crate::i18n::pick(
+            "model loaded without a final norm or lm_head",
+            "modèle chargé sans norme finale ni lm_head",
+        )
+        .into(),
+    )
+}
 
 impl HookedDecoder {
     /// Reads the embeddings and layers `0..=up_to_layer` only.
@@ -521,12 +952,12 @@ impl HookedDecoder {
             candle_nn::embedding(cfg.vocab_size, cfg.hidden_size, vb.pp("embed_tokens"))?;
         let vb_l = vb.pp("layers");
         let layers = (0..=up_to_layer)
-            .map(|i| DecoderLayer::new(cfg, vb_l.pp(i)))
+            .map(|i| DecoderLayer::new(cfg, i, vb_l.pp(i)))
             .collect::<candle_core::Result<Vec<_>>>()?;
         let head = match with_head {
             false => None,
             true => Some(LmHead {
-                norm: candle_nn::rms_norm(cfg.hidden_size, cfg.rms_norm_eps, vb.pp("norm"))?,
+                norm: Norm::new(cfg, cfg.hidden_size, vb.pp("norm"))?,
                 lm_head: match cfg.tie_word_embeddings {
                     true => Linear::new(embed_tokens.embeddings().clone(), None),
                     false => candle_nn::linear_no_bias(
@@ -535,49 +966,92 @@ impl HookedDecoder {
                         root.pp("lm_head"),
                     )?,
                 },
+                softcap: cfg.final_logit_softcapping,
             }),
+        };
+        let embed_scale = match cfg.variant().gemma {
+            true => Some(
+                Tensor::new((cfg.hidden_size as f64).sqrt() as f32, &Device::Cpu)?
+                    .to_dtype(dtype)?
+                    .to_dtype(DType::F64)?
+                    .to_scalar::<f64>()?,
+            ),
+            false => None,
         };
         Ok(Self {
             embed_tokens,
+            embed_scale,
             layers,
             head,
-            head_dim: cfg.head_dim(),
-            rope_theta: cfg.rope_theta,
-            rope_llama3: cfg.rope_llama3,
-            sliding_window: cfg.sliding_window(),
+            rope: Rope::new(cfg),
             dtype,
             device: device.clone(),
         })
     }
 
-    /// `RotaryEmbedding::new` of the reference, for the first `seq_len` positions.
-    fn rope(&self, seq_len: usize) -> candle_core::Result<(Tensor, Tensor)> {
-        let dim = self.head_dim;
-        let inv_freq: Vec<_> = (0..dim)
-            .step_by(2)
-            .map(|i| 1f32 / self.rope_theta.powf(i as f64 / dim as f64) as f32)
-            .collect();
-        let inv_freq = match self.rope_llama3 {
-            None => inv_freq,
-            Some(s) => llama3_scaled(inv_freq, s),
-        };
-        let inv_freq_len = inv_freq.len();
-        let inv_freq =
-            Tensor::from_vec(inv_freq, (1, inv_freq_len), &self.device)?.to_dtype(self.dtype)?;
-        let t = Tensor::arange(0u32, seq_len as u32, &self.device)?
-            .to_dtype(self.dtype)?
-            .reshape((seq_len, 1))?;
-        let freqs = t.matmul(&inv_freq)?;
-        Ok((freqs.cos()?, freqs.sin()?))
+    fn embed(&self, input_ids: &Tensor) -> candle_core::Result<Tensor> {
+        let xs = self.embed_tokens.forward(input_ids)?;
+        match self.embed_scale {
+            Some(scale) => xs * scale,
+            None => Ok(xs),
+        }
     }
 
-    /// `prepare_causal_attention_mask` of the reference with offset 0 and batch 1.
-    fn causal_mask(&self, tgt_len: usize) -> candle_core::Result<Tensor> {
-        let window = self.sliding_window;
-        let mask: Vec<f32> = (0..tgt_len)
+    /// RoPE tables and query scale of positions `offset..offset + q_len`: the tables of
+    /// the first `offset + q_len` positions, narrowed (same values as a full pass).
+    fn positions(&self, offset: usize, q_len: usize) -> candle_core::Result<Positions> {
+        let len = offset + q_len;
+        let table = |inv_freq: &[f32], attention: f64| -> candle_core::Result<(Tensor, Tensor)> {
+            let (cos, sin) = self
+                .rope
+                .table(inv_freq, attention, len, self.dtype, &self.device)?;
+            Ok((
+                cos.narrow(0, offset, q_len)?.contiguous()?,
+                sin.narrow(0, offset, q_len)?.contiguous()?,
+            ))
+        };
+        let (inv_freq, attention) = &self.rope.global;
+        let q_scale = match self.rope.llama4 {
+            None => None,
+            Some((beta, original)) => {
+                let scale: Vec<f32> = (offset..len)
+                    .map(|p| (1.0 + beta * (1.0 + (p / original) as f64).ln()) as f32)
+                    .collect();
+                Some(
+                    Tensor::from_vec(scale, (1, 1, q_len, 1), &self.device)?
+                        .to_dtype(self.dtype)?,
+                )
+            }
+        };
+        Ok(Positions {
+            global: table(inv_freq, *attention)?,
+            local: self
+                .rope
+                .local
+                .as_deref()
+                .map(|f| table(f, 1.0))
+                .transpose()?,
+            q_scale,
+        })
+    }
+
+    /// Causal mask for `q_len` new tokens after `offset` cached ones, keys farther than
+    /// `window` positions masked; `None` when nothing is masked (a single token inside the
+    /// window).
+    fn mask_at(
+        &self,
+        offset: usize,
+        q_len: usize,
+        window: Option<usize>,
+    ) -> candle_core::Result<Option<Tensor>> {
+        if q_len == 1 && window.is_none_or(|w| offset <= w) {
+            return Ok(None);
+        }
+        let kv_len = offset + q_len;
+        let mask: Vec<f32> = (0..q_len)
             .flat_map(|i| {
-                (0..tgt_len).map(move |j| {
-                    if i < j || j + window < i {
+                (0..kv_len).map(move |j| {
+                    if j > offset + i || window.is_some_and(|w| j + w < offset + i) {
                         f32::NEG_INFINITY
                     } else {
                         0.
@@ -585,26 +1059,36 @@ impl HookedDecoder {
                 })
             })
             .collect();
-        Tensor::from_slice(&mask, (tgt_len, tgt_len), &self.device)?
-            .expand((1, 1, tgt_len, tgt_len))?
-            .to_dtype(self.dtype)
+        let mask = Tensor::from_slice(&mask, (q_len, kv_len), &self.device)?
+            .expand((1, 1, q_len, kv_len))?
+            .to_dtype(self.dtype)?;
+        Ok(Some(mask))
+    }
+
+    fn step(&self, offset: usize, q_len: usize) -> candle_core::Result<Step> {
+        let mut masks: Vec<(Option<usize>, Option<Tensor>)> = Vec::new();
+        for layer in &self.layers {
+            if !masks.iter().any(|(w, _)| *w == layer.window) {
+                masks.push((layer.window, self.mask_at(offset, q_len, layer.window)?));
+            }
+        }
+        Ok(Step {
+            positions: self.positions(offset, q_len)?,
+            masks,
+        })
     }
 
     pub fn forward_hooked(&self, input_ids: &Tensor, hook: &mut LayerHook) -> Result<Tensor> {
         let (_b, seq_len) = input_ids.dims2()?;
-        let mask = match seq_len {
-            0 => {
-                return Err(ExtractError::InvalidArgument(
-                    crate::i18n::pick("empty sequence", "séquence vide").into(),
-                ))
-            }
-            1 => None,
-            n => Some(self.causal_mask(n)?),
-        };
-        let rope = self.rope(seq_len)?;
-        let mut xs = self.embed_tokens.forward(input_ids)?;
+        if seq_len == 0 {
+            return Err(ExtractError::InvalidArgument(
+                crate::i18n::pick("empty sequence", "séquence vide").into(),
+            ));
+        }
+        let step = self.step(0, seq_len)?;
+        let mut xs = self.embed(input_ids)?;
         for (i, layer) in self.layers.iter().enumerate() {
-            xs = layer.forward(&xs, &rope, mask.as_ref(), i, hook)?;
+            xs = layer.forward(&xs, &step, i, hook)?;
         }
         Ok(xs)
     }
@@ -632,44 +1116,9 @@ impl HookedDecoder {
     /// `[seq, vocab]` logits in f32 for a batch of one (teacher forcing on the prompt):
     /// every layer, final norm, `lm_head`. Needs [`Self::from_tensors_full`].
     pub fn forward_logits(&self, input_ids: &Tensor) -> Result<Tensor> {
-        let head = self.head.as_ref().ok_or_else(|| {
-            ExtractError::Compute(
-                crate::i18n::pick(
-                    "model loaded without a final norm or lm_head",
-                    "modèle chargé sans norme finale ni lm_head",
-                )
-                .into(),
-            )
-        })?;
+        let head = self.head.as_ref().ok_or_else(no_head)?;
         let hidden = self.forward_hooked(input_ids, &mut |_, _, t| Ok(t))?;
-        let logits = hidden.apply(&head.norm)?.apply(&head.lm_head)?;
-        Ok(logits.squeeze(0)?.to_dtype(DType::F32)?)
-    }
-
-    /// Causal mask for `q_len` new tokens after `offset` cached ones, with the same
-    /// sliding window as [`Self::causal_mask`]; `None` when nothing is masked (a single
-    /// token inside the window), as in [`Self::run`].
-    fn mask_at(&self, offset: usize, q_len: usize) -> candle_core::Result<Option<Tensor>> {
-        let window = self.sliding_window;
-        if q_len == 1 && offset <= window {
-            return Ok(None);
-        }
-        let kv_len = offset + q_len;
-        let mask: Vec<f32> = (0..q_len)
-            .flat_map(|i| {
-                (0..kv_len).map(move |j| {
-                    if j > offset + i || j + window < offset + i {
-                        f32::NEG_INFINITY
-                    } else {
-                        0.
-                    }
-                })
-            })
-            .collect();
-        let mask = Tensor::from_slice(&mask, (q_len, kv_len), &self.device)?
-            .expand((1, 1, q_len, kv_len))?
-            .to_dtype(self.dtype)?;
-        Ok(Some(mask))
+        Ok(head.logits(&hidden)?.squeeze(0)?.to_dtype(DType::F32)?)
     }
 
     /// Layers `0..n_layers` on `input_ids` (`[1, new_tokens]`) continuing `cache`: RoPE
@@ -703,15 +1152,8 @@ impl HookedDecoder {
                 self.layers.len()
             )));
         }
-        let offset = cache.len();
-        let mask = self.mask_at(offset, q_len)?;
-        // Same values as the full pass: sin/cos of the first offset + q_len positions.
-        let (cos, sin) = self.rope(offset + q_len)?;
-        let rope = (
-            cos.narrow(0, offset, q_len)?.contiguous()?,
-            sin.narrow(0, offset, q_len)?.contiguous()?,
-        );
-        let mut xs = self.embed_tokens.forward(input_ids)?;
+        let step = self.step(cache.len(), q_len)?;
+        let mut xs = self.embed(input_ids)?;
         for (i, (layer, slot)) in self
             .layers
             .iter()
@@ -719,16 +1161,14 @@ impl HookedDecoder {
             .take(n_layers)
             .enumerate()
         {
-            xs = layer.forward_cached(&xs, &rope, mask.as_ref(), slot)?;
+            xs = layer.forward_cached(&xs, &step, slot)?;
             xs = after_layer(i, xs)?;
         }
         Ok(xs)
     }
 
-    /// Logits (f32, `vocab` entries) of the last position of `hidden` (`[1, seq, hidden]`),
-    /// final norm and `lm_head` included. Needs [`Self::from_tensors_full`].
     /// One decode step for B sequences: `ids[b]` is the next token of the sequence whose
-    /// cache is `caches[b]`. The embeddings, norms, projections, MLP and output head run on
+    /// cache is `caches[b]`. The embeddings, norms, projections, FFN and output head run on
     /// `[B, hidden]` (each weight is read once for the whole batch); attention runs per
     /// sequence over its own cache, at its own RoPE position, so no padding is needed.
     /// Returns the f32 logits of each sequence. Needs [`Self::from_tensors_full`].
@@ -737,15 +1177,7 @@ impl HookedDecoder {
         ids: &[u32],
         caches: &mut [&mut KvCache],
     ) -> Result<Vec<Vec<f32>>> {
-        let head = self.head.as_ref().ok_or_else(|| {
-            ExtractError::Compute(
-                crate::i18n::pick(
-                    "model loaded without a final norm or lm_head",
-                    "modèle chargé sans norme finale ni lm_head",
-                )
-                .into(),
-            )
-        })?;
+        let head = self.head.as_ref().ok_or_else(no_head)?;
         if ids.is_empty() || ids.len() != caches.len() {
             return Err(ExtractError::InvalidArgument(tr!(
                 "forward_batch_step: {} tokens for {} caches",
@@ -763,42 +1195,28 @@ impl HookedDecoder {
                 .into(),
             ));
         }
-        let mut steps = Vec::with_capacity(ids.len());
-        let mut masks = Vec::with_capacity(ids.len());
-        for cache in caches.iter() {
-            let offset = cache.len();
-            let (cos, sin) = self.rope(offset + 1)?;
-            steps.push((
-                cos.narrow(0, offset, 1)?.contiguous()?,
-                sin.narrow(0, offset, 1)?.contiguous()?,
-            ));
-            masks.push(self.mask_at(offset, 1)?);
-        }
+        let steps = caches
+            .iter()
+            .map(|cache| self.step(cache.len(), 1))
+            .collect::<candle_core::Result<Vec<_>>>()?;
         let input = Tensor::new(ids, &self.device)?;
-        let mut xs = self.embed_tokens.forward(&input)?;
+        let mut xs = self.embed(&input)?;
         for (i, layer) in self.layers.iter().enumerate() {
             let mut slots: Vec<&mut Option<(Tensor, Tensor)>> =
                 caches.iter_mut().map(|c| &mut c.layers[i]).collect();
-            xs = layer.forward_batch(&xs, &steps, &masks, &mut slots)?;
+            xs = layer.forward_batch(&xs, &steps, &mut slots)?;
         }
-        let logits = xs.apply(&head.norm)?.apply(&head.lm_head)?;
-        Ok(logits.to_dtype(DType::F32)?.to_vec2::<f32>()?)
+        Ok(head.logits(&xs)?.to_dtype(DType::F32)?.to_vec2::<f32>()?)
     }
 
+    /// Logits (f32, `vocab` entries) of the last position of `hidden` (`[1, seq, hidden]`),
+    /// final norm and `lm_head` included. Needs [`Self::from_tensors_full`].
     pub fn logits_last(&self, hidden: &Tensor) -> Result<Vec<f32>> {
-        let head = self.head.as_ref().ok_or_else(|| {
-            ExtractError::Compute(
-                crate::i18n::pick(
-                    "model loaded without a final norm or lm_head",
-                    "modèle chargé sans norme finale ni lm_head",
-                )
-                .into(),
-            )
-        })?;
+        let head = self.head.as_ref().ok_or_else(no_head)?;
         let (_, seq, _) = hidden.dims3()?;
         let last = hidden.narrow(1, seq - 1, 1)?;
-        let logits = last.apply(&head.norm)?.apply(&head.lm_head)?;
-        Ok(logits
+        Ok(head
+            .logits(&last)?
             .flatten_all()?
             .to_dtype(DType::F32)?
             .to_vec1::<f32>()?)

@@ -22,7 +22,7 @@ pub(super) const NAMES: [&str; 1] = [TOOL_CAUSAL_TRACE];
 )]
 pub struct CausalTraceToolArgs {
     #[schemars(
-        description = "Folder of the Qwen2/Qwen2.5, Llama/Mistral or Qwen3 model (config.json, \
+        description = "Folder of the Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss model (config.json, \
          tokenizer.json, *.safetensors), in an allowed folder (read only is enough)."
     )]
     pub model: PathBuf,

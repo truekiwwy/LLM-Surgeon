@@ -108,10 +108,10 @@ Autres commandes : `compose`, `autotune`, `diff`, `lora merge`, `lora extract`, 
 
 `surgeon arch list` affiche ce tableau avec son explication. `project_out` (effacer une direction du flux résiduel) est exact sur :
 
-- llama (llama, mistral), qwen2, qwen3, qwen2_moe, qwen3_moe
+- llama (llama, mistral), qwen2, qwen3, mistral3 (mistral3, ministral3), qwen2_moe, qwen3_moe
 - deepseek (deepseek_v2, deepseek_v3), phi3, falcon, command-r (cohere)
 
-Il est approché sur gemma2 et gemma3 : une norme apprise après chaque sous-couche réinjecte une partie de la direction, et `apply` refuse une ablation approchée sauf si `--accept-approximate` est donné. La passe avant native (extraction et génération native) n'existe que pour llama/mistral, qwen2 et qwen3.
+Il est approché sur gemma2 et gemma3 : une norme apprise après chaque sous-couche réinjecte une partie de la direction, et `apply` refuse une ablation approchée sauf si `--accept-approximate` est donné. gpt_oss est intégré mais son ablation par les poids est refusée (`unsupported` : experts MXFP4 fusionnés avec un biais). La passe avant native (extraction et génération native) existe pour llama/mistral, qwen2, qwen3, mistral3 (Mistral Small 3.1/3.2, Ministral 3), qwen3_moe, gemma2, gemma3 et gpt_oss ; elle est vérifiée contre transformers. Qwen2-MoE, DeepSeek, Phi-3, Falcon, Command-R et Gemma 1 n'en ont pas.
 
 Le patch GGUF gère F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K et Q6_K. Les GGUF en plusieurs parties et en big-endian ne sont pas pris en charge. Détails et exactitude : [REFERENCE.md](docs/REFERENCE.md#formats).
 

@@ -102,8 +102,8 @@ pub use causal::{
     TraceReport, TraceRequest, DEFAULT_WINDOW_THRESHOLD, MIN_LOG_PROB_GAP,
 };
 pub use config::{
-    load_config, parse_config, DecoderConfig, Llama3Scaling, Qwen2Config, Variant,
-    SUPPORTED_MODEL_TYPES,
+    load_config, parse_config, DecoderConfig, Ffn, Llama3Scaling, Qwen2Config, RopeScaling,
+    Variant, YarnScaling, SUPPORTED_MODEL_TYPES,
 };
 pub use decoder::{HookPoint, HookedDecoder, HookedQwen2, KvCache, LayerHook, Site};
 pub use error::{ExtractError, Result};

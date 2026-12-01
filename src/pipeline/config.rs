@@ -33,8 +33,9 @@ pub struct PipelineConfig {
     #[schemars(range(min = 1, max = 1), description = "Always 1.")]
     pub schema_version: u32,
     #[schemars(
-        description = "SafeTensors folder of the original model (Qwen2, Llama/Mistral, Qwen3). \
-         Never modified: each candidate is applied to a working copy."
+        description = "SafeTensors folder of the original model (an architecture with a \
+         native forward, see `surgeon arch list`). Never modified: each candidate is applied \
+         to a working copy."
     )]
     pub model: PathBuf,
     #[schemars(

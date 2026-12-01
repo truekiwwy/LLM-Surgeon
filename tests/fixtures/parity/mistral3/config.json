@@ -1,0 +1,22 @@
+{
+  "model_type": "mistral3",
+  "architectures": [
+    "Mistral3ForConditionalGeneration"
+  ],
+  "text_config": {
+    "model_type": "mistral",
+    "vocab_size": 64,
+    "hidden_size": 16,
+    "intermediate_size": 32,
+    "num_hidden_layers": 2,
+    "num_attention_heads": 4,
+    "num_key_value_heads": 2,
+    "head_dim": 8,
+    "max_position_embeddings": 64,
+    "rms_norm_eps": 1e-05,
+    "rope_theta": 10000.0,
+    "sliding_window": null,
+    "hidden_act": "silu",
+    "tie_word_embeddings": false
+  }
+}

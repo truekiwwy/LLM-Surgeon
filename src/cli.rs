@@ -80,7 +80,7 @@ pub enum Commands {
     Doctor(DoctorArgs),
     /// Evaluate a model on prompts.
     Eval(EvalArgs),
-    /// Extract a steering vector from a Qwen2, Llama/Mistral or Qwen3 layer (pure Rust, CPU).
+    /// Extract a steering vector from a Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss layer (pure Rust, CPU).
     Extract(ExtractCommand),
     /// Terminal dashboard: MLP weight inspector and steering vector viewer.
     Tui(TuiArgs),
@@ -468,7 +468,7 @@ fn method_ids() -> PossibleValuesParser {
 /// error), 70 internal.
 #[derive(Debug, Clone, Args)]
 pub struct AutotuneArgs {
-    /// Qwen2, Llama/Mistral or Qwen3 directory (config.json, tokenizer.json, *.safetensors).
+    /// Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss directory (config.json, tokenizer.json, *.safetensors).
     #[arg(long)]
     pub model: PathBuf,
     /// Direction file from `surgeon extract` (tensor `direction` and its metadata).
@@ -574,9 +574,9 @@ pub enum BenchCommand {
     Ppl(BenchPplArgs),
     /// Exact-match Pass@1 on a GSM8K / MATH style dataset (greedy; llama.cpp or native).
     Eval(BenchEvalArgs),
-    /// Write the logits of a Qwen2, Llama/Mistral or Qwen3 model on prompts (pure Rust, CPU).
+    /// Write the logits of a Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss model on prompts (pure Rust, CPU).
     Dump(BenchDumpArgs),
-    /// Refusal rate of a Qwen2, Llama/Mistral or Qwen3 model on prompts (greedy, pure Rust, CPU).
+    /// Refusal rate of a Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss model on prompts (greedy, pure Rust, CPU).
     Refusal(BenchRefusalArgs),
     /// Refusal estimated without generating, one forward pass per prompt: a fast heuristic to
     /// explore with, `bench refusal` stays the proof.
@@ -589,7 +589,7 @@ pub enum BenchCommand {
 
 #[derive(Debug, Clone, Args)]
 pub struct BenchRefusalProbeArgs {
-    /// Qwen2, Llama/Mistral or Qwen3 SafeTensors directory (native forward, CPU).
+    /// Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss SafeTensors directory (native forward, CPU).
     #[arg(long)]
     pub model: PathBuf,
     /// JSON array of strings or of {"text": ...}, JSONL, plain text, or builtin:<set>.
@@ -713,7 +713,7 @@ pub struct BenchEvalArgs {
     /// Generator. auto (default after the user configuration): the GPU's engine, hipfire on
     /// AMD, mistralrs on NVIDIA and Apple Silicon, native only without a GPU; a GPU engine
     /// that cannot start fails the run (see `surgeon doctor`), never the CPU instead. Also:
-    /// native or cpu (pure Rust on a Qwen2, Llama/Mistral or Qwen3 SafeTensors directory),
+    /// native or cpu (pure Rust on a Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss SafeTensors directory),
     /// mistralrs, hipfire, llama-server, llama or llama-completion (llama.cpp on a GGUF).
     #[arg(long, value_enum)]
     pub backend: Option<crate::bench::score::Backend>,
@@ -832,7 +832,7 @@ impl GenerationArgs {
 
 #[derive(Debug, Clone, Args)]
 pub struct BenchDumpArgs {
-    /// Qwen2, Llama/Mistral or Qwen3 directory (config.json, tokenizer.json, *.safetensors).
+    /// Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss directory (config.json, tokenizer.json, *.safetensors).
     #[arg(long)]
     pub model: PathBuf,
     /// JSON array of strings or of {"text": ...}, JSONL, or plain text.
@@ -861,7 +861,7 @@ pub struct BenchDumpArgs {
 
 #[derive(Debug, Clone, Args)]
 pub struct BenchRefusalArgs {
-    /// Qwen2, Llama/Mistral or Qwen3 directory (config.json, tokenizer.json, *.safetensors).
+    /// Qwen2/Qwen3 (MoE included), Llama/Mistral, Gemma 2/3 or gpt-oss directory (config.json, tokenizer.json, *.safetensors).
     #[arg(long)]
     pub model: PathBuf,
     /// JSON array of strings or of {"text": ...}, JSONL, or plain text.

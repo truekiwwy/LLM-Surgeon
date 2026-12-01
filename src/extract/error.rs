@@ -18,9 +18,11 @@ pub enum ExtractError {
     Config(String),
 
     #[error("{}", tr!("architecture \"{model_type}\" is not supported by the native forward (extraction, \
-         generation, bench dump): Qwen2/Qwen2.5, Llama 2/3, Mistral and Qwen3 only; its \
+         generation, bench dump): Qwen2/Qwen2.5, Llama 2/3, Mistral, Mistral 3, Qwen3, Qwen3-MoE, \
+         Gemma 2/3 and gpt-oss only; its \
          weights can still be patched (surgeon arch list)", "architecture « {model_type} » non supportée par le forward natif (extraction, \
-         génération, bench dump) : Qwen2/Qwen2.5, Llama 2/3, Mistral et Qwen3 seulement ; ses \
+         génération, bench dump) : Qwen2/Qwen2.5, Llama 2/3, Mistral, Mistral 3, Qwen3, Qwen3-MoE, \
+         Gemma 2/3 et gpt-oss seulement ; ses \
          poids restent patchables (surgeon arch list)"))]
     UnsupportedArchitecture { model_type: String },
 

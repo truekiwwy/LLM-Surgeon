@@ -4,13 +4,14 @@
 //!
 //! ```text
 //! build(cfg, tensors, Depth) -> Box<dyn ResidualForward>
-//!   qwen2, llama, mistral, qwen3 -> HookedDecoder (decoder.rs, Variant from the config)
-//!   anything else                -> unsupported_architecture (parse_config refuses it first)
+//!   SUPPORTED_MODEL_TYPES -> HookedDecoder (decoder.rs, Variant and FFN from the config)
+//!   anything else         -> unsupported_architecture (parse_config refuses it first)
 //! ```
 //!
-//! A new architecture (Gemma 2's scaled embeddings, `(1 + w)` norms, post-sublayer norms
-//! and logit soft-capping, for instance) is a new implementation of the trait, checked
-//! against its candle model before it is added here.
+//! The supported decoders share one implementation whose variations (norms, attention,
+//! experts) come from the config, each checked against transformers in `tests/parity.rs`.
+//! An architecture whose block does not fit that mould is a new implementation of the
+//! trait, checked the same way before it is added here.
 
 use std::collections::HashMap;
 

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use candle_core::{DType, Device, Tensor};
 
-use super::config::Qwen2Config;
+use super::config::{Ffn, Qwen2Config};
 use super::error::{ExtractError, Result};
 use crate::engine::{self, ReadOnlyModel};
 
@@ -36,6 +36,27 @@ pub struct SafetensorsDir {
     files: Vec<PathBuf>,
     shards: Vec<ReadOnlyModel>,
     owner: HashMap<String, usize>,
+    /// Names a forward asks for that are stored in another form.
+    alias: HashMap<String, Stored>,
+}
+
+enum Stored {
+    /// The text decoder of a multimodal checkpoint (Gemma 3, Mistral 3):
+    /// `language_model.model.*`, `model.language_model.*`, `language_model.lm_head.*`.
+    Renamed(String),
+    /// gpt-oss experts as released: MXFP4 `*_blocks` and `*_scales`.
+    Mxfp4 { blocks: String, scales: String },
+}
+
+/// The name a text-only checkpoint gives to a tensor of a multimodal one.
+fn text_model_name(name: &str) -> Option<String> {
+    [
+        ("language_model.model.", "model."),
+        ("model.language_model.", "model."),
+        ("language_model.lm_head.", "lm_head."),
+    ]
+    .iter()
+    .find_map(|(from, to)| name.strip_prefix(from).map(|rest| format!("{to}{rest}")))
 }
 
 impl SafetensorsDir {
@@ -53,16 +74,37 @@ impl SafetensorsDir {
             }
             shards.push(shard);
         }
+        // A name stored as such always wins over an alias.
+        let mut alias = HashMap::new();
+        for name in owner.keys() {
+            let canonical = text_model_name(name).unwrap_or_else(|| name.clone());
+            let scales = name
+                .strip_suffix("_blocks")
+                .map(|base| format!("{base}_scales"))
+                .filter(|scales| owner.contains_key(scales));
+            let (canonical, stored) = match (canonical.strip_suffix("_blocks"), scales) {
+                (Some(base), Some(scales)) => (
+                    base.to_owned(),
+                    Stored::Mxfp4 {
+                        blocks: name.clone(),
+                        scales,
+                    },
+                ),
+                _ => (canonical, Stored::Renamed(name.clone())),
+            };
+            if &canonical != name && !owner.contains_key(&canonical) {
+                alias.insert(canonical, stored);
+            }
+        }
         Ok(Self {
             files,
             shards,
             owner,
+            alias,
         })
     }
-}
 
-impl TensorSource for SafetensorsDir {
-    fn meta(&self, name: &str) -> Option<(engine::DType, Vec<usize>)> {
+    fn stored_meta(&self, name: &str) -> Option<(engine::DType, Vec<usize>)> {
         let info = self
             .shards
             .get(*self.owner.get(name)?)?
@@ -72,7 +114,7 @@ impl TensorSource for SafetensorsDir {
         Some((info.dtype.clone(), info.shape.clone()))
     }
 
-    fn read(&self, name: &str) -> Result<RawTensor<'_>> {
+    fn stored_read(&self, name: &str) -> Result<RawTensor<'_>> {
         let missing = || ExtractError::MissingTensor(name.to_owned());
         let shard = self
             .shards
@@ -85,24 +127,123 @@ impl TensorSource for SafetensorsDir {
             bytes: Cow::Borrowed(view.bytes),
         })
     }
+}
+
+impl TensorSource for SafetensorsDir {
+    fn meta(&self, name: &str) -> Option<(engine::DType, Vec<usize>)> {
+        match self.alias.get(name) {
+            None => self.stored_meta(name),
+            Some(Stored::Renamed(stored)) => self.stored_meta(stored),
+            Some(Stored::Mxfp4 { blocks, .. }) => {
+                let (_, shape) = self.stored_meta(blocks)?;
+                Some((engine::DType::BF16, mxfp4_shape(&shape)?))
+            }
+        }
+    }
+
+    fn read(&self, name: &str) -> Result<RawTensor<'_>> {
+        match self.alias.get(name) {
+            None => self.stored_read(name),
+            Some(Stored::Renamed(stored)) => self.stored_read(stored),
+            Some(Stored::Mxfp4 { blocks, scales }) => {
+                let (blocks, scales) = (self.stored_read(blocks)?, self.stored_read(scales)?);
+                let u8 = |d: &engine::DType| matches!(d, engine::DType::Other(t) if t == "U8");
+                let shape = mxfp4_shape(&blocks.shape).filter(|_| {
+                    u8(&blocks.dtype)
+                        && u8(&scales.dtype)
+                        && scales.shape[..] == blocks.shape[..blocks.shape.len() - 1]
+                });
+                let Some(shape) = shape else {
+                    return Err(ExtractError::Weights(tr!(
+                        "{name}: MXFP4 blocks [experts, rows, groups, 16] and scales \
+                         [experts, rows, groups] in U8 expected",
+                        "{name} : blocs MXFP4 [experts, lignes, groupes, 16] et échelles \
+                         [experts, lignes, groupes] en U8 attendus"
+                    )));
+                };
+                Ok(RawTensor {
+                    dtype: engine::DType::BF16,
+                    bytes: Cow::Owned(dequantize_mxfp4(
+                        &blocks.bytes,
+                        &scales.bytes,
+                        &blocks.shape,
+                    )),
+                    shape,
+                })
+            }
+        }
+    }
 
     fn shard_files(&self) -> Option<&[PathBuf]> {
         Some(&self.files)
     }
 }
 
+/// `[experts, rows, groups, 16]` packed blocks -> `[experts, groups * 32, rows]`.
+fn mxfp4_shape(blocks: &[usize]) -> Option<Vec<usize>> {
+    match *blocks {
+        [experts, rows, groups, 16] => Some(vec![experts, groups * 32, rows]),
+        _ => None,
+    }
+}
+
+/// `convert_moe_packed_tensors` of transformers: two FP4 (e2m1) values per byte, low nibble
+/// first, one power-of-two scale (e8m0, bias 127) per block of 32 values, the `[experts,
+/// rows, cols]` result transposed to `[experts, cols, rows]`; bf16 little-endian bytes.
+/// `shape` and the byte counts are the ones [`mxfp4_shape`] and the safetensors header
+/// checked.
+fn dequantize_mxfp4(blocks: &[u8], scales: &[u8], shape: &[usize]) -> Vec<u8> {
+    const FP4: [f64; 16] = [
+        0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0,
+    ];
+    let (experts, rows, groups) = (shape[0], shape[1], shape[2]);
+    let cols = groups * 32;
+    let mut out = vec![0u8; experts * cols * rows * 2];
+    for (block, (bytes, &scale)) in blocks.chunks_exact(16).zip(scales).enumerate() {
+        let (e, r, g) = (
+            block / (rows * groups),
+            block / groups % rows,
+            block % groups,
+        );
+        let factor = 2f64.powi(i32::from(scale) - 127);
+        for (b, byte) in bytes.iter().enumerate() {
+            for (half, nibble) in [(0, byte & 0x0F), (1, byte >> 4)] {
+                let c = g * 32 + b * 2 + half;
+                let value = half::bf16::from_f64(FP4[usize::from(nibble)] * factor);
+                let at = ((e * cols + c) * rows + r) * 2;
+                out[at..at + 2].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+    }
+    out
+}
+
 /// Names and expected shapes needed to run layers `0..=layer`: no later layer, no final
-/// norm, no `lm_head`. Biases and q/k norms as the model type has them (`Variant`): q/k/v
-/// biases and no o_proj bias in Qwen2, the order of the list unchanged for it.
+/// norm, no `lm_head`. Biases, norms and FFN tensors as the model type has them
+/// (`Variant`, `DecoderConfig::ffn`): q/k/v biases and no o_proj bias in Qwen2, the order of
+/// the list unchanged for it.
 pub fn required_tensors(cfg: &Qwen2Config, layer: usize) -> Vec<(String, Vec<usize>)> {
     let (h, i, d) = (cfg.hidden_size, cfg.intermediate_size, cfg.head_dim());
     let q = cfg.num_attention_heads * d;
     let kv = cfg.num_key_value_heads * d;
+    let e = cfg.num_experts();
     let v = cfg.variant();
     let mut names = vec![(
         "model.embed_tokens.weight".to_owned(),
         vec![cfg.vocab_size, h],
     )];
+    let dense = |names: &mut Vec<(String, Vec<usize>)>, p: &str, i: usize, bias: bool| {
+        for (proj, shape) in [
+            ("gate_proj", [i, h]),
+            ("up_proj", [i, h]),
+            ("down_proj", [h, i]),
+        ] {
+            names.push((format!("{p}.{proj}.weight"), shape.to_vec()));
+            if bias {
+                names.push((format!("{p}.{proj}.bias"), vec![shape[0]]));
+            }
+        }
+    };
     for l in 0..=layer {
         let p = format!("model.layers.{l}");
         for (proj, out) in [("q_proj", q), ("k_proj", kv), ("v_proj", kv)] {
@@ -119,25 +260,45 @@ pub fn required_tensors(cfg: &Qwen2Config, layer: usize) -> Vec<(String, Vec<usi
         if v.o_bias {
             names.push((format!("{p}.self_attn.o_proj.bias"), vec![h]));
         }
-        for (proj, shape) in [
-            ("gate_proj", [i, h]),
-            ("up_proj", [i, h]),
-            ("down_proj", [h, i]),
-        ] {
-            names.push((format!("{p}.mlp.{proj}.weight"), shape.to_vec()));
-            if v.mlp_bias {
-                names.push((format!("{p}.mlp.{proj}.bias"), vec![shape[0]]));
+        if v.sinks {
+            names.push((
+                format!("{p}.self_attn.sinks"),
+                vec![cfg.num_attention_heads],
+            ));
+        }
+        match cfg.ffn(l) {
+            Ffn::Dense => dense(&mut names, &format!("{p}.mlp"), i, v.mlp_bias),
+            Ffn::Qwen3Moe => {
+                names.push((format!("{p}.mlp.gate.weight"), vec![e, h]));
+                let inter = cfg.moe_intermediate_size.unwrap_or(0);
+                for x in 0..e {
+                    dense(&mut names, &format!("{p}.mlp.experts.{x}"), inter, false);
+                }
             }
+            Ffn::GptOss => names.extend([
+                (format!("{p}.mlp.router.weight"), vec![e, h]),
+                (format!("{p}.mlp.router.bias"), vec![e]),
+                (format!("{p}.mlp.experts.gate_up_proj"), vec![e, h, 2 * i]),
+                (format!("{p}.mlp.experts.gate_up_proj_bias"), vec![e, 2 * i]),
+                (format!("{p}.mlp.experts.down_proj"), vec![e, i, h]),
+                (format!("{p}.mlp.experts.down_proj_bias"), vec![e, h]),
+            ]),
         }
         names.extend([
             (format!("{p}.input_layernorm.weight"), vec![h]),
             (format!("{p}.post_attention_layernorm.weight"), vec![h]),
         ]);
+        if v.gemma {
+            names.extend([
+                (format!("{p}.pre_feedforward_layernorm.weight"), vec![h]),
+                (format!("{p}.post_feedforward_layernorm.weight"), vec![h]),
+            ]);
+        }
     }
     names
 }
 
-/// Every tensor of a full forward pass: all layers, `model.norm` and `lm_head` (absent
+// Every tensor of a full forward pass: all layers, `model.norm` and `lm_head` (absent
 /// when the embeddings are tied, as in Qwen2.5-0.5B).
 pub fn required_tensors_full(cfg: &Qwen2Config) -> Vec<(String, Vec<usize>)> {
     let mut names = required_tensors(cfg, cfg.num_hidden_layers - 1);

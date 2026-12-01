@@ -108,10 +108,10 @@ Other commands: `compose`, `autotune`, `diff`, `lora merge`, `lora extract`, `gr
 
 `surgeon arch list` prints this table with its explanation. `project_out` (erasing a direction from the residual stream) is exact on:
 
-- llama (llama, mistral), qwen2, qwen3, qwen2_moe, qwen3_moe
+- llama (llama, mistral), qwen2, qwen3, mistral3 (mistral3, ministral3), qwen2_moe, qwen3_moe
 - deepseek (deepseek_v2, deepseek_v3), phi3, falcon, command-r (cohere)
 
-It is approximate on gemma2 and gemma3: a learned norm after each sublayer brings back part of the direction, and `apply` refuses an approximate ablation unless `--accept-approximate` is given. The native forward pass (extraction and native generation) exists only for llama/mistral, qwen2 and qwen3.
+It is approximate on gemma2 and gemma3: a learned norm after each sublayer brings back part of the direction, and `apply` refuses an approximate ablation unless `--accept-approximate` is given. gpt_oss is built in but its ablation by weights is refused (`unsupported`: fused MXFP4 experts with a bias). The native forward pass (extraction and native generation) exists for llama/mistral, qwen2, qwen3, mistral3 (Mistral Small 3.1/3.2, Ministral 3), qwen3_moe, gemma2, gemma3 and gpt_oss; it is checked against transformers. Qwen2-MoE, DeepSeek, Phi-3, Falcon, Command-R and Gemma 1 have none.
 
 GGUF patching supports F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K and Q6_K. Multi-part and big-endian GGUF files are not supported. Details and exactness: [REFERENCE.md](docs/REFERENCE.md#formats).
 
