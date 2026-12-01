@@ -1869,7 +1869,8 @@ fn effective_generation(
         engines.backend.unwrap_or(Backend::Auto),
         crate::eval::is_gguf(model),
         &engines,
-    );
+    )
+    .map_err(|e| invalid("invalid_input", e))?;
     let mut options = generation(args);
     options.batch_size = engines.batch_size.unwrap_or(options.batch_size);
     Ok((backend, options, engines))
@@ -1893,12 +1894,13 @@ fn judge_backend(
     args: &BenchToolArgs,
     model: &Path,
     engines: &crate::backend::BackendConfig,
-) -> Backend {
+) -> Result<Backend, Outcome> {
     crate::backend::resolve_auto(
         args.judge_backend.unwrap_or(Backend::Auto),
         crate::eval::is_gguf(model),
         engines,
     )
+    .map_err(|e| invalid("invalid_input", e))
 }
 
 pub(super) fn bench_command(arguments: &Value) -> &'static str {
@@ -2202,7 +2204,7 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
                 mode => Some(RefusalJudging {
                     setup: JudgeSetup {
                         model: judge_model.clone(),
-                        backend: judge_backend(&args, &judge_model, &engines),
+                        backend: judge_backend(&args, &judge_model, &engines)?,
                         role: args.judge_role.unwrap_or_default(),
                         template: optional_path(ctx, "judge_template", &args.judge_template)?,
                         cache: optional_write(ctx, "judge_cache", &args.judge_cache)?,
@@ -2267,7 +2269,7 @@ fn bench(arguments: Value, ctx: &mut ToolContext) -> CoreResult {
             let req = JudgeEvalRequest {
                 labels: path(ctx, "labels", &args.labels)?,
                 setup: JudgeSetup {
-                    backend: judge_backend(&args, &judge_model, &engines),
+                    backend: judge_backend(&args, &judge_model, &engines)?,
                     model: judge_model,
                     role: args.judge_role.unwrap_or_default(),
                     template: optional_path(ctx, "judge_template", &args.judge_template)?,

@@ -122,7 +122,7 @@ The backend only serves the measures (`bench`, `eval`, `pipeline`); patching nev
 
 | Backend | What it is |
 | --- | --- |
-| `auto` (default) | The GPU's Rust engine when ready (hipfire on AMD, mistralrs on NVIDIA and Apple Silicon), native without a GPU. An engine that is not ready fails the run: never a silent fallback to the CPU. |
+| `auto` (default) | The Rust engine of the accelerator when ready (hipfire on AMD, mistralrs on NVIDIA and Apple Silicon), native without an accelerator. An engine that is not ready, or an accelerator with none here (TPU, Trainium, Gaudi, Intel GPU), fails the run: never a silent fallback to the CPU (`--backend cpu` forces it). See [docs/BACKENDS.md](docs/BACKENDS.md). |
 | `native` | Pure Rust on the CPU, on a SafeTensors folder. |
 | `mistralrs` | mistral.rs, built into `surgeon` with `--features cuda` or `metal`. |
 | `hipfire` | External daemon for AMD GPUs (HIP/ROCm). |

@@ -5,7 +5,9 @@
 //!   slow fallback (the RAM rule of `extract::dtype_decision`), and with `--model` that
 //!   model's exact need and the dtype it gets;
 //! - CPU: physical cores, the threads and (with `--model`) the batch of native generation;
-//! - GPU: the vendor, the engine `--backend auto` runs on it, and whether it is ready;
+//! - accelerator: its family (NVIDIA, AMD, Apple Silicon, Gaudi, Cloud TPU, Trainium /
+//!   Inferentia, Intel GPU, or none), the engine `--backend auto` runs on it, or why it
+//!   cannot and what to do instead (fail-closed: never the CPU in place of an accelerator);
 //! - reference cache (`ref_bench`): directory, entries, size, unreadable and obsolete ones,
 //!   purged by `--clean-cache` (CLI only);
 //! - hipfire: when configured or answering, its URL, `/health`, `/metrics`, and from the
@@ -125,13 +127,13 @@ pub struct GpuDevice {
     pub hip: String,
 }
 
-/// The GPU and the engine `--backend auto` runs on it.
+/// The accelerator and the engine `--backend auto` runs on it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GpuReport {
     pub vendor: Vendor,
-    /// What `--backend auto` runs on this machine.
-    pub engine: Backend,
-    /// The GPU's Rust engine (hipfire, mistral.rs) can run now.
+    /// What `--backend auto` runs on this machine; `None` when it fails there.
+    pub engine: Option<Backend>,
+    /// The accelerator's engine (hipfire, mistral.rs) can run now.
     pub rust_ready: bool,
 }
 
@@ -630,7 +632,7 @@ fn gpu(user: &BackendConfig) -> (GpuReport, Check) {
     let rust_ready = detect::rust_ready(vendor, user);
     let report = GpuReport {
         vendor,
-        engine: detect::auto_engine(vendor, rust_ready),
+        engine: detect::auto_engine(vendor, rust_ready).ok(),
         rust_ready,
     };
     let check = gpu_check(&report);
@@ -638,39 +640,18 @@ fn gpu(user: &BackendConfig) -> (GpuReport, Check) {
 }
 
 fn gpu_check(gpu: &GpuReport) -> Check {
-    let vendor = gpu.vendor;
     let (level, message) = match gpu.engine {
-        _ if vendor == Vendor::Cpu => (
-            Level::Ok,
-            crate::i18n::pick(
-                "no GPU: native engine (CPU, Rust)",
-                "aucun GPU : moteur natif (CPU, Rust)",
-            )
-            .to_owned(),
-        ),
-        Backend::Native => (
-            Level::Warn,
-            tr!(
-                "{vendor:?} GPU without a GPU engine: the measures run on the CPU",
-                "GPU {vendor:?} sans moteur GPU : les mesures tournent sur le CPU"
-            ),
-        ),
-        engine if gpu.rust_ready => (
+        Some(Backend::Native) => (Level::Ok, detect::diagnostic(Vendor::Cpu)),
+        Some(engine) => (
             Level::Ok,
             tr!(
-                "{vendor:?} GPU: {} ready",
-                "GPU {vendor:?} : {} prêt",
+                "{}: {} ready",
+                "{} : {} prêt",
+                gpu.vendor.label(),
                 engine.label()
             ),
         ),
-        engine => (
-            Level::Fail,
-            tr!(
-                "{vendor:?} GPU without a ready engine: {} is not ready",
-                "GPU {vendor:?} sans moteur prêt : {} n'est pas prêt",
-                engine.label()
-            ),
-        ),
+        None => (Level::Fail, detect::diagnostic(gpu.vendor)),
     };
     Check {
         name: "gpu",
@@ -807,30 +788,38 @@ mod tests {
     }
 
     #[test]
-    fn a_gpu_without_a_ready_engine_fails_the_check() {
-        let gpu = |vendor, engine, rust_ready| GpuReport {
-            vendor,
-            engine,
-            rust_ready,
-        };
-        let level = |report: &GpuReport| {
-            let check = gpu_check(report);
+    fn an_accelerator_without_a_ready_engine_fails_the_check_with_its_way_out() {
+        let check = |vendor: Vendor, ready: bool| {
+            let report = GpuReport {
+                vendor,
+                engine: detect::auto_engine(vendor, ready).ok(),
+                rust_ready: ready,
+            };
+            let check = gpu_check(&report);
             assert_eq!(check.name, "gpu");
             (check.level, check.message)
         };
-        assert_eq!(
-            level(&gpu(Vendor::Cpu, Backend::Native, false)).0,
-            Level::Ok
+        assert_eq!(check(Vendor::Cpu, false).0, Level::Ok);
+        let (level, why) = check(Vendor::Nvidia, true);
+        assert_eq!(level, Level::Ok);
+        assert!(
+            why.contains("NVIDIA GPU") && why.contains("mistralrs"),
+            "{why}"
         );
-        let (l, why) = level(&gpu(Vendor::Amd, Backend::Hipfire, false));
-        assert_eq!(l, Level::Fail);
-        assert!(why.contains("hipfire"), "{why}");
-        assert_eq!(
-            level(&gpu(Vendor::Intel, Backend::Native, false)).0,
-            Level::Warn
+        let (level, why) = check(Vendor::Amd, false);
+        assert_eq!(level, Level::Fail);
+        assert!(
+            why.contains("hipfire") && why.contains("Lemonade Server"),
+            "{why}"
         );
-        let ready = gpu(Vendor::Nvidia, Backend::MistralRs, true);
-        assert_eq!(level(&ready).0, Level::Ok);
+        for vendor in [Vendor::Tpu, Vendor::Trainium, Vendor::Gaudi, Vendor::Intel] {
+            for ready in [true, false] {
+                let (level, why) = check(vendor, ready);
+                assert_eq!(level, Level::Fail, "{vendor:?}");
+                assert_eq!(why, detect::diagnostic(vendor));
+                assert!(why.contains("--backend openai"), "{why}");
+            }
+        }
     }
 
     #[test]

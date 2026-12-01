@@ -122,7 +122,7 @@ Le backend ne sert qu'aux mesures (`bench`, `eval`, `pipeline`) ; patcher n'en d
 
 | Backend | Ce que c'est |
 | --- | --- |
-| `auto` (défaut) | Le moteur Rust du GPU quand il est prêt (hipfire sur AMD, mistralrs sur NVIDIA et Apple Silicon), native sans GPU. Un moteur pas prêt fait échouer le run : jamais de repli silencieux sur le CPU. |
+| `auto` (défaut) | Le moteur Rust de l'accélérateur quand il est prêt (hipfire sur AMD, mistralrs sur NVIDIA et Apple Silicon), native sans accélérateur. Un moteur pas prêt, ou un accélérateur sans moteur ici (TPU, Trainium, Gaudi, GPU Intel), fait échouer le run : jamais de repli silencieux sur le CPU (`--backend cpu` le force). Voir [docs/BACKENDS.md](docs/BACKENDS.md). |
 | `native` | Rust pur sur le CPU, sur un dossier SafeTensors. |
 | `mistralrs` | mistral.rs, intégré à `surgeon` avec `--features cuda` ou `metal`. |
 | `hipfire` | Démon externe pour les GPU AMD (HIP/ROCm). |

@@ -59,6 +59,7 @@ Steering and weight surgery change what a model does, including its safety behav
 | `erreur : fichier de prompts ... JSON invalide` (exit 2) | `eval` prompts must be objects with `text` | Use `[{"id": "a", "text": "..."}]`; the extraction prompt files are plain strings. |
 | `ressources insuffisantes` (exit 1) | The budget check failed | `--dtype bf16`, a smaller model, or close other programs. |
 | `NVML indisponible` warning | NVIDIA library not usable | Harmless: GPUs are ignored and the model is planned for RAM. |
+| My TPU / Trainium / Gaudi / Intel GPU machine refuses to run a bench | `--backend auto` (the default) is fail-closed: these accelerators have no engine in this binary, and it never falls back to the CPU silently. The error and `surgeon doctor` give the way out | Serve the model with an OpenAI-compatible server for that hardware (vLLM TPU, vLLM Neuron, vLLM Gaudi, OpenVINO Model Server, IPEX-LLM...) and run `--backend openai --url <server>`, or pass `--backend cpu` (or `default_backend = "native"`) to measure on the CPU. See [BACKENDS.md](BACKENDS.md#4-bis-accelerators-and-auto). |
 | `f32 ne tient pas en RAM : calcul en bf16` | Little free RAM | Expected; free memory for a full-precision dump. |
 | `Access denied` on `cargo install` (Windows) | `surgeon.exe` still running | See [5.3](#windows-lock). |
 | Boxes or blocks look broken | Font or encoding | Use a UTF-8 terminal with box-drawing characters (Windows Terminal). |

@@ -8,10 +8,11 @@ interface uses it at first start. Code: `src/backend/`.
 
 `auto` is not an engine: it is the default of `bench eval`, `bench refusal`, `eval`, `pipeline`, of
 `surgeon_bench` (modes `eval` and `refusal`) and of the graphical interface. It chooses at the
-start of each run from the machine's GPU (section 4): the GPU's Rust engine (AMD GPU, `hipfire`;
-NVIDIA GPU or Apple Silicon, `mistralrs`); with no GPU, `native` (CPU). When the GPU's engine is
-not ready the run fails with its diagnosis, it never falls back to the CPU. `native` also has the
-alias `cpu`.
+start of each run from the machine's accelerator (sections 4 and 4 bis): the Rust engine of the
+accelerator (AMD GPU, `hipfire`; NVIDIA GPU or Apple Silicon, `mistralrs`); with no accelerator,
+`native` (CPU). When that engine is not ready, or the accelerator has none here (TPU, Trainium,
+Gaudi, Intel GPU), the run fails with its way out, it never falls back to the CPU. `native` also
+has the alias `cpu`.
 
 | Backend | Hardware | What it is | Status |
 | --- | --- | --- | --- |
@@ -45,13 +46,13 @@ With no configuration, the default of `bench eval`, `bench refusal`, `eval`, `pi
 `surgeon_bench` and of the graphical interface is `auto` (`--backend auto`, `backend: "auto"`,
 `backend = "auto"` in `config.toml`). `auto` resolves at the start of each run from the GPU:
 AMD, `hipfire` with its daemon answering; NVIDIA or Apple Silicon, `mistralrs` built in for the
-GPU or found; no GPU, `native`. `bench ppl` is native only and takes no backend. A resumed job
+GPU or found; no accelerator, `native`; any other accelerator, a failure (section 4 bis). `bench ppl` is native only and takes no backend. A resumed job
 keeps its backend. Three rules:
 
-- **No silent fallback to the CPU.** On an AMD, NVIDIA or Apple GPU, if the GPU engine is not
-  ready (hipfire daemon stopped, mistral.rs missing), the run fails with an error that ends with
-  "no fallback to the CPU; diagnosis: surgeon doctor (or --backend cpu to force it)". The CPU is
-  used only when there is no GPU, or when `--backend native` (alias `cpu`) is passed explicitly.
+- **No silent fallback to the CPU.** On any accelerator, if its engine is not ready (hipfire
+  daemon stopped, mistral.rs missing) or does not exist here, the run fails with the way out
+  (section 4 bis). The CPU is used only when there is no accelerator, or when `--backend native`
+  (alias `cpu`) is passed explicitly.
 - `batch_size` of the user file applies only to the servers (`mistralrs`, `hipfire`): it does
   not change the batching of the native engine. A command-line option, however, always applies.
   `$MISTRALRS_DIR` sits between the `--mistralrs-dir` option and the user file.
@@ -102,8 +103,9 @@ Two environment variables:
   interface, scripts, tests);
 - `WEIGHT_SURGEON_NO_USER_CONFIG=1`: ignores the default location.
 
-A third setting, `WEIGHT_SURGEON_GPU=none|amd|nvidia|apple|intel`, forces the detected GPU vendor (for a
-machine whose GPU is not recognized); it therefore decides what `auto` becomes.
+A third setting, `WEIGHT_SURGEON_GPU=none|cpu|nvidia|amd|apple|gaudi|tpu|trainium|intel`, forces the
+detected accelerator family (for a machine whose accelerator is not recognized); it therefore
+decides what `auto` becomes (section 4 bis).
 
 **Tests.** `.cargo/config.toml` sets `WEIGHT_SURGEON_NO_USER_CONFIG=1` and `WEIGHT_SURGEON_GPU=none`:
 `cargo test` never reads the machine's configuration and `auto` means `native` there. They also
@@ -126,12 +128,13 @@ vendor, looks for mistral.rs (`mistralrs_bin`, otherwise `mistralrs-server` then
 an AMD machine with no `hipfire_url`, at the default address `127.0.0.1:11435`). `recommended` is
 what `auto` runs:
 
-1. the GPU's Rust engine when it is ready (hipfire daemon answering, mistral.rs built in for the
-   GPU or found);
-2. else, on AMD, NVIDIA and Apple, the Rust engine anyway, even when it is not ready: the run
-   fails with its diagnosis (never a silent CPU fallback), and `reason` says what is missing and
-   points to `surgeon doctor`;
-3. no GPU: `native` (`mistralrs` if it is installed).
+1. the accelerator's Rust engine when it is ready (hipfire daemon answering, mistral.rs built in
+   for the GPU or found);
+2. else `auto` itself: each run then fails with the way out, which `reason` carries (never a
+   silent CPU fallback);
+3. no accelerator: `native` (`mistralrs` if it is installed).
+
+The families, the detection and the way out per family are in section 4 bis.
 
 Explicit backends are unchanged. Example (Radeon RX 7600 XT, no mistral.rs, no hipfire daemon):
 
@@ -139,8 +142,10 @@ Explicit backends are unchanged. Example (Radeon RX 7600 XT, no mistral.rs, no h
 [BACKEND]  GPU: AMD Radeon RX 7600 XT
 [BACKEND]  mistral.rs not found
 [BACKEND]  hipfire: hipfire unreachable on 127.0.0.1:11435: run `hipfire serve` (or fix hipfire_url). Otherwise: --backend mistralrs or native.
-[BACKEND]  recommended: hipfire (AMD GPU: hipfire daemon not ready yet: the measure will fail with its diagnosis (surgeon doctor) rather than fall back to the CPU)
+[BACKEND]  recommended: auto: no engine ready for this accelerator (surgeon doctor) (AMD GPU detected but the hipfire daemon (ROCm/HIP) does not answer: start it (see surgeon doctor) or give --hipfire-url; or serve the model with vLLM ROCm, SGLang ROCm or Lemonade Server and measure it with --backend openai --url <server>; never the CPU instead; --backend cpu forces it)
 ```
+
+The text in parentheses is the `reason` of the report: the way out of section 4 bis.
 
 `surgeon backend show` adds a warning, without failing, when the configured backend will not be
 able to run (mistral.rs not found, hipfire daemon unreachable) or will skew the measurements
@@ -149,7 +154,7 @@ able to run (mistral.rs not found, hipfire daemon unreachable) or will skew the 
 **API for a graphical interface.** Nothing is specific to the terminal:
 
 - Rust: `weight_surgeon::backend::detect_hardware_and_backends(&BackendConfig) -> BackendReport`
-  (`os`, `gpus[]`, `vendor` (`nvidia`, `amd`, `apple`, `intel`, `cpu`), `target`,
+  (`os`, `gpus[]`, `vendor` (`nvidia`, `amd`, `apple`, `gaudi`, `tpu`, `trainium`, `intel`, `cpu`), `target`,
   `mistralrs { binary }`, `hipfire { binary, up, note }`,
   `recommended`, `reason`);
   `load_user_config()`, `save_to(path, &config)`, `user_config_path()`;
@@ -161,6 +166,80 @@ able to run (mistral.rs not found, hipfire daemon unreachable) or will skew the 
 `crates/surgeon-gui` applies the same recommendation at first launch (`backend_choice`) and writes
 it to the user configuration as long as the user has not chosen by hand; it no longer falls back
 to `native` or to a CPU mistral.rs when an AMD GPU is present.
+
+## 4 bis. Accelerators and `auto`
+
+**Families.** The `vendor` of the `backend detect` report and of the `gpu` report of
+`surgeon doctor`:
+
+| Family | Hardware |
+| --- | --- |
+| `nvidia` | GeForce / RTX workstation GPUs, RTX PRO 6000, L40S, Hopper (H100, H200), Blackwell (B200, GB200, B300) |
+| `amd` | Radeon RX and Instinct (MI250, MI300X, MI325X, MI355X), seen through the ROCm sysfs detection |
+| `apple` | Apple Silicon (M1 to M4) |
+| `gaudi` | Intel Gaudi 2 / Gaudi 3 (Habana) |
+| `tpu` | Google Cloud TPU (v5p, v6e Trillium, v7 Ironwood) |
+| `trainium` | AWS Trainium (Trainium2, Trainium3) and Inferentia (Inferentia2), the Neuron devices |
+| `intel` | Intel Arc / Xe GPUs and Intel Data Center GPU Max (an integrated Intel GPU next to another accelerator does not decide) |
+| `cpu` | no accelerator |
+
+When several are present, the first of NVIDIA, AMD, Apple, Gaudi, TPU, Trainium, Intel decides.
+
+**Detection**, without any external C/C++ SDK:
+
+- the hardware probe: NVML for NVIDIA, ROCm sysfs for AMD, Apple Silicon on macOS;
+- Windows: the display adapters (WMI `Win32_VideoController`);
+- Linux: the PCI functions of `/sys/bus/pci/devices` by vendor and class: `0x10de` NVIDIA and
+  `0x8086` Intel display functions, `0x1ae0` Google (TPU), `0x1d0f` Amazon (Neuron devices),
+  `0x1da3` Habana (Gaudi). The network, storage and bridge functions of those vendors (gVNIC,
+  ENA, NVMe) are ignored;
+- Linux, for a kind the PCI scan did not see: the device nodes `/dev/accelN` (Cloud TPU; the
+  `/dev/accel/` folder of an Intel NPU is not a TPU), `/dev/neuronN`, `/dev/hlN`;
+- the Cloud TPU variables `TPU_ACCELERATOR_TYPE` (names it, for example "Google Cloud TPU
+  v5p-8") and `TPU_NAME`;
+- on EC2, the instance type in `/sys/devices/virtual/dmi/id/product_name` names the Neuron chip
+  (`trn2.48xlarge` gives "AWS Trainium2 on trn2.48xlarge").
+
+Repeated devices are listed once with a count, "(x8)". `WEIGHT_SURGEON_GPU` forces the family
+(section 3).
+
+**Routing of `--backend auto`** (the default), at the start of each run. It is fail-closed: never
+a silent CPU fallback, `--backend cpu` forces the CPU explicitly. When the engine is not ready,
+the run fails (exit code 2 on the CLI, error kind `invalid_input`); the same text is the `reason`
+of `backend detect` and the failed `gpu` check of `surgeon doctor`.
+
+| Family | Engine when ready | Otherwise (the way out) |
+| --- | --- | --- |
+| `nvidia` | `mistralrs` (a CUDA build of mistral.rs) | A mistral.rs built with CUDA (`--mistralrs-bin` or `mistralrs_bin`) for single-GPU runs. For multi-GPU or tensor-parallel clusters (H100, H200, B200), serve with vLLM, SGLang, TGI or TensorRT-LLM and measure with `--backend openai --url <server>`. |
+| `amd` | `hipfire` (the ROCm/HIP daemon answers) | Start the hipfire daemon (see `surgeon doctor`) or give `--hipfire-url`; or serve with vLLM ROCm, SGLang ROCm or Lemonade Server and use `--backend openai`. |
+| `apple` | `mistralrs` (a Metal build) | A mistral.rs built with Metal, or serve with mlx-lm.server or vllm-mlx and use `--backend openai`. |
+| `tpu` | none in this binary | TPU ASICs need XLA toolchains outside the pure Rust binary: serve with vLLM TPU, JetStream or a MaxText OpenAI-compatible server and use `--backend openai`, or `--backend cpu`. |
+| `trainium` | none | The Neuron SDK stays outside: vLLM Neuron or AWS NeuronX Distributed Inference and `--backend openai`, or `--backend cpu`. |
+| `gaudi`, `intel` | none | OpenVINO Model Server, IPEX-LLM, vLLM Intel XPU or vLLM Gaudi and `--backend openai`, or `--backend cpu`. |
+| `cpu` | `native` (or mistral.rs when one is found or built in) | - |
+
+A `.gguf` model on a machine without an accelerator goes to mistral.rs (the native engine reads
+SafeTensors only).
+
+**Intel consequence.** A machine whose only accelerator is an Intel GPU, integrated Intel
+graphics included, no longer measures on the CPU by default. `--backend cpu` (or
+`default_backend = "native"` in the user configuration) chooses the CPU explicitly.
+
+**Reports.**
+
+- `surgeon backend detect`: `vendor` (the family), `target` (the engine the family calls for,
+  null for `tpu`, `trainium`, `gaudi` and `intel`), `gpus` (the names), `recommended` and
+  `reason`. When the engine is not ready, or the family has none here, `recommended.backend` is
+  `auto` and `reason` is the way out. `--save` writes it, and `backend show` then describes the
+  configuration as "auto: no engine ready for this accelerator (surgeon doctor)".
+- `surgeon doctor`, `gpu` check: ok with "<family label>: <engine> ready" (labels: NVIDIA GPU,
+  AMD GPU, Apple Silicon GPU, Intel Gaudi, Google Cloud TPU, AWS Trainium / Inferentia, Intel
+  GPU); ok with "no accelerator: the native engine (CPU, Rust) runs" without one; a failure with
+  the way out otherwise. Its JSON `gpu` object has `vendor`, `engine` (null when `auto` fails)
+  and `rust_ready`.
+- MCP: `surgeon_bench` (`eval`, `refusal`) and `surgeon_eval` with backend `auto` fail the call
+  with the same text (kind `invalid_input`); `surgeon_backends` returns the detect report.
+- Pipelines: `pipeline plan` and `pipeline run` stop before any work with that text.
 
 ## 5. Removed: llama.cpp
 

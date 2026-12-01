@@ -2701,7 +2701,8 @@ pub fn core_eval(
         args.backend.backend.unwrap_or(Backend::Auto),
         crate::eval::is_gguf(&args.model),
         &engines,
-    );
+    )
+    .map_err(invalid)?;
     let generation = bench::generation::GenOptions {
         batch_size: args.backend.batch_size.unwrap_or(1),
         batch_auto: args.backend.batch_size.is_none(),
@@ -3526,7 +3527,8 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
                 a.backend.unwrap_or(Backend::Auto),
                 crate::eval::is_gguf(&a.model),
                 &engines,
-            );
+            )
+            .map_err(|e| invalid(BenchError::InvalidArgument(e)))?;
             let req = EvalRequest {
                 model: a.model.clone(),
                 dataset: a.dataset.clone(),
@@ -3567,7 +3569,8 @@ fn bench_cli(args: &BenchArgs, deps: &AppDeps, io: &mut Io) -> CoreResult {
                 a.backend.unwrap_or(Backend::Auto),
                 crate::eval::is_gguf(&a.model),
                 &engines,
-            );
+            )
+            .map_err(|e| invalid(BenchError::InvalidArgument(e)))?;
             let mut prompts = extract::load_prompt_texts(&a.prompts)
                 .map_err(|m| invalid(BenchError::input(&a.prompts, m)))?;
             prompts.truncate(a.limit.unwrap_or(usize::MAX));
@@ -3684,7 +3687,8 @@ fn judge_setup(
         args.judge_backend.unwrap_or(Backend::Auto),
         crate::eval::is_gguf(&model),
         engines,
-    );
+    )
+    .map_err(BenchError::InvalidArgument)?;
     Ok(JudgeSetup {
         model,
         backend,
@@ -3903,7 +3907,8 @@ pub(crate) fn bench_generator(
     if let Some(make) = &deps.generator_factory {
         return Ok(make(model)?);
     }
-    let backend = crate::backend::resolve_auto(backend, crate::eval::is_gguf(model), engines);
+    let backend = crate::backend::resolve_auto(backend, crate::eval::is_gguf(model), engines)
+        .map_err(BenchError::InvalidArgument)?;
     match backend {
         Backend::Native => {
             let mut native = native_generator(model, deps, sink)?;
@@ -3951,6 +3956,7 @@ pub(crate) fn bench_generator(
                 .map_err(invalid)?;
             Ok(Box::new(server))
         }
+        // resolve_auto never answers auto.
         Backend::Auto => Err(BenchError::InvalidArgument(
             crate::i18n::pick(
                 "--backend auto found no engine for this machine",

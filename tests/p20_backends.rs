@@ -171,6 +171,129 @@ fn detect_recommends_a_rust_engine_and_bench_follows_the_file() {
     }
 }
 
+/// `auto` on each accelerator family, forced through `WEIGHT_SURGEON_GPU`: the engine of
+/// the family when it is ready, else a refusal that says what to do, never the CPU and
+/// never a llama.cpp or Vulkan fallback.
+#[test]
+fn auto_routes_every_accelerator_family_or_refuses_with_its_way_out() {
+    let ws = Ws::new();
+    let gpu = |family: &'static str| [("WEIGHT_SURGEON_GPU", OsStr::new(family))];
+    let eval = |family: &'static str, extra: &[&str]| {
+        let mut args = vec!["bench", "eval", "--dataset", "gsm.json", "--limit", "2"];
+        args.extend(extra);
+        ws.run_env(&args, &gpu(family))
+    };
+    for (family, vendor, words) in [
+        (
+            "tpu",
+            "tpu",
+            &["XLA", "vLLM TPU", "JetStream", "MaxText", "--backend cpu"][..],
+        ),
+        (
+            "trainium",
+            "trainium",
+            &[
+                "vLLM Neuron",
+                "NeuronX Distributed Inference",
+                "--backend cpu",
+            ][..],
+        ),
+        (
+            "gaudi",
+            "gaudi",
+            &["Intel Gaudi", "vLLM Gaudi", "--backend cpu"][..],
+        ),
+        (
+            "intel",
+            "intel",
+            &["OpenVINO Model Server", "IPEX-LLM", "vLLM Intel XPU"][..],
+        ),
+        (
+            "nvidia",
+            "nvidia",
+            &["CUDA", "SGLang", "TGI", "TensorRT-LLM"][..],
+        ),
+        (
+            "apple",
+            "apple",
+            &["Metal", "mlx-lm.server", "vllm-mlx"][..],
+        ),
+    ] {
+        // The probe names the family and recommends auto, which carries the way out.
+        let (code, v) = ws.run_env(&["backend", "detect"], &gpu(family));
+        assert_eq!(code, 0, "{family}: {v}");
+        let report = &v["data"]["report"];
+        assert_eq!(report["vendor"], vendor, "{v}");
+        assert_eq!(report["recommended"]["backend"], "auto", "{family}: {v}");
+        let reason = report["reason"].as_str().unwrap();
+        for word in words.iter().chain(&["--backend openai"]) {
+            assert!(reason.contains(word), "{family} lacks {word}: {reason}");
+        }
+        // A bench refuses to start, and the CPU stays an explicit choice.
+        let (code, v) = eval(family, &["--model", "qwen2-mini"]);
+        assert_eq!(code, 2, "{family}: {v}");
+        let message = v["error"]["message"].as_str().unwrap();
+        assert!(message.contains("--backend openai"), "{family}: {message}");
+        for removed in ["llama", "Vulkan"] {
+            assert!(!message.contains(removed), "{family}: {message}");
+        }
+        let (code, v) = eval(family, &["--model", "qwen2-mini", "--backend", "cpu"]);
+        assert_eq!(code, 0, "{family}: {v}");
+        assert_eq!(v["data"]["generation"]["backend"], "native");
+        // The doctor fails its accelerator check with the same words.
+        let (_, v) = ws.run_env(&["doctor"], &gpu(family));
+        let check = v["data"]["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "gpu")
+            .unwrap()
+            .clone();
+        assert_eq!(check["level"], "fail", "{family}: {check}");
+        assert!(
+            check["message"]
+                .as_str()
+                .unwrap()
+                .contains("--backend openai"),
+            "{family}: {check}"
+        );
+    }
+
+    // NVIDIA with mistral.rs ready: auto runs it.
+    let bin = ws.engine("mistral", "mistralrs", json!({}));
+    let (code, v) = eval(
+        "nvidia",
+        &[
+            "--model",
+            "qwen2-mini",
+            "--mistralrs-bin",
+            bin.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["data"]["generation"]["backend"], "mistralrs", "{v}");
+    // AMD without its daemon: refused with the hipfire way out (nothing listens on the
+    // loopback port given here).
+    let (code, v) = eval(
+        "amd",
+        &[
+            "--model",
+            "qwen2-mini",
+            "--hipfire-url",
+            "http://127.0.0.1:9",
+        ],
+    );
+    assert_eq!(code, 2, "{v}");
+    let message = v["error"]["message"].as_str().unwrap();
+    for word in ["hipfire", "vLLM ROCm", "SGLang ROCm", "Lemonade Server"] {
+        assert!(message.contains(word), "{word}: {message}");
+    }
+    // Without an accelerator the native engine runs.
+    let (code, v) = eval("none", &["--model", "qwen2-mini"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["data"]["generation"]["backend"], "native");
+}
+
 #[test]
 fn nothing_is_configured_by_default() {
     let ws = Ws::new();

@@ -578,7 +578,8 @@ impl SurgeonApp {
         };
         let saved = self.dialog.saved();
         let auto = self.desktop.settings.backend_auto;
-        if !backend_choice::wants_hipfire(report.target, saved.backend, auto) {
+        let target = report.target.unwrap_or(Backend::Auto);
+        if !backend_choice::wants_hipfire(target, saved.backend, auto) {
             self.hipfire.stop();
             return;
         }
@@ -758,8 +759,13 @@ impl SurgeonApp {
         }
         let vendor = backend_choice::main_vendor(system.gpus.iter().map(|g| g.name.as_str()));
         let mistral = report.mistralrs.as_ref().map(|m| m.binary.clone());
-        // The engine's rule: a GPU gets its own engine even before it is ready, never the CPU.
-        let backend = report.recommended.backend.unwrap_or(report.target);
+        // The engine's rule: an accelerator without a ready engine gets auto, which fails with
+        // the way out, never the CPU.
+        let backend = report
+            .recommended
+            .backend
+            .or(report.target)
+            .unwrap_or(Backend::Auto);
         let cfg = backend_choice::config(saved, backend, vendor, mistral);
         if cfg != *saved {
             if let Err(e) = self.dialog.save_config(cfg) {

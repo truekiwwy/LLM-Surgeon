@@ -62,11 +62,14 @@ pub fn resolve_backend(config: &mut PipelineConfig, flags: BackendConfig) -> Res
     let mut effective = crate::backend::resolve(top, &user);
     // `auto` (the default) is resolved now: the job records the engine it is measured with.
     // Its working copies are SafeTensors folders.
-    effective.backend = Some(crate::backend::resolve_auto(
-        effective.backend.unwrap_or(Backend::Auto),
-        false,
-        &effective,
-    ));
+    effective.backend = Some(
+        crate::backend::resolve_auto(
+            effective.backend.unwrap_or(Backend::Auto),
+            false,
+            &effective,
+        )
+        .map_err(|e| PipelineError::Config(vec![e]))?,
+    );
     match effective.backend {
         // Before any work: an engine that cannot be found stops the job now.
         Some(Backend::Hipfire) => {

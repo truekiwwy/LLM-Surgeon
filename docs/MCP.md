@@ -290,8 +290,11 @@ serves its own quantized cache and does not read the given model: with `hipfire_
 `ws-<folder>-<sha8>` of its weights on disk. A working copy without a valid alias is refused
 with `off`, and a `.gguf` copy always is (`invalid_input`); the agent does not lift this rule
 (no `--allow-stale-hipfire`). The backend is `auto` when the call names none: the GPU's Rust engine when
-ready (hipfire on AMD, mistralrs on NVIDIA or Apple Silicon), `native` without a GPU. If no GPU engine
-starts, the call fails (diagnosis: `surgeon_doctor`): never a silent fallback to the CPU. An agent leaves `backend` empty and does not pass `native`
+ready (hipfire on AMD, mistralrs on NVIDIA or Apple Silicon), `native` without an accelerator. If the
+engine is not ready, or the accelerator (TPU, Trainium, Gaudi, Intel GPU) has none here, the call
+fails with the way out (`error.kind = "invalid_input"`, diagnosis: `surgeon_doctor`): never a
+silent fallback to the CPU. This applies to `surgeon_bench` (`eval`, `refusal`) and `surgeon_eval`;
+`surgeon_backends` returns the detect report. See [BACKENDS.md](BACKENDS.md#4-bis-accelerators-and-auto). An agent leaves `backend` empty and does not pass `native`
 on a machine equipped with a GPU. See the
 "Sampling, batching and backends" section of the README.
 

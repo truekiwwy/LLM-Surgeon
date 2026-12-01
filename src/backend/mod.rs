@@ -10,9 +10,11 @@
 //! ```text
 //! flags > pipeline.json > user config.toml > default        (config::resolve)
 //! apply_user_config: fills the optional flags of the bench commands from the user file
-//! detect_hardware_and_backends: GPU vendor -> its Rust engine: hipfire (AMD), mistral.rs
-//!                               (NVIDIA, Apple) | native (no GPU)
-//! resolve_auto: `auto` (the default) -> the same engine, at the start of each run
+//! detect_hardware_and_backends: accelerator family -> its engine: hipfire (AMD), mistral.rs
+//!                               (NVIDIA, Apple) | native (no accelerator) | none (TPU,
+//!                               Trainium / Inferentia, Gaudi, Intel GPU: --backend openai)
+//! resolve_auto: `auto` (the default) -> the same engine, at the start of each run, or the
+//!               reason it cannot run (fail-closed, never the CPU instead)
 //! ```
 
 pub mod config;
@@ -34,20 +36,21 @@ use crate::cli::{
 
 /// The engine `backend` stands for: `auto` is [`detect::auto_engine`] on this machine, with
 /// the engines `engines` points to; any other backend is itself. `gguf`: the model is a GGUF
-/// file, which the native engine cannot read: mistral.rs reads it.
-pub fn resolve_auto(backend: Backend, gguf: bool, engines: &BackendConfig) -> Backend {
+/// file, which the native engine cannot read: mistral.rs reads it. `Err`: the accelerator has
+/// no engine ready here, and what to do ([`detect::diagnostic`]).
+pub fn resolve_auto(
+    backend: Backend,
+    gguf: bool,
+    engines: &BackendConfig,
+) -> Result<Backend, String> {
     if backend != Backend::Auto {
-        return backend;
+        return Ok(backend);
     }
     let vendor = detect::machine_vendor();
-    // Probed only with a GPU: a CPU machine runs no process and opens no socket here.
-    let engine = match vendor {
-        detect::Vendor::Cpu => Backend::Native,
-        _ => detect::auto_engine(vendor, detect::rust_ready(vendor, engines)),
-    };
-    match engine {
-        Backend::Native if gguf => Backend::MistralRs,
-        engine => engine,
+    // Probed only for AMD, NVIDIA and Apple: elsewhere no process runs and no socket opens.
+    match detect::auto_engine(vendor, detect::rust_ready(vendor, engines))? {
+        Backend::Native if gguf => Ok(Backend::MistralRs),
+        engine => Ok(engine),
     }
 }
 
@@ -62,10 +65,14 @@ pub fn describe(label: &str, batch_size: usize) -> String {
 
 /// [`describe`] of a configuration, `auto` (the default) resolved on this machine.
 pub fn describe_config(config: &BackendConfig) -> String {
-    let backend = resolve_auto(config.backend.unwrap_or(Backend::Auto), false, config);
-    match backend {
-        Backend::OpenAi => openai::describe(config, config.batch_size.unwrap_or(1)),
-        _ => describe(backend.label(), config.batch_size.unwrap_or(1)),
+    match resolve_auto(config.backend.unwrap_or(Backend::Auto), false, config) {
+        Ok(Backend::OpenAi) => openai::describe(config, config.batch_size.unwrap_or(1)),
+        Ok(backend) => describe(backend.label(), config.batch_size.unwrap_or(1)),
+        Err(_) => crate::i18n::pick(
+            "auto: no engine ready for this accelerator (surgeon doctor)",
+            "auto : aucun moteur prêt pour cet accélérateur (surgeon doctor)",
+        )
+        .into(),
     }
 }
 

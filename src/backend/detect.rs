@@ -1,10 +1,22 @@
 //! What this machine can run, and the backend to recommend: the first-start probe of the CLI
-//! (`surgeon backend detect`), of the MCP tool `surgeon_backends` and of the GUI.
+//! (`surgeon backend detect`), of `surgeon doctor`, of the MCP tool `surgeon_backends` and of
+//! the GUI.
 //!
-//! The GPU's Rust engine: hipfire for an AMD GPU, mistral.rs for NVIDIA and Apple Silicon.
-//! The native CPU engine only runs where no GPU engine can (no GPU, an Intel GPU); a GPU
-//! machine with nothing ready keeps its Rust engine, which fails with its diagnosis instead
-//! of falling back to the CPU.
+//! The accelerator decides, through its family ([`Vendor`]): hipfire for an AMD GPU (Radeon
+//! or Instinct), mistral.rs for an NVIDIA GPU (GeForce, RTX PRO, L40S, Hopper, Blackwell) and
+//! for Apple Silicon, the native CPU engine only without an accelerator. The other
+//! accelerators (Google Cloud TPU, AWS Trainium / Inferentia, Intel Gaudi, Intel GPUs) have no
+//! engine in this pure-Rust binary: `auto` fails there with the way out ([`diagnostic`]), and
+//! so does an accelerator whose engine is not ready. Never a silent fallback to the CPU:
+//! `--backend cpu` forces it.
+//!
+//! ```text
+//! names:  hardware probe (NVML, ROCm sysfs, Apple Silicon) + Windows display adapters (WMI)
+//!         + Linux: PCI functions (/sys/bus/pci/devices: vendor, class), device nodes
+//!           (/dev/accelN, /dev/neuronN, /dev/hlN), Cloud TPU variables, the EC2 instance type
+//! vendor: names -> families -> the first of NVIDIA, AMD, Apple, Gaudi, TPU, Trainium, Intel
+//! auto:   family + engine ready -> Ok(engine) | Err(diagnostic)
+//! ```
 
 use std::path::{Path, PathBuf};
 
@@ -15,17 +27,42 @@ use super::hipfire;
 use crate::bench::score::Backend;
 use crate::hardware::{HardwareProbe, SystemProbe};
 
-/// Who made the GPU that decides the backend.
+/// The accelerator family that decides the backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Vendor {
+    /// GeForce and RTX workstation GPUs, L40S, Hopper (H100, H200), Blackwell (B200, GB200,
+    /// B300).
     Nvidia,
+    /// Radeon RX and Instinct (MI250, MI300X, MI325X, MI355X).
     Amd,
+    /// Apple Silicon (M1 to M4), the GPU on the unified memory.
     Apple,
-    /// No engine of its own here.
+    /// Intel Gaudi 2 and Gaudi 3 (Habana).
+    Gaudi,
+    /// Google Cloud TPU (v5p, v6e Trillium, v7 Ironwood).
+    Tpu,
+    /// AWS Trainium (Trainium2, Trainium3) and Inferentia (Inferentia2): the Neuron devices.
+    Trainium,
+    /// Intel Arc and Xe GPUs, Intel Data Center GPU Max.
     Intel,
-    /// No GPU: the CPU.
+    /// No accelerator: the CPU.
     Cpu,
+}
+
+impl Vendor {
+    pub fn label(self) -> &'static str {
+        match self {
+            Vendor::Nvidia => "NVIDIA GPU",
+            Vendor::Amd => "AMD GPU",
+            Vendor::Apple => "Apple Silicon GPU",
+            Vendor::Gaudi => "Intel Gaudi",
+            Vendor::Tpu => "Google Cloud TPU",
+            Vendor::Trainium => "AWS Trainium / Inferentia",
+            Vendor::Intel => "Intel GPU",
+            Vendor::Cpu => "CPU",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -46,43 +83,75 @@ pub struct MistralRsDetection {
 #[derive(Debug, Clone, Serialize)]
 pub struct BackendReport {
     pub os: &'static str,
-    /// The GPUs seen, by name.
+    /// The accelerators seen, by name.
     pub gpus: Vec<String>,
     pub vendor: Vendor,
-    /// The engine the hardware calls for ([`gpu_engine`]).
-    pub target: Backend,
+    /// The engine the hardware calls for ([`gpu_engine`]); `None` for an accelerator no
+    /// engine of this binary runs on.
+    pub target: Option<Backend>,
     pub mistralrs: Option<MistralRsDetection>,
     pub hipfire: HipfireDetection,
     pub recommended: BackendConfig,
     pub reason: String,
 }
 
-/// The vendor that decides: an NVIDIA GPU first, then an AMD one, then Apple Silicon, then
-/// Intel (an integrated Intel GPU next to another one does not count).
-pub fn vendor<'a>(gpus: impl IntoIterator<Item = &'a str>) -> Vendor {
-    let found: Vec<Vendor> = gpus
-        .into_iter()
-        .map(|gpu| {
-            let name = gpu.to_ascii_lowercase();
-            let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
-            match () {
-                _ if has(&["nvidia", "geforce", "quadro", "tesla", "rtx "]) => Vendor::Nvidia,
-                _ if has(&["amd", "radeon", "instinct"]) => Vendor::Amd,
-                _ if has(&["apple"]) => Vendor::Apple,
-                _ if has(&["intel"]) => Vendor::Intel,
-                _ => Vendor::Cpu,
-            }
-        })
+/// The family one name stands for; `None` for no accelerator (a basic display adapter).
+fn family(name: &str) -> Option<Vendor> {
+    let name = name.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
+    // Short model names count as whole words only: `tpu` is not inside `output`.
+    let words: Vec<&str> = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
         .collect();
-    [Vendor::Nvidia, Vendor::Amd, Vendor::Apple, Vendor::Intel]
-        .into_iter()
-        .find(|v| found.contains(v))
-        .unwrap_or(Vendor::Cpu)
+    let word = |prefixes: &[&str]| {
+        words
+            .iter()
+            .any(|w| prefixes.iter().any(|p| w.starts_with(p)))
+    };
+    // Gaudi before Intel ("Intel Gaudi 3"), the ASICs before the GPU makers.
+    Some(match () {
+        _ if has(&["gaudi", "habana"]) => Vendor::Gaudi,
+        _ if has(&["trillium", "ironwood"]) || word(&["tpu"]) => Vendor::Tpu,
+        _ if has(&["trainium", "inferentia", "neuron"]) => Vendor::Trainium,
+        _ if has(&["nvidia", "geforce", "quadro", "tesla"])
+            || word(&[
+                "rtx", "h100", "h200", "h800", "b200", "gb200", "b300", "gb300", "l40",
+            ]) =>
+        {
+            Vendor::Nvidia
+        }
+        _ if has(&["radeon", "instinct"]) || word(&["amd", "mi250", "mi300", "mi325", "mi355"]) => {
+            Vendor::Amd
+        }
+        _ if has(&["apple"]) => Vendor::Apple,
+        _ if has(&["intel", "data center gpu max"]) => Vendor::Intel,
+        _ => return None,
+    })
 }
 
-/// The GPU names: NVML, sysfs and Apple Silicon through the hardware probe; on Windows the
-/// display adapters, since the probe sees no AMD GPU there; on Linux the Intel and NVIDIA
-/// cards of sysfs, which the probe skips (no NVML for an Intel GPU or a Mesa driver).
+/// The family that decides: NVIDIA, then AMD, then Apple Silicon, then Gaudi, TPU,
+/// Trainium, and Intel last (an integrated Intel GPU next to another accelerator does not
+/// count).
+pub fn vendor<'a>(names: impl IntoIterator<Item = &'a str>) -> Vendor {
+    let found: Vec<Vendor> = names.into_iter().filter_map(family).collect();
+    [
+        Vendor::Nvidia,
+        Vendor::Amd,
+        Vendor::Apple,
+        Vendor::Gaudi,
+        Vendor::Tpu,
+        Vendor::Trainium,
+        Vendor::Intel,
+    ]
+    .into_iter()
+    .find(|v| found.contains(v))
+    .unwrap_or(Vendor::Cpu)
+}
+
+/// The accelerator names: NVML, ROCm sysfs and Apple Silicon through the hardware probe; on
+/// Windows the display adapters (WMI), since the probe sees no AMD GPU there; on Linux the
+/// accelerators the probe skips ([`linux_accelerators`]).
 fn gpu_names() -> Vec<String> {
     let mut names: Vec<String> = SystemProbe::detect()
         .gpus()
@@ -93,34 +162,142 @@ fn gpu_names() -> Vec<String> {
     #[cfg(windows)]
     names.extend(windows_adapters());
     #[cfg(target_os = "linux")]
-    names.extend(drm_cards(Path::new("/sys/class/drm")));
+    names.extend(linux_accelerators(&LinuxSources::machine()));
     names.dedup();
     names
 }
 
-/// `Intel GPU (card0)`, `NVIDIA GPU (card1)`: the cards of a sysfs DRM root by PCI vendor.
+/// Where Linux tells about its accelerators, so that a test can stand in for the machine.
 #[cfg(any(target_os = "linux", test))]
-fn drm_cards(root: &Path) -> Vec<String> {
-    let Ok(cards) = std::fs::read_dir(root) else {
-        return Vec::new();
+struct LinuxSources {
+    /// `/sys/bus/pci/devices`.
+    pci: PathBuf,
+    /// `/dev`.
+    dev: PathBuf,
+    /// `TPU_ACCELERATOR_TYPE` (`v5p-8`, `v6e-8`...), set on a Cloud TPU VM.
+    tpu_type: Option<String>,
+    /// `TPU_NAME`, set on a Cloud TPU VM.
+    tpu_name: Option<String>,
+    /// The DMI product name: the instance type on EC2 (`trn2.48xlarge`).
+    instance: Option<String>,
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxSources {
+    fn machine() -> Self {
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        Self {
+            pci: PathBuf::from("/sys/bus/pci/devices"),
+            dev: PathBuf::from("/dev"),
+            tpu_type: var("TPU_ACCELERATOR_TYPE"),
+            tpu_name: var("TPU_NAME"),
+            instance: std::fs::read_to_string("/sys/devices/virtual/dmi/id/product_name")
+                .ok()
+                .map(|p| p.trim().to_owned()),
+        }
+    }
+}
+
+/// `AWS Trainium2 on trn2.48xlarge` from the EC2 instance type, else a Neuron device.
+#[cfg(any(target_os = "linux", test))]
+fn neuron_name(instance: Option<&str>) -> String {
+    let chip = instance
+        .and_then(|i| i.split('.').next())
+        .and_then(|family| match family {
+            "trn1" | "trn1n" => Some("Trainium"),
+            "trn2" | "trn2u" => Some("Trainium2"),
+            "trn3" => Some("Trainium3"),
+            "inf1" => Some("Inferentia"),
+            "inf2" => Some("Inferentia2"),
+            _ => None,
+        });
+    match (chip, instance) {
+        (Some(chip), Some(instance)) => format!("AWS {chip} on {instance}"),
+        _ => "AWS Neuron device".into(),
+    }
+}
+
+/// The accelerators the hardware probe does not name, each kind once with its count:
+/// - PCI functions by vendor and class: Intel and NVIDIA display functions (no NVML for an
+///   Intel GPU or a Mesa driver), Google TPU chips (0x1ae0), AWS Neuron devices (0x1d0f),
+///   Gaudi cards (0x1da3). The network, storage and bridge functions of the same vendors
+///   (gVNIC, ENA, NVMe) are not accelerators. AMD comes from the probe (ROCm sysfs).
+/// - device nodes, for a kind the PCI scan did not see: `/dev/accelN` (Cloud TPU; the
+///   folder `/dev/accel/` of an Intel NPU or a newer Gaudi driver is not one),
+///   `/dev/neuronN`, `/dev/hlN`;
+/// - the Cloud TPU variables, when nothing else named the TPU.
+#[cfg(any(target_os = "linux", test))]
+fn linux_accelerators(src: &LinuxSources) -> Vec<String> {
+    let tpu = match &src.tpu_type {
+        Some(kind) => format!("Google Cloud TPU {kind}"),
+        None => "Google Cloud TPU".into(),
     };
-    let mut names: Vec<String> = cards
+    let neuron = neuron_name(src.instance.as_deref());
+    let mut found: Vec<String> = std::fs::read_dir(&src.pci)
+        .into_iter()
         .flatten()
-        .filter_map(|card| {
-            let name = card.file_name().into_string().ok()?;
-            // `card0-DP-1` is a connector of card0.
-            let card_name = name.strip_prefix("card").filter(|n| !n.contains('-'))?;
-            let vendor = std::fs::read_to_string(card.path().join("device/vendor")).ok()?;
-            let maker = match vendor.trim() {
-                "0x8086" => "Intel",
-                "0x10de" => "NVIDIA",
+        .flatten()
+        .filter_map(|device| {
+            let read = |file: &str| std::fs::read_to_string(device.path().join(file)).ok();
+            let vendor = read("vendor")?;
+            let class = read("class")?;
+            let class = u32::from_str_radix(class.trim().trim_start_matches("0x"), 16).ok()?;
+            let base = class >> 16;
+            let display = base == 0x03;
+            let not_io = !matches!(base, 0x01 | 0x02 | 0x06);
+            Some(match vendor.trim() {
+                "0x10de" if display => "NVIDIA GPU".to_owned(),
+                "0x8086" if display => "Intel GPU".to_owned(),
+                "0x1ae0" if not_io => tpu.clone(),
+                "0x1d0f" if not_io => neuron.clone(),
+                "0x1da3" if not_io => "Intel Gaudi".to_owned(),
                 _ => return None,
-            };
-            Some(format!("{maker} GPU (card{card_name})"))
+            })
         })
         .collect();
+    let nodes: Vec<String> = std::fs::read_dir(&src.dev)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| !entry.path().is_dir())
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let numbered = |prefix: &str| {
+                name.strip_prefix(prefix)
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            };
+            match () {
+                _ if numbered("accel") => Some(tpu.clone()),
+                _ if numbered("neuron") => Some(neuron.clone()),
+                _ if numbered("hl") => Some("Intel Gaudi".to_owned()),
+                _ => None,
+            }
+        })
+        .collect();
+    let from_pci: Vec<Option<Vendor>> = found.iter().map(|name| family(name)).collect();
+    found.extend(
+        nodes
+            .into_iter()
+            .filter(|node| !from_pci.contains(&family(node))),
+    );
+    let named = found.iter().any(|name| family(name) == Some(Vendor::Tpu));
+    if (src.tpu_type.is_some() || src.tpu_name.is_some()) && !named {
+        found.push(tpu);
+    }
+    counted(found)
+}
+
+/// Each name once, `name (xN)` when it came N times.
+#[cfg(any(target_os = "linux", test))]
+fn counted(mut names: Vec<String>) -> Vec<String> {
     names.sort();
     names
+        .chunk_by(|a, b| a == b)
+        .map(|same| match same.len() {
+            1 => same[0].clone(),
+            n => format!("{} (x{n})", same[0]),
+        })
+        .collect()
 }
 
 #[cfg(windows)]
@@ -146,20 +323,105 @@ fn windows_adapters() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The engine a GPU calls for: hipfire on AMD, mistral.rs on NVIDIA and Apple Silicon, the
-/// native CPU engine on an Intel GPU or when there is no GPU.
-pub fn gpu_engine(vendor: Vendor) -> Backend {
+/// The engine an accelerator calls for: hipfire on AMD, mistral.rs on NVIDIA and Apple
+/// Silicon, the native CPU engine without an accelerator; `None` for the accelerators no
+/// engine of this binary runs on (TPU, Trainium / Inferentia, Gaudi, Intel GPUs).
+pub fn gpu_engine(vendor: Vendor) -> Option<Backend> {
     match vendor {
-        Vendor::Amd => Backend::Hipfire,
-        Vendor::Nvidia | Vendor::Apple => Backend::MistralRs,
-        Vendor::Intel | Vendor::Cpu => Backend::Native,
+        Vendor::Amd => Some(Backend::Hipfire),
+        Vendor::Nvidia | Vendor::Apple => Some(Backend::MistralRs),
+        Vendor::Cpu => Some(Backend::Native),
+        Vendor::Gaudi | Vendor::Tpu | Vendor::Trainium | Vendor::Intel => None,
     }
 }
 
-/// What `--backend auto` (the default) runs: the GPU's Rust engine, ready or not (it fails
-/// with its diagnosis rather than fall back to the CPU).
-pub fn auto_engine(vendor: Vendor, _rust_ready: bool) -> Backend {
-    gpu_engine(vendor)
+/// What `--backend auto` (the default) runs: the accelerator's engine when it is ready, the
+/// CPU only without an accelerator. Anything else fails with the way out, never the CPU.
+pub fn auto_engine(vendor: Vendor, ready: bool) -> Result<Backend, String> {
+    match gpu_engine(vendor) {
+        Some(Backend::Native) => Ok(Backend::Native),
+        Some(engine) if ready => Ok(engine),
+        _ => Err(diagnostic(vendor)),
+    }
+}
+
+/// Why `auto` cannot run on `vendor`'s accelerator, and what to do instead.
+pub fn diagnostic(vendor: Vendor) -> String {
+    let cpu = crate::i18n::pick(
+        "never the CPU instead; --backend cpu forces it",
+        "jamais le CPU à la place ; --backend cpu le force",
+    );
+    match vendor {
+        Vendor::Nvidia => tr!(
+            "NVIDIA GPU detected but mistral.rs is not ready: for single-GPU runs, use a \
+             mistral.rs built with CUDA (--mistralrs-bin, or mistralrs_bin in the user \
+             configuration); for multi-GPU or tensor-parallel clusters (H100, H200, B200), \
+             serve the model with vLLM, SGLang, TGI or TensorRT-LLM and measure it with \
+             --backend openai --url <server>; {cpu}",
+            "GPU NVIDIA détecté mais mistral.rs n'est pas prêt : sur un seul GPU, utilisez un \
+             mistral.rs compilé avec CUDA (--mistralrs-bin, ou mistralrs_bin dans la \
+             configuration utilisateur) ; sur plusieurs GPU ou en parallélisme tensoriel \
+             (H100, H200, B200), servez le modèle avec vLLM, SGLang, TGI ou TensorRT-LLM et \
+             mesurez-le avec --backend openai --url <serveur> ; {cpu}"
+        ),
+        Vendor::Amd => tr!(
+            "AMD GPU detected but the hipfire daemon (ROCm/HIP) does not answer: start it \
+             (see surgeon doctor) or give --hipfire-url; or serve the model with vLLM ROCm, \
+             SGLang ROCm or Lemonade Server and measure it with --backend openai --url \
+             <server>; {cpu}",
+            "GPU AMD détecté mais le démon hipfire (ROCm/HIP) ne répond pas : lancez-le (voir \
+             surgeon doctor) ou donnez --hipfire-url ; ou servez le modèle avec vLLM ROCm, \
+             SGLang ROCm ou Lemonade Server et mesurez-le avec --backend openai --url \
+             <serveur> ; {cpu}"
+        ),
+        Vendor::Apple => tr!(
+            "Apple Silicon detected but mistral.rs is not ready: use a mistral.rs built with \
+             Metal (--mistralrs-bin, or mistralrs_bin in the user configuration), or serve \
+             the model with mlx-lm.server or vllm-mlx and measure it with --backend openai \
+             --url <server>; {cpu}",
+            "Apple Silicon détecté mais mistral.rs n'est pas prêt : utilisez un mistral.rs \
+             compilé avec Metal (--mistralrs-bin, ou mistralrs_bin dans la configuration \
+             utilisateur), ou servez le modèle avec mlx-lm.server ou vllm-mlx et mesurez-le \
+             avec --backend openai --url <serveur> ; {cpu}"
+        ),
+        Vendor::Tpu => crate::i18n::pick(
+            "Google Cloud TPU detected: a TPU ASIC needs XLA toolchains that stay outside this \
+             pure-Rust binary; serve the model with vLLM TPU, JetStream or a MaxText \
+             OpenAI-compatible server and measure it with --backend openai --url <server>, or \
+             force the CPU with --backend cpu",
+            "Google Cloud TPU détecté : un ASIC TPU demande des chaînes XLA qui restent hors de \
+             ce binaire en Rust pur ; servez le modèle avec vLLM TPU, JetStream ou un serveur \
+             MaxText compatible OpenAI et mesurez-le avec --backend openai --url <serveur>, ou \
+             forcez le CPU avec --backend cpu",
+        )
+        .into(),
+        Vendor::Trainium => crate::i18n::pick(
+            "AWS Trainium / Inferentia detected: the Neuron SDK stays outside this pure-Rust \
+             binary; serve the model with vLLM Neuron or AWS NeuronX Distributed Inference and \
+             measure it with --backend openai --url <server>, or force the CPU with --backend \
+             cpu",
+            "AWS Trainium / Inferentia détecté : le SDK Neuron reste hors de ce binaire en Rust \
+             pur ; servez le modèle avec vLLM Neuron ou AWS NeuronX Distributed Inference et \
+             mesurez-le avec --backend openai --url <serveur>, ou forcez le CPU avec --backend \
+             cpu",
+        )
+        .into(),
+        Vendor::Gaudi | Vendor::Intel => tr!(
+            "{} detected: no engine of this pure-Rust binary runs on it; serve the model with \
+             OpenVINO Model Server, IPEX-LLM, vLLM Intel XPU or vLLM Gaudi and measure it with \
+             --backend openai --url <server>, or force the CPU with --backend cpu",
+            "{} détecté : aucun moteur de ce binaire en Rust pur ne tourne dessus ; servez le \
+             modèle avec OpenVINO Model Server, IPEX-LLM, vLLM Intel XPU ou vLLM Gaudi et \
+             mesurez-le avec --backend openai --url <serveur>, ou forcez le CPU avec \
+             --backend cpu",
+            vendor.label()
+        ),
+        Vendor::Cpu => crate::i18n::pick(
+            "no accelerator: the native engine (CPU, Rust) runs",
+            "aucun accélérateur : le moteur natif (CPU, Rust) tourne",
+        )
+        .into(),
+    }
 }
 
 /// `config` with hipfire's default address when it names none: where an AMD machine's
@@ -172,108 +434,101 @@ fn with_hipfire_default(config: &BackendConfig) -> BackendConfig {
     probed
 }
 
-/// Whether the GPU's Rust engine can run now: hipfire's daemon answers (AMD), mistral.rs is
-/// built in for the GPU or found (NVIDIA, Apple Silicon).
+/// Whether the accelerator's engine can run now: hipfire's daemon answers (AMD), mistral.rs
+/// is built in for the GPU or found (NVIDIA, Apple Silicon). Nothing is probed for the other
+/// families, which have no engine here.
 pub fn rust_ready(vendor: Vendor, config: &BackendConfig) -> bool {
     match vendor {
         Vendor::Amd => hipfire::probe(&with_hipfire_default(config)).is_ok(),
         Vendor::Nvidia | Vendor::Apple => {
             super::mistralrs::EMBEDDED_GPU || super::mistralrs::locate(config).is_some()
         }
-        Vendor::Intel | Vendor::Cpu => false,
+        Vendor::Gaudi | Vendor::Tpu | Vendor::Trainium | Vendor::Intel | Vendor::Cpu => false,
     }
 }
 
-/// Sets the GPU [`machine_vendor`] reports: `none`, `amd`, `nvidia`, `apple` or `intel`. For a machine
-/// whose GPU is not detected, and for the tests (`.cargo/config.toml`).
+/// Sets the family [`machine_vendor`] reports: `none` (or `cpu`), `nvidia`, `amd`, `apple`,
+/// `gaudi`, `tpu`, `trainium` or `intel`. For a machine whose accelerator is not detected,
+/// and for the tests (`.cargo/config.toml`).
 pub const GPU_ENV: &str = "WEIGHT_SURGEON_GPU";
 
 fn forced_vendor() -> Option<Vendor> {
     let forced = std::env::var(GPU_ENV).unwrap_or_default();
     match forced.trim().to_ascii_lowercase().as_str() {
         "none" | "cpu" => Some(Vendor::Cpu),
-        "amd" => Some(Vendor::Amd),
         "nvidia" => Some(Vendor::Nvidia),
+        "amd" => Some(Vendor::Amd),
         "apple" => Some(Vendor::Apple),
+        "gaudi" => Some(Vendor::Gaudi),
+        "tpu" => Some(Vendor::Tpu),
+        "trainium" => Some(Vendor::Trainium),
         "intel" => Some(Vendor::Intel),
         _ => None,
     }
 }
 
-/// The vendor of this machine's GPU (see [`vendor`]), or the one [`GPU_ENV`] names.
+/// The family of this machine's accelerator (see [`vendor`]), or the one [`GPU_ENV`] names.
 pub fn machine_vendor() -> Vendor {
     forced_vendor().unwrap_or_else(|| vendor(gpu_names().iter().map(String::as_str)))
 }
 
-/// The configuration to run with, and why: [`auto_engine`] (a GPU machine with nothing ready
-/// keeps its Rust engine: the bench fails and says what is missing), and on a machine
-/// without a GPU mistral.rs when available, else the native engine.
+/// The configuration to run with, and why: [`auto_engine`]. An accelerator without a ready
+/// engine is recommended `auto`, which fails every run with [`diagnostic`] until the engine
+/// is there; a machine without an accelerator gets mistral.rs when available, else the
+/// native engine.
 pub fn recommend(
     vendor: Vendor,
     mistralrs: Option<&Path>,
     hipfire_up: bool,
     found: BackendConfig,
 ) -> (BackendConfig, String) {
-    let missing = crate::i18n::pick(
-        "not ready yet: the measure will fail with its diagnosis (surgeon doctor) \
-     rather than fall back to the CPU",
-        "pas encore prêt : la mesure échouera avec son diagnostic (surgeon doctor) \
-                   plutôt que de passer sur le CPU",
-    );
     use super::mistralrs::{EMBEDDED, EMBEDDED_GPU};
-    let mistral = match mistralrs {
-        _ if EMBEDDED_GPU => crate::i18n::pick(
+    let mistral = |gpu: bool| match mistralrs {
+        _ if gpu && EMBEDDED_GPU => crate::i18n::pick(
             "mistral.rs built into surgeon (GPU)",
             "mistral.rs intégré à surgeon (GPU)",
         )
         .to_owned(),
         Some(bin) => format!("mistral.rs ({})", bin.display()),
-        None if EMBEDDED => crate::i18n::pick(
+        None => crate::i18n::pick(
             "mistral.rs built into surgeon (CPU)",
             "mistral.rs intégré à surgeon (CPU)",
         )
         .to_owned(),
-        None => tr!(
-            "mistral.rs not found, {missing}",
-            "mistral.rs introuvable, {missing}"
-        ),
     };
-    let rust_ready = match vendor {
+    let ready = match vendor {
         Vendor::Amd => hipfire_up,
         Vendor::Nvidia | Vendor::Apple => EMBEDDED_GPU || mistralrs.is_some(),
-        Vendor::Intel | Vendor::Cpu => false,
+        _ => false,
     };
-    let engine = auto_engine(vendor, rust_ready);
-    let reason = match engine {
-        Backend::Hipfire if hipfire_up => crate::i18n::pick(
-            "AMD GPU: hipfire daemon listening",
-            "GPU AMD : démon hipfire en écoute",
-        )
-        .into(),
-        Backend::Hipfire => tr!(
-            "AMD GPU: hipfire daemon {missing}",
-            "GPU AMD : démon hipfire {missing}"
+    let label = vendor.label();
+    let (backend, reason) = match auto_engine(vendor, ready) {
+        Ok(Backend::Native) if mistralrs.is_some() || EMBEDDED => (
+            Backend::MistralRs,
+            tr!(
+                "no accelerator: {}",
+                "aucun accélérateur : {}",
+                mistral(false)
+            ),
         ),
-        Backend::MistralRs => tr!("GPU {vendor:?}: {mistral}", "GPU {vendor:?} : {mistral}"),
-        _ if vendor == Vendor::Intel => crate::i18n::pick(
-            "Intel GPU without a GPU engine: native engine (CPU, Rust)",
-            "GPU Intel sans moteur GPU : moteur natif (CPU, Rust)",
-        )
-        .into(),
-        _ if mistralrs.is_some() || EMBEDDED => {
-            tr!("no GPU: {mistral}", "aucun GPU : {mistral}")
-        }
-        _ => crate::i18n::pick(
-            "no GPU: native engine (CPU, Rust)",
-            "aucun GPU : moteur natif (CPU, Rust)",
-        )
-        .into(),
-    };
-    let backend = match engine {
-        Backend::Native if vendor == Vendor::Cpu && (mistralrs.is_some() || EMBEDDED) => {
-            Backend::MistralRs
-        }
-        engine => engine,
+        Ok(Backend::Native) => (
+            Backend::Native,
+            crate::i18n::pick(
+                "no accelerator: native engine (CPU, Rust)",
+                "aucun accélérateur : moteur natif (CPU, Rust)",
+            )
+            .into(),
+        ),
+        Ok(Backend::Hipfire) => (
+            Backend::Hipfire,
+            crate::i18n::pick(
+                "AMD GPU: hipfire daemon listening",
+                "GPU AMD : démon hipfire en écoute",
+            )
+            .into(),
+        ),
+        Ok(engine) => (engine, format!("{label}: {}", mistral(true))),
+        Err(why) => (Backend::Auto, why),
     };
     let config = BackendConfig {
         backend: Some(backend),
@@ -283,8 +538,9 @@ pub fn recommend(
     (config, reason)
 }
 
-/// Probes the machine (GPUs, mistral.rs, the hipfire daemon) and recommends an engine. The
-/// engines found are recorded either way, so that an explicit `--backend` finds them.
+/// Probes the machine (accelerators, mistral.rs, the hipfire daemon) and recommends an
+/// engine. The engines found are recorded either way, so that an explicit `--backend` finds
+/// them.
 pub fn detect_hardware_and_backends(user: &BackendConfig) -> BackendReport {
     let gpus = gpu_names();
     let vendor = forced_vendor().unwrap_or_else(|| vendor(gpus.iter().map(String::as_str)));
@@ -322,116 +578,313 @@ pub fn detect_hardware_and_backends(user: &BackendConfig) -> BackendReport {
 mod tests {
     use super::*;
 
+    const EVERY: [Vendor; 8] = [
+        Vendor::Nvidia,
+        Vendor::Amd,
+        Vendor::Apple,
+        Vendor::Gaudi,
+        Vendor::Tpu,
+        Vendor::Trainium,
+        Vendor::Intel,
+        Vendor::Cpu,
+    ];
+
     #[test]
-    fn the_vendor_comes_from_the_gpu_names() {
-        assert_eq!(vendor(["AMD Radeon RX 7600 XT"]), Vendor::Amd);
-        assert_eq!(
-            vendor(["Intel(R) UHD Graphics", "NVIDIA GeForce RTX 4070"]),
-            Vendor::Nvidia
-        );
-        assert_eq!(vendor(["Apple Silicon (unified memory)"]), Vendor::Apple);
-        assert_eq!(vendor(["Intel(R) UHD Graphics"]), Vendor::Intel);
-        assert_eq!(
-            vendor(["Intel(R) Iris(R) Xe Graphics", "AMD Radeon RX 7600 XT"]),
-            Vendor::Amd,
-            "the iGPU does not decide"
-        );
-        assert_eq!(vendor(["Microsoft Basic Display Adapter"]), Vendor::Cpu);
+    fn workstation_and_datacenter_names_find_their_family() {
+        for (name, family_of) in [
+            ("NVIDIA GeForce RTX 4090", Vendor::Nvidia),
+            (
+                "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+                Vendor::Nvidia,
+            ),
+            ("NVIDIA L40S", Vendor::Nvidia),
+            ("NVIDIA H100 80GB HBM3", Vendor::Nvidia),
+            ("NVIDIA H200", Vendor::Nvidia),
+            ("NVIDIA B200", Vendor::Nvidia),
+            ("NVIDIA GB200", Vendor::Nvidia),
+            ("NVIDIA B300 SXM6 AC", Vendor::Nvidia),
+            ("NVIDIA GPU (x8)", Vendor::Nvidia),
+            ("AMD Radeon RX 7600 XT", Vendor::Amd),
+            ("AMD Instinct MI250X", Vendor::Amd),
+            ("AMD Instinct MI300X", Vendor::Amd),
+            ("MI325X", Vendor::Amd),
+            ("AMD Instinct MI355X", Vendor::Amd),
+            ("Apple Silicon (unified memory)", Vendor::Apple),
+            ("Apple M1", Vendor::Apple),
+            ("Apple M4 Max", Vendor::Apple),
+            ("Intel Gaudi 3", Vendor::Gaudi),
+            ("HL-225 Gaudi 2 (Habana)", Vendor::Gaudi),
+            ("Google Cloud TPU v5p-8", Vendor::Tpu),
+            ("Google Cloud TPU v6e-8 (x8)", Vendor::Tpu),
+            ("TPU v7 Ironwood", Vendor::Tpu),
+            ("Trillium", Vendor::Tpu),
+            ("AWS Trainium2 on trn2.48xlarge (x16)", Vendor::Trainium),
+            ("AWS Trainium3 on trn3.48xlarge", Vendor::Trainium),
+            ("AWS Inferentia2 on inf2.xlarge", Vendor::Trainium),
+            ("AWS Neuron device", Vendor::Trainium),
+            ("Intel(R) Arc(TM) A770 Graphics", Vendor::Intel),
+            ("Intel(R) Data Center GPU Max 1550", Vendor::Intel),
+            ("Intel(R) Iris(R) Xe Graphics", Vendor::Intel),
+        ] {
+            assert_eq!(family(name), Some(family_of), "{name}");
+            assert_eq!(vendor([name]), family_of, "{name}");
+        }
+        for name in [
+            "Microsoft Basic Display Adapter",
+            "Throughput output adapter",
+            "",
+        ] {
+            assert_eq!(family(name), None, "{name}");
+        }
         assert_eq!(vendor([]), Vendor::Cpu);
     }
 
     #[test]
-    fn linux_cards_are_named_by_their_pci_vendor() {
-        let root = tempfile::tempdir().unwrap();
-        for (card, vendor) in [
-            ("card0", "0x8086\n"),
-            ("card1", "0x10de\n"),
-            ("card2", "0x1002\n"),
-            ("card0-DP-1", "0x8086\n"),
+    fn the_accelerator_outranks_an_integrated_intel_gpu() {
+        let igpu = "Intel(R) UHD Graphics";
+        for (other, family_of) in [
+            ("NVIDIA GeForce RTX 4070", Vendor::Nvidia),
+            ("AMD Radeon RX 7600 XT", Vendor::Amd),
+            ("Intel Gaudi 3", Vendor::Gaudi),
+            ("Google Cloud TPU v5p-8", Vendor::Tpu),
+            ("AWS Trainium2 on trn2.48xlarge", Vendor::Trainium),
         ] {
-            let device = root.path().join(card).join("device");
-            std::fs::create_dir_all(&device).unwrap();
-            std::fs::write(device.join("vendor"), vendor).unwrap();
+            assert_eq!(vendor([igpu, other]), family_of, "{other}");
         }
-        // AMD comes from the hardware probe, connectors are not cards.
+        assert_eq!(vendor([igpu]), Vendor::Intel);
         assert_eq!(
-            drm_cards(root.path()),
-            ["Intel GPU (card0)", "NVIDIA GPU (card1)"]
+            vendor(["AMD Instinct MI300X", "NVIDIA H100 80GB HBM3"]),
+            Vendor::Nvidia
         );
-        assert_eq!(vendor(["Intel GPU (card0)"]), Vendor::Intel);
-        assert!(drm_cards(&root.path().join("absent")).is_empty());
+    }
+
+    /// A fake `/sys/bus/pci/devices` and `/dev`.
+    fn linux(pci: &[(&str, &str, &str)], dev: &[&str]) -> (tempfile::TempDir, LinuxSources) {
+        let root = tempfile::tempdir().unwrap();
+        for (address, vendor, class) in pci {
+            // Windows refuses `:` in a file name; the address itself is never read.
+            let device = root.path().join("pci").join(address.replace(':', "_"));
+            std::fs::create_dir_all(&device).unwrap();
+            std::fs::write(device.join("vendor"), format!("{vendor}\n")).unwrap();
+            std::fs::write(device.join("class"), format!("{class}\n")).unwrap();
+        }
+        let dev_dir = root.path().join("dev");
+        std::fs::create_dir_all(&dev_dir).unwrap();
+        for node in dev {
+            match node.strip_suffix('/') {
+                Some(folder) => std::fs::create_dir_all(dev_dir.join(folder)).unwrap(),
+                None => std::fs::write(dev_dir.join(node), b"").unwrap(),
+            }
+        }
+        let sources = LinuxSources {
+            pci: root.path().join("pci"),
+            dev: dev_dir,
+            tpu_type: None,
+            tpu_name: None,
+            instance: None,
+        };
+        (root, sources)
     }
 
     #[test]
-    fn auto_is_the_gpu_engine_and_the_cpu_only_without_a_gpu() {
-        assert_eq!(gpu_engine(Vendor::Amd), Backend::Hipfire);
-        assert_eq!(gpu_engine(Vendor::Nvidia), Backend::MistralRs);
-        assert_eq!(gpu_engine(Vendor::Apple), Backend::MistralRs);
-        assert_eq!(gpu_engine(Vendor::Intel), Backend::Native);
-        assert_eq!(gpu_engine(Vendor::Cpu), Backend::Native);
+    fn linux_pci_functions_are_named_by_vendor_and_class() {
+        let (_root, sources) = linux(
+            &[
+                ("0000:00:02.0", "0x8086", "0x030000"),
+                ("0000:00:1f.0", "0x8086", "0x060100"),
+                ("0000:01:00.0", "0x10de", "0x030200"),
+                ("0000:02:00.0", "0x10de", "0x030200"),
+                ("0000:03:00.0", "0x1002", "0x030000"),
+                ("0000:04:00.0", "0x1ae0", "0x020000"),
+                ("0000:05:00.0", "0x1ae0", "0x120000"),
+                ("0000:06:00.0", "0x1d0f", "0x020000"),
+                ("0000:07:00.0", "0x1d0f", "0x010802"),
+                ("0000:08:00.0", "0x1d0f", "0x088000"),
+                ("0000:09:00.0", "0x1da3", "0x120000"),
+            ],
+            &[],
+        );
+        // AMD comes from the hardware probe; gVNIC, ENA, NVMe and bridges are no accelerator.
+        assert_eq!(
+            linux_accelerators(&sources),
+            [
+                "AWS Neuron device",
+                "Google Cloud TPU",
+                "Intel GPU",
+                "Intel Gaudi",
+                "NVIDIA GPU (x2)"
+            ]
+        );
+        let missing = LinuxSources {
+            pci: sources.pci.join("absent"),
+            dev: sources.dev.join("absent"),
+            ..sources
+        };
+        assert!(linux_accelerators(&missing).is_empty());
+    }
+
+    #[test]
+    fn cloud_accelerators_are_named_by_their_device_nodes_and_variables() {
+        // Cloud TPU v5p VM: four chips as /dev/accelN, the type in TPU_ACCELERATOR_TYPE.
+        let (_tpu, mut sources) = linux(&[], &["accel0", "accel1", "accel2", "accel3", "null"]);
+        sources.tpu_type = Some("v5p-8".into());
+        assert_eq!(
+            linux_accelerators(&sources),
+            ["Google Cloud TPU v5p-8 (x4)"]
+        );
+        sources.dev = sources.dev.join("absent");
+        sources.tpu_type = None;
+        sources.tpu_name = Some("my-tpu".into());
+        assert_eq!(linux_accelerators(&sources), ["Google Cloud TPU"]);
+        // trn2: the Neuron devices, named by the EC2 instance type.
+        let (_trn, mut sources) = linux(&[], &["neuron0", "neuron1"]);
+        sources.instance = Some("trn2.48xlarge".into());
+        assert_eq!(
+            linux_accelerators(&sources),
+            ["AWS Trainium2 on trn2.48xlarge (x2)"]
+        );
+        assert_eq!(
+            neuron_name(Some("inf2.xlarge")),
+            "AWS Inferentia2 on inf2.xlarge"
+        );
+        assert_eq!(
+            neuron_name(Some("trn3.48xlarge")),
+            "AWS Trainium3 on trn3.48xlarge"
+        );
+        assert_eq!(neuron_name(Some("m7i.large")), "AWS Neuron device");
+        // Gaudi by its hl nodes; the /dev/accel/ folder of an Intel NPU is not a TPU.
+        let (_hl, sources) = linux(&[], &["hl0", "hl_controlD0", "accel/"]);
+        assert_eq!(linux_accelerators(&sources), ["Intel Gaudi"]);
+        // A kind the PCI scan saw is not counted again from its nodes.
+        let (_both, sources) = linux(&[("0000:09:00.0", "0x1da3", "0x120000")], &["hl0"]);
+        assert_eq!(linux_accelerators(&sources), ["Intel Gaudi"]);
+    }
+
+    #[test]
+    fn auto_routes_every_family_or_fails_closed_with_its_way_out() {
+        use Backend::*;
+        for vendor in EVERY {
+            for ready in [true, false] {
+                let routed = auto_engine(vendor, ready);
+                match (vendor, ready) {
+                    (Vendor::Cpu, _) => assert_eq!(routed, Ok(Native)),
+                    (Vendor::Nvidia | Vendor::Apple, true) => assert_eq!(routed, Ok(MistralRs)),
+                    (Vendor::Amd, true) => assert_eq!(routed, Ok(Hipfire)),
+                    _ => assert_eq!(routed, Err(diagnostic(vendor)), "{vendor:?} {ready}"),
+                }
+            }
+        }
+        let says = |vendor: Vendor, words: &[&str]| {
+            let why = diagnostic(vendor);
+            for word in words {
+                assert!(why.contains(word), "{vendor:?} lacks {word}: {why}");
+            }
+            for removed in ["llama", "Vulkan"] {
+                assert!(!why.contains(removed), "{vendor:?}: {why}");
+            }
+        };
+        let remote = ["--backend openai", "--url"];
+        says(
+            Vendor::Nvidia,
+            &["CUDA", "vLLM", "SGLang", "TGI", "TensorRT-LLM"],
+        );
+        says(Vendor::Nvidia, &remote);
+        says(
+            Vendor::Amd,
+            &["hipfire", "vLLM ROCm", "SGLang ROCm", "Lemonade Server"],
+        );
+        says(Vendor::Amd, &remote);
+        says(Vendor::Apple, &["Metal", "mlx-lm.server", "vllm-mlx"]);
+        says(Vendor::Apple, &remote);
+        says(
+            Vendor::Tpu,
+            &["XLA", "vLLM TPU", "JetStream", "MaxText", "--backend cpu"],
+        );
+        says(Vendor::Tpu, &remote);
+        says(
+            Vendor::Trainium,
+            &[
+                "vLLM Neuron",
+                "NeuronX Distributed Inference",
+                "--backend cpu",
+            ],
+        );
+        says(Vendor::Trainium, &remote);
+        for intel in [Vendor::Intel, Vendor::Gaudi] {
+            says(
+                intel,
+                &[
+                    "OpenVINO Model Server",
+                    "IPEX-LLM",
+                    "vLLM Intel XPU",
+                    "vLLM Gaudi",
+                ],
+            );
+            says(intel, &["--backend cpu"]);
+            says(intel, &remote);
+        }
+        assert!(diagnostic(Vendor::Gaudi).starts_with("Intel Gaudi detected"));
+    }
+
+    #[test]
+    fn auto_resolves_on_this_machine() {
         // The tests run under WEIGHT_SURGEON_GPU=none (.cargo/config.toml).
         assert_eq!(machine_vendor(), Vendor::Cpu);
         use super::super::resolve_auto;
         let none = BackendConfig::default();
-        assert_eq!(resolve_auto(Backend::Auto, false, &none), Backend::Native);
+        assert_eq!(
+            resolve_auto(Backend::Auto, false, &none),
+            Ok(Backend::Native)
+        );
         assert_eq!(
             resolve_auto(Backend::Auto, true, &none),
-            Backend::MistralRs,
+            Ok(Backend::MistralRs),
             "a GGUF on the CPU: mistral.rs reads it"
         );
         assert_eq!(
             resolve_auto(Backend::Hipfire, true, &none),
-            Backend::Hipfire
+            Ok(Backend::Hipfire)
         );
-    }
-
-    #[test]
-    fn auto_is_the_rust_engine_ready_or_not() {
-        use Backend::*;
-        for (vendor, engine) in [
-            (Vendor::Amd, Hipfire),
-            (Vendor::Nvidia, MistralRs),
-            (Vendor::Apple, MistralRs),
-            (Vendor::Intel, Native),
-            (Vendor::Cpu, Native),
-        ] {
-            for ready in [true, false] {
-                assert_eq!(auto_engine(vendor, ready), engine, "{vendor:?} {ready}");
+        for vendor in EVERY {
+            if gpu_engine(vendor).is_none() {
+                assert!(!rust_ready(vendor, &none), "{vendor:?}");
             }
         }
     }
 
     #[test]
-    fn a_gpu_is_never_recommended_the_cpu() {
+    fn an_accelerator_is_never_recommended_the_cpu() {
         let bin = Path::new("mistralrs.exe");
         let pick = |vendor, mistral, up| recommend(vendor, mistral, up, Default::default());
         assert_eq!(
             pick(Vendor::Amd, None, true).0.backend,
             Some(Backend::Hipfire)
         );
-        // A daemon that is not up yet: still hipfire, the reason says what is missing.
-        let (waiting, why) = pick(Vendor::Amd, Some(bin), false);
-        assert_eq!(waiting.backend, Some(Backend::Hipfire));
-        assert!(why.contains("surgeon doctor"), "{why}");
         assert_eq!(
             pick(Vendor::Nvidia, Some(bin), true).0.backend,
             Some(Backend::MistralRs),
             "hipfire is for AMD GPUs only"
         );
-        for vendor in [Vendor::Nvidia, Vendor::Apple, Vendor::Amd] {
-            let (config, _) = pick(vendor, None, false);
-            assert_ne!(config.backend, Some(Backend::Native), "{vendor:?}");
+        // Not ready, or no engine here: auto, which fails each run with the way out.
+        for vendor in EVERY.into_iter().filter(|v| *v != Vendor::Cpu) {
+            let embedded = crate::backend::mistralrs::EMBEDDED_GPU;
+            if embedded && matches!(vendor, Vendor::Nvidia | Vendor::Apple) {
+                continue;
+            }
+            let (config, why) = pick(vendor, None, false);
+            assert_eq!(config.backend, Some(Backend::Auto), "{vendor:?}");
             assert_eq!(config.batch_size, Some(1));
+            assert_eq!(why, diagnostic(vendor));
         }
         let cpu = |mistral| pick(Vendor::Cpu, mistral, false).0.backend;
         assert_eq!(cpu(Some(bin)), Some(Backend::MistralRs));
         if !crate::backend::mistralrs::EMBEDDED {
-            assert_eq!(cpu(None), Some(Backend::Native), "no GPU: the CPU");
+            assert_eq!(cpu(None), Some(Backend::Native), "no accelerator: the CPU");
         }
     }
 
     #[test]
-    fn mistralrs_found_is_recorded_and_recommended_off_amd() {
+    fn mistralrs_found_is_recorded_and_recommended_without_an_accelerator() {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("mistralrs-server");
         std::fs::write(&bin, b"").unwrap();
@@ -441,10 +894,9 @@ mod tests {
         };
         let report = detect_hardware_and_backends(&user);
         assert_eq!(report.recommended.mistralrs_bin, Some(bin));
-        let backend = report.recommended.backend.unwrap();
-        match report.hipfire.up && report.vendor == Vendor::Amd {
-            true => assert_eq!(backend, Backend::Hipfire),
-            false => assert_eq!(backend, Backend::MistralRs),
-        }
+        // WEIGHT_SURGEON_GPU=none: no accelerator, mistral.rs found.
+        assert_eq!(report.vendor, Vendor::Cpu);
+        assert_eq!(report.target, Some(Backend::Native));
+        assert_eq!(report.recommended.backend, Some(Backend::MistralRs));
     }
 }
