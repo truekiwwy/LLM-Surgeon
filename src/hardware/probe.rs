@@ -32,6 +32,10 @@ pub trait HardwareProbe {
     fn warnings(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Free bytes on the volume of `dir`, for the writers that check before they write.
+    fn available_space(&self, dir: &std::path::Path) -> std::io::Result<u64> {
+        crate::kernel::available_space(dir)
+    }
 }
 
 /// Real probe. Discrete GPUs are detected once at construction (NVML init is not

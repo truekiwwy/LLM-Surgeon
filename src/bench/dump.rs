@@ -12,6 +12,9 @@
 //! margin of `max_tokens × vocab × 4 × 2` (the f32 logits of the longest prompt and their
 //! encoded copy). The spec's `positions × vocab × 4` over all prompts would refuse dumps
 //! that fit, since rows never accumulate in memory.
+//!
+//! Disk check: the file's exact size plus [`DISK_MARGIN`] must be free on the output's volume,
+//! checked once the prompts are tokenized, before any weight is read or byte written.
 
 use std::collections::BTreeMap;
 use std::io::{BufWriter, Write};
@@ -65,6 +68,45 @@ pub struct DumpRequest {
     pub max_tokens: usize,
     pub max_total_positions: usize,
     pub overwrite: bool,
+}
+
+/// Kept free beyond the logits and offsets (the header fits in it), as `apply` does for a GGUF.
+pub const DISK_MARGIN: u64 = 256 << 20;
+
+/// Refuses a dump of `bytes` the volume of `out` cannot hold. A volume whose free space is
+/// unknown goes on with a warning: the write itself still fails cleanly.
+fn check_disk(
+    out: &Path,
+    bytes: u64,
+    probe: &dyn HardwareProbe,
+    warnings: &mut Vec<String>,
+) -> Result<()> {
+    let dir = match out.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    let need = bytes.saturating_add(DISK_MARGIN);
+    let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+    match probe.available_space(dir) {
+        Ok(available) if available < need => Err(BenchError::InsufficientResources(tr!(
+            "disk space for {}: {need} bytes required ({bytes} for the dump + {DISK_MARGIN}              margin, {:.2} GiB), {available} bytes available on {} ({:.2} GiB). Free {} bytes,              or move the job directory to a larger volume",
+            "espace disque pour {} : {need} octets requis ({bytes} pour le dump + {DISK_MARGIN}              de marge, {:.2} GiB), {available} octets disponibles sur {} ({:.2} GiB). Libérez              {} octets, ou déplacez le dossier du job sur un volume plus grand",
+            out.display(),
+            gib(need),
+            dir.display(),
+            gib(available),
+            need - available
+        ))),
+        Ok(_) => Ok(()),
+        Err(e) => {
+            warnings.push(tr!(
+                "free space of {} unknown ({e}): dump written without the disk check",
+                "espace libre de {} inconnu ({e}) : dump écrit sans contrôle du disque",
+                dir.display()
+            ));
+            Ok(())
+        }
+    }
 }
 
 /// Removes the temporary file unless committed.
@@ -165,7 +207,7 @@ pub fn run(
 }
 
 /// validate -> config -> tensor index -> RAM (code 1 before any weight is read) ->
-/// tokenize -> position cap -> weights -> forward per prompt, streamed -> rename.
+/// tokenize -> position cap -> disk -> weights -> forward per prompt, streamed -> rename.
 pub fn run_with(
     req: &DumpRequest,
     source: &dyn TensorSource,
@@ -228,6 +270,13 @@ pub fn run_with(
             cfg.vocab_size
         )));
     }
+    let offsets_bytes = 8 * (ids.len() + 1);
+    check_disk(
+        &req.out,
+        (n_positions * cfg.vocab_size * size + offsets_bytes) as u64,
+        probe,
+        &mut warnings,
+    )?;
     if truncated > 0 {
         warnings.push(tr!(
             "{truncated} prompt(s) truncated to {} tokens",

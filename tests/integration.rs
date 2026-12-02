@@ -4230,6 +4230,67 @@ fn temp_files(dir: &Path) -> Vec<String> {
         .collect()
 }
 
+/// RAM to spare, but 1 MiB free on every volume.
+struct FullDisk;
+
+impl HardwareProbe for FullDisk {
+    fn system_ram(&self) -> weight_surgeon::hardware::Result<MemoryInfo> {
+        FakeProbe {
+            available: 64 << 30,
+        }
+        .system_ram()
+    }
+    fn gpus(&self) -> weight_surgeon::hardware::Result<Vec<GpuInfo>> {
+        Ok(vec![])
+    }
+    fn available_space(&self, _dir: &Path) -> std::io::Result<u64> {
+        Ok(1 << 20)
+    }
+}
+
+#[test]
+fn a_dump_the_volume_cannot_hold_is_refused_before_any_byte_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = write_fake_qwen2_dir(dir.path(), "F32", true);
+    let (prompts, _) = write_prompt_files(dir.path());
+    let deps = AppDeps {
+        probe: Box::new(FullDisk),
+        ..deps()
+    };
+    let says_why = |message: &str| {
+        assert!(message.contains("bytes required"), "{message}");
+        assert!(message.contains("1048576 bytes available"), "{message}");
+    };
+
+    // `bench dump`.
+    let out = dir.path().join("a.safetensors");
+    let (code, v) = run_json(&deps, &dump_args(&model, &prompts, &out));
+    assert_ne!(code, 0, "{v}");
+    says_why(v["error"]["message"].as_str().unwrap());
+    assert!(!out.exists());
+    assert!(temp_files(dir.path()).is_empty(), "no partial file");
+
+    // The kl dump of a pipeline run, through the same probe.
+    let dumps = dir.path().join("work").join("dumps");
+    std::fs::create_dir_all(&dumps).unwrap();
+    let out = dumps.join("base.safetensors");
+    let err = weight_surgeon::pipeline::measure::dump(
+        &prompts,
+        Some(16),
+        &model,
+        &out,
+        &deps,
+        &AtomicBool::new(false),
+        &mut |_, _| {},
+    )
+    .unwrap_err();
+    says_why(&err.to_string());
+    assert!(
+        std::fs::read_dir(&dumps).unwrap().next().is_none(),
+        "no partial file"
+    );
+}
+
 #[test]
 fn bench_dump_writes_a_complete_file_and_the_same_model_compares_to_zero() {
     let dir = tempfile::tempdir().unwrap();
