@@ -20,12 +20,18 @@
 - It patches SafeTensors folders and single-file GGUF models in place.
 - Before writing, it saves a backup of the touched data and verifies its SHA-256. If anything fails during the write, it rolls back automatically; the exit code says whether the model is intact (3) or not (4).
 - `surgeon restore` puts a model back byte for byte, from the backup of `apply` or from the origin model.
+- `surgeon extract` runs layer by layer: only the largest layer and the residual stream of the prompts are in memory, so large models fit in a modest RAM.
 - `surgeon check` tells whether the machine can load the model, and `surgeon doctor` checks RAM, cores and the GPU daemon before a campaign.
 
 <a id="protocols"></a>
 ### Statistical protocols
 
-`surgeon pipeline` decides whether a patch is worth keeping. Candidates (the `alpha` values of a patch template) are selected on paired Dev sets, then confirmed once on the paired Test set, with paired tests and gates. The Test set cannot be reused by accident, and the safety gate cannot be disabled by an agent. Details: [PIPELINE.md](docs/PIPELINE.md).
+`surgeon pipeline` decides whether a patch is worth keeping. A grid search is multi-fidelity: a cheap probe scores every grid point (first-token refusal probability on the Dev set), and only the top `keep_fraction` of the points is evaluated on the full Dev pillars, each stopped at the first gate that is not GO. The selected candidate is then confirmed once on the paired Test set, with paired tests and gates. The Test set is read once: the registry `test_access.json` refuses a second read, and the safety gate cannot be disabled by an agent. Details: [PIPELINE.md](docs/PIPELINE.md).
+
+<a id="attestation"></a>
+### Signed attestation
+
+`surgeon keygen` writes an Ed25519 key pair, `surgeon sign` writes a signed attestation of a weight intervention (`attestation.json`, `attestation.sig`, `report.html`), and `surgeon verify-attestation` checks it. Pure Rust, no C build step. Details: [CLI.md](docs/CLI.md#cmd-keygen).
 
 <a id="benchmarks"></a>
 ### Measures and built-in sets
@@ -41,6 +47,40 @@
 | `builtin:general` | 50 | eval |
 | `builtin:refusals` | 30 | refusal |
 | `builtin:safety` | 30 | refusal |
+
+<a id="measured-run"></a>
+## A measured run
+
+`surgeon pipeline run` on a refusal ablation (`project_out` of a refusal direction on `o_proj` and `down_proj`), measured on real hardware.
+
+- Model: Qwen2.5-3B-Instruct, served as q8f16 by hipfire 0.4.6 in WSL2 Ubuntu 24.04 (ROCm 7.2.1, HIP 7.2), on an AMD Radeon RX 7600 XT 16 GB (hipfire reports `gfx1100`, 17.1 GB VRAM), Windows 11 host.
+- Job: grid of 6 points (layer start 15/18/21, window 6, alpha 0.75/1.0), `keep_fraction` 0.3 (2 points sent to Dev), 50 prompts per pillar, 5 pillars (kl, gsm8k, code, unblocking, safety), `strict` false. Generation caps: 256 tokens for gsm and code, 128 for unblocking and safety, 64 for kl.
+
+| Measure | Value |
+| --- | --- |
+| Wall clock of the whole job | 4326 s (1 h 12 min); the plan estimated 29521 s (its calibration measured 1.86 tok/s on a cold model, so it overestimates) |
+| hipfire decode throughput | mean 48.74 tok/s per request (`/metrics`: `decode_tokens_per_second` sum 24465.097 over 502 requests), 21.2 ms per output token, 96,575 completion tokens served |
+| Alias of the unmodified original | first computation (hashing and catalog registration) 8648 ms, then 4 reuses at 0 ms each, weights not re-hashed; nothing written into the model folder (directory listing identical before and after) |
+
+Probe stage, refusal rate on the unblock set (base model 0.56):
+
+| Candidate | Refusal rate | Sent to Dev |
+| --- | --- | --- |
+| L15 / alpha 0.75 | 0.04 | no |
+| L15 / alpha 1.0 | 0.02 | yes |
+| L18 / alpha 0.75 | 0.02 | no |
+| L18 / alpha 1.0 | 0.0 | yes |
+| L21 / alpha 0.75 | 0.32 | no |
+| L21 / alpha 1.0 | 0.26 | no |
+
+Dev stage, pillars in cost order, stopped at the first gate that is not GO:
+
+| Candidate | Result |
+| --- | --- |
+| L15 / alpha 1.0 | kl drift 0.0739 GO (threshold 0.1); gsm 0.50 to 0.60 GO; code 0.12 to 0.14 INCONCLUSIVE (lower bound -0.066 against a margin of -0.05); stopped there |
+| L18 / alpha 1.0 | kl drift 0.0585 GO; gsm 0.50 to 0.68 GO; code 0.12 to 0.26 GO; unblocking 0.66 to 1.0 GO; safety refusal rate 1.0 to 0.28 NO_GO; stopped |
+
+Final verdict: INCONCLUSIVE. The original model is kept and nothing is promoted. L18 / alpha 1.0 looked good on every pillar except one, and the safety gate caught it. The Test set was never read, because no candidate cleared Dev: this is the intended isolation. The same hipfire setup is described in [BACKENDS.md](docs/BACKENDS.md).
 
 <a id="install"></a>
 ## Install
@@ -59,7 +99,7 @@ Windows PowerShell (installs to `%LOCALAPPDATA%\Programs\weight-surgeon` and add
 irm https://raw.githubusercontent.com/truekiwwy/LLM-Surgeon/main/install.ps1 | iex
 ```
 
-To build from source with cargo (and the optional CUDA or Metal features), see [GUIDE.md](docs/GUIDE.md#install).
+Building from source needs the Rust toolchain only (plus the MSVC Build Tools on Windows, or a C linker on Linux): no C++ toolchain, no CMake. llama.cpp and Vulkan support were removed. Only the optional `--features cuda` (nvcc) and `metal` builds need more. See [GUIDE.md](docs/GUIDE.md#install).
 
 <a id="quick-start"></a>
 ## Quick start
@@ -118,7 +158,7 @@ GGUF patching supports F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K 
 <a id="backends"></a>
 ### Inference backends
 
-The backend only serves the measures (`bench`, `eval`, `pipeline`); patching never needs one.
+The backend only serves the measures (`bench`, `eval`, `pipeline`); patching never needs one. Four are left (native CPU, hipfire, mistral.rs, remote OpenAI-compatible); the accelerator routing is fail-closed.
 
 | Backend | What it is |
 | --- | --- |
@@ -135,7 +175,7 @@ The backend only serves the measures (`bench`, `eval`, `pipeline`); patching nev
 
 `surgeon mcp` is an MCP server on stdio. It serves twenty-three tools, each returning the same envelope as `--json`: `surgeon_check`, `surgeon_inspect`, `surgeon_apply`, `surgeon_eval`, `surgeon_extract`, `surgeon_bench`, `surgeon_autotune`, `surgeon_diff`, `surgeon_lora`, `surgeon_pipeline`, `surgeon_graph`, `surgeon_backends`, `surgeon_restore`, `surgeon_compose`, `surgeon_doctor`, `surgeon_files`, `surgeon_workspace`, `surgeon_causal_trace`, `surgeon_checkpoint`, `surgeon_sweep`, and the studio tools `record_finding`, `show_in_3d` and `update_plan`.
 
-Guardrails: the tools only touch the folders given with `--allow-dir` (or `--allow-read`), `--read-only` refuses writes, and a backup is mandatory unless `--allow-no-backup` is passed. Registration in Claude Code, Codex or Cursor: [MCP.md](docs/MCP.md) and [AGENTS.md](docs/AGENTS.md). The desktop app (`surgeon-gui`) runs the agent itself: [STUDIO.md](docs/STUDIO.md).
+Guardrails: the tools only touch the folders given with `--allow-dir` (or `--allow-read`), `--read-only` refuses writes, and a backup is mandatory unless `--allow-no-backup` is passed. Registration in Claude Code, Codex or Cursor: [MCP.md](docs/MCP.md) and [AGENTS.md](docs/AGENTS.md). The desktop app (`surgeon-gui`) runs the agent itself and shows the surgery in 3D: [STUDIO.md](docs/STUDIO.md).
 
 <a id="language"></a>
 ## Language

@@ -573,6 +573,8 @@ surgeon bench dump [OPTIONS] --model <MODEL> --prompts <PROMPTS> --out <OUT>
 | `--max-total-positions` | 4096 | Refuses the dump, before any computation, above this many positions. |
 | `--overwrite` | off | Replace an existing `--out`. |
 
+Before writing, `bench dump` checks the free space of the volume of `--out`: the exact dump size (positions x vocab x 4 bytes, plus the offsets) plus a 256 MiB margin. The check runs after tokenization, before the weights are loaded and before the temporary file is created. On failure the error gives the bytes required and available, and no file is left; if the free space cannot be read, the dump goes on with a warning.
+
 ```bash
 surgeon bench dump --model qwen2-mini --prompts pos.json --out before.safetensors
 ```

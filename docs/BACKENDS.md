@@ -334,7 +334,8 @@ SafeTensors folder measured on hipfire, the original included, is served under t
 `ws-<folder>-<sha8>` of its weights; surgeon requantizes it first if hipfire's catalog does not
 have it. A paired bench (`--model` patched copy against `--baseline-model` original) therefore
 asks hipfire for two names, each of which stands for the weights on disk. The
-`.hipfire-alias.json` file is written only in working copies, never in the original's folder.
+`.hipfire-alias.json` file is written only in working copies, never in the original's folder; the
+alias of an original is kept in the user cache instead (see below).
 Nothing happens after `apply`: only a hipfire bench or pipeline triggers the requantization.
 
 1. SHA-256 of the folder's `*.safetensors` (names and digests, in name order; the backups of
@@ -347,7 +348,18 @@ Nothing happens after `apply`: only a hipfire bench or pipeline triggers the req
 3. The weights are rehashed (modified during quantization: error), then `.hipfire-alias.json` is
    written in the working copy (not in the original): `{"alias", "weights_sha256", "created_at"}`.
 
-At each measurement, the hash is recomputed: if equal to `weights_sha256`, the requests carry
+For an original model folder, the alias record is not recomputed at each measurement. It is kept
+in the user cache, `%LOCALAPPDATA%\weight-surgeon\cache\hipfire_aliases\` on Windows and
+`$XDG_CACHE_HOME/weight-surgeon/hipfire_aliases` elsewhere (no cache under
+`WEIGHT_SURGEON_NO_USER_CONFIG=1`). The key is the absolute path of the folder, the quantization
+format (`q8f16`), the surgeon version, and the name, size and modification time of each
+`*.safetensors`. A hit skips the hashing and the daemon probe; the catalog check (`models.toml`)
+still runs. Known limit: a shard rewritten in place with the same size and modification time keeps
+its old alias. stderr says which case happened: `alias <a> from the cache in N ms, weights not
+hashed`, or `alias <a> cached after N ms of hashing and registration`.
+
+For a working copy nothing changes: `.hipfire-alias.json` stays in the copy and, at each
+measurement, the hash is recomputed: if equal to `weights_sha256`, the requests carry
 `model = <alias>`; if different (a shard rewritten afterwards), the copy is refused, or
 requantized under a new alias in `auto` mode. On Windows, the script runs in WSL
 (`wsl.exe -d Ubuntu-24.04 -e bash -lc`, path translated by `wslpath`) as the distribution's

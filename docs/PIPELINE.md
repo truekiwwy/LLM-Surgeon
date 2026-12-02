@@ -304,6 +304,13 @@ Every file is written whole, through a temporary file then a rename.
   worker at its next check. It then deletes the working copy. The `max_wall_time_secs`
   budget accumulates across resumes.
 
+- **Disk check of the dumps.** Before a kl or logits dump is written, the free space of the output volume is checked: the exact
+  size of the dump (positions x vocab x 4 bytes, plus the offsets) plus a 256 MiB margin. The check
+  runs after tokenization, before the weights are loaded and before the temporary file is created.
+  On failure the error gives the bytes required and available, and no file is left. If the free
+  space cannot be read, the dump goes on with a warning. It applies to the drift pillars of
+  `pipeline run` as to `bench dump`.
+
 ## 5. Test Set discipline
 
 - `test_access.json` is append-only. An entry contains the job, its folder, the SHA-256 of
