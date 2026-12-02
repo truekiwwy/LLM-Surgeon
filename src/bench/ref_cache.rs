@@ -47,23 +47,30 @@ impl Lookup {
     }
 }
 
+fn env(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name).filter(|v| !v.is_empty())
+}
+
 /// The cache directory a run uses when nothing says otherwise; `None` when there is none.
 pub fn default_dir() -> Option<PathBuf> {
-    let env = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
-    if let Some(dir) = env(CACHE_DIR_ENV) {
-        return Some(PathBuf::from(dir));
-    }
+    env(CACHE_DIR_ENV)
+        .map(PathBuf::from)
+        .or_else(|| user_cache_dir().map(|b| b.join("ref_bench")))
+}
+
+/// surgeon's folder in the user cache (`%LOCALAPPDATA%\weight-surgeon\cache`,
+/// `$XDG_CACHE_HOME/weight-surgeon`), `None` under `WEIGHT_SURGEON_NO_USER_CONFIG=1`.
+pub fn user_cache_dir() -> Option<PathBuf> {
     if env(crate::backend::config::NO_USER_CONFIG_ENV).is_some_and(|v| v != "0") {
         return None;
     }
-    let base = match cfg!(windows) {
+    match cfg!(windows) {
         true => env("LOCALAPPDATA").map(|d| PathBuf::from(d).join("weight-surgeon").join("cache")),
         false => env("XDG_CACHE_HOME")
             .map(PathBuf::from)
             .or_else(|| env("HOME").map(|h| PathBuf::from(h).join(".cache")))
             .map(|d| d.join("weight-surgeon")),
-    };
-    base.map(|b| b.join("ref_bench"))
+    }
 }
 
 /// SHA-256 of a model: of a file (GGUF), or of the regular files at the top of a folder,

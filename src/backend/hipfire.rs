@@ -29,7 +29,8 @@
 //! so a patched copy and its original are two names for two sets of weights.
 //!
 //! ```text
-//! auto, SafeTensors folder         -> ws-<folder>-<sha8> (alias file of a copy, else requantize)
+//! auto, SafeTensors folder         -> ws-<folder>-<sha8> (alias file of a copy, user cache
+//!                                     entry of an original, else requantize)
 //! off, original                    -> its own name
 //! off, copy with a valid alias     -> ws-<copy>-<sha8>
 //! off, copy without                -> --allow-stale-hipfire: its own name, with a warning
@@ -45,6 +46,7 @@ use serde::{Deserialize, Serialize};
 
 use super::config::{BackendConfig, Requantize};
 use super::detect::HipfireDetection;
+use crate::bench::ref_cache::RefCache;
 use crate::eval::server::{serves, Dialect};
 use crate::eval::{find_binary, EvalError};
 
@@ -255,14 +257,21 @@ pub fn validate_hipfire_target(
 /// is served under the alias of its own content ([`alias_for`] its [`weights_sha256`]), [`requantize`]d first
 /// when needed: the patched copy and the baseline of a paired bench are two names for two
 /// sets of weights, never a name the daemon could map to other ones. A valid [`ALIAS_FILE`]
-/// spares the hashing, not the catalog check: the alias may have left `models.toml` since.
-/// Otherwise [`validate_hipfire_target`].
+/// (a copy) or [`alias_cache`] entry (an original) spares the hashing, not the catalog
+/// check: the alias may have left `models.toml` since. Otherwise [`validate_hipfire_target`].
 pub fn prepare_target(
     model: &Path,
     config: &BackendConfig,
     allow_stale: bool,
 ) -> Result<HipfireGuardDecision, String> {
-    prepare_with(model, config, allow_stale, &run_script)
+    let cache = alias_cache();
+    prepare_with(model, config, allow_stale, &run_script, cache.as_ref())
+}
+
+/// Where the aliases of originals are kept: `hipfire_aliases` in the user cache, none under
+/// the test harness (`WEIGHT_SURGEON_NO_USER_CONFIG`).
+fn alias_cache() -> Option<RefCache> {
+    crate::bench::ref_cache::user_cache_dir().map(|d| RefCache::new(d.join("hipfire_aliases")))
 }
 
 fn prepare_with(
@@ -270,12 +279,34 @@ fn prepare_with(
     config: &BackendConfig,
     allow_stale: bool,
     run: Runner,
+    cache: Option<&RefCache>,
 ) -> Result<HipfireGuardDecision, String> {
     let copy = is_working_copy(model);
     if config.hipfire_requantize != Some(Requantize::Off) {
         if let Ok(dir) = weights_dir(model) {
-            let record = match registered_alias(model) {
+            // An original is never written to: its record lives in the user cache.
+            let cached = match (copy, cache) {
+                (false, Some(cache)) => Some((cache, alias_cache_key(&dir)?)),
+                _ => None,
+            };
+            let started = std::time::Instant::now();
+            let known = match &cached {
+                Some((cache, key)) => cache
+                    .get::<AliasRecord>(key, &mut Vec::new())
+                    .ok_or_else(|| tr!("no cached hipfire alias", "aucun alias hipfire en cache")),
+                None => registered_alias(model),
+            };
+            let record = match known {
                 Ok(record) => {
+                    if cached.is_some() {
+                        log(&tr!(
+                            "{}: alias {} from the cache in {} ms, weights not hashed",
+                            "{} : alias {} lu dans le cache en {} ms, poids non hachés",
+                            dir.display(),
+                            record.alias,
+                            started.elapsed().as_millis()
+                        ));
+                    }
                     register(&dir, &record.alias, config, run)?;
                     record
                 }
@@ -287,8 +318,20 @@ fn prepare_with(
                         "{} : {why} ; requantification",
                         model.display()
                     ));
-                    // The original's folder is left as it is: no alias file written there.
-                    requantize(model, config, copy, run)?
+                    let record = requantize(model, config, copy, run)?;
+                    if let Some((cache, key)) = &cached {
+                        // A cache that cannot be written only costs the hashing next time.
+                        let ms = started.elapsed().as_millis() as u64;
+                        match cache.put(key, "hipfire_alias", &dir, ms, &record) {
+                            Ok(()) => log(&tr!(
+                                "alias {} cached after {ms} ms of hashing and registration",
+                                "alias {} mis en cache après {ms} ms de hachage et d'enregistrement",
+                                record.alias
+                            )),
+                            Err(e) => log(&e.to_string()),
+                        }
+                    }
+                    record
                 }
             };
             return Ok(HipfireGuardDecision {
@@ -375,6 +418,43 @@ fn weights_dir(model: &Path) -> Result<PathBuf, String> {
 /// SHA-256 of the `*.safetensors` files of `dir` (names and digests, in name order): the
 /// weights a requantization reads. The backups `apply` leaves beside them do not count.
 pub fn weights_sha256(dir: &Path) -> Result<String, String> {
+    let mut manifest = String::new();
+    for file in safetensors_files(dir)? {
+        let digest = crate::bench::sha256_file(&file).map_err(|e| e.to_string())?;
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        manifest.push_str(&format!("{name}\0{digest}\n"));
+    }
+    Ok(crate::bench::sha256_hex(manifest.as_bytes()))
+}
+
+/// The [`RefCache`] key of the alias of the original `dir`: its absolute path, the
+/// quantization format and the name, size and modification time of each shard, read in
+/// microseconds where [`weights_sha256`] reads gigabytes.
+// shortcut: size and mtime stand for the content, so a shard rewritten in place keeping both
+// keeps its old alias; hash the shards here if originals ever get edited in place.
+fn alias_cache_key(dir: &Path) -> Result<String, String> {
+    let mut manifest = String::new();
+    for file in safetensors_files(dir)? {
+        let meta =
+            std::fs::metadata(&file).map_err(|e| tr!("{}: {e}", "{} : {e}", file.display()))?;
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        manifest.push_str(&format!("{name}\0{}\0{mtime}\n", meta.len()));
+    }
+    let inputs = serde_json::json!({"dir": dir, "format": QUANT_FORMAT});
+    Ok(crate::bench::ref_cache::key(
+        "hipfire_alias",
+        &crate::bench::sha256_hex(manifest.as_bytes()),
+        inputs,
+    ))
+}
+
+/// The `*.safetensors` files of `dir`, in name order; an error when there is none.
+fn safetensors_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(|e| tr!("{}: {e}", "{} : {e}", dir.display()))?
         .flatten()
@@ -393,13 +473,7 @@ pub fn weights_sha256(dir: &Path) -> Result<String, String> {
         ));
     }
     files.sort();
-    let mut manifest = String::new();
-    for file in &files {
-        let digest = crate::bench::sha256_file(file).map_err(|e| e.to_string())?;
-        let name = file.file_name().unwrap_or_default().to_string_lossy();
-        manifest.push_str(&format!("{name}\0{digest}\n"));
-    }
-    Ok(crate::bench::sha256_hex(manifest.as_bytes()))
+    Ok(files)
 }
 
 /// The record of a working copy whose SafeTensors still hash to the digest it recorded, else
@@ -925,9 +999,13 @@ mod tests {
             model: &Path,
             config: &BackendConfig,
         ) -> Result<HipfireGuardDecision, String> {
-            prepare_with(model, config, false, &|alias, script| {
-                self.run(alias, script)
-            })
+            prepare_with(
+                model,
+                config,
+                false,
+                &|alias, script| self.run(alias, script),
+                None,
+            )
         }
     }
 
@@ -1057,8 +1135,99 @@ mod tests {
         // A failed registration stops the run, its message kept.
         let failing =
             |_: &str, _: &str| Err("hipfire quantize failed (exit code: 127)".to_string());
-        let err = prepare_with(&copy, &auto, false, &failing).unwrap_err();
+        let err = prepare_with(&copy, &auto, false, &failing, None).unwrap_err();
         assert!(err.contains("exit code: 127"), "{err}");
+    }
+
+    /// A daemon that answers 200 to anything: [`probe`] finds it.
+    fn fake_daemon() -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0u8; 1024]);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                // Drained until the client closes: unread request bytes would reset the
+                // connection before it reads the answer.
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                let _ = std::io::copy(&mut stream, &mut std::io::sink());
+            }
+        });
+        port
+    }
+
+    fn files_of(dir: &Path) -> Vec<(OsString, u64)> {
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| (e.file_name(), e.metadata().unwrap().len()))
+            .collect();
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn an_original_is_quantized_once_then_served_from_the_user_cache_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, copy, _) = studio(dir.path());
+        let cache_dir = dir.path().join("cache").join("hipfire_aliases");
+        let cache = RefCache::new(&cache_dir);
+        let entries = || crate::bench::ref_cache::scan(&cache_dir).entries;
+        let with_daemon = |port: u16| BackendConfig {
+            hipfire_url: Some(format!("http://127.0.0.1:{port}")),
+            ..Default::default()
+        };
+        let live = with_daemon(fake_daemon());
+        let catalog = Catalog::default();
+        let prepare = |model: &Path, config: &BackendConfig| {
+            prepare_with(
+                model,
+                config,
+                false,
+                &|alias, script| catalog.run(alias, script),
+                Some(&cache),
+            )
+            .map(|d| d.model)
+        };
+        let untouched = files_of(&source);
+
+        // Miss: hashed and quantized once, the record kept in the cache, not beside the weights.
+        let alias = prepare(&source, &live).unwrap();
+        assert_eq!(
+            alias,
+            alias_for("source", &weights_sha256(&source).unwrap())
+        );
+        assert_eq!(*catalog.quantized.borrow(), std::slice::from_ref(&alias));
+        assert_eq!(entries(), 1);
+        assert_eq!(
+            files_of(&source),
+            untouched,
+            "the original is never written to"
+        );
+
+        // Hit: no daemon probed (the port is closed), nothing quantized again.
+        let closed = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        assert_eq!(prepare(&source, &with_daemon(closed)), Ok(alias.clone()));
+        assert_eq!(catalog.quantized.borrow().len(), 1);
+        assert_eq!(files_of(&source), untouched);
+
+        // Another shard size: another key, so a miss and the alias of the new weights.
+        std::fs::write(source.join("model.safetensors"), b"other weights").unwrap();
+        let other = prepare(&source, &live).unwrap();
+        assert_ne!(other, alias);
+        assert_eq!((catalog.quantized.borrow().len(), entries()), (2, 2));
+
+        // A working copy keeps its alias file and stays out of the cache.
+        let copy_alias = prepare(&copy, &live).unwrap();
+        assert_eq!(registered_alias(&copy).map(|r| r.alias), Ok(copy_alias));
+        assert_eq!(entries(), 2);
     }
 
     /// A paired bench (`--model` a patched copy, `--baseline-model` its original) asks hipfire
