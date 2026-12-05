@@ -1812,6 +1812,24 @@
           "env": null,
           "global": false,
           "hidden": false,
+          "id": "mistralrs_isq",
+          "long": "mistralrs-isq",
+          "num_args": "1",
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "value_names": [
+            "MISTRALRS_ISQ"
+          ]
+        },
+        {
+          "action": "Set",
+          "aliases": null,
+          "default_values": [],
+          "env": null,
+          "global": false,
+          "hidden": false,
           "id": "hipfire_bin",
           "long": "hipfire-bin",
           "num_args": "1",
@@ -4363,6 +4381,24 @@
               "env": null,
               "global": false,
               "hidden": false,
+              "id": "mistralrs_isq",
+              "long": "mistralrs-isq",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "MISTRALRS_ISQ"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
               "id": "hipfire_bin",
               "long": "hipfire-bin",
               "num_args": "1",
@@ -5604,6 +5640,24 @@
               "env": null,
               "global": false,
               "hidden": false,
+              "id": "mistralrs_isq",
+              "long": "mistralrs-isq",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "MISTRALRS_ISQ"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
               "id": "hipfire_bin",
               "long": "hipfire-bin",
               "num_args": "1",
@@ -6536,6 +6590,24 @@
               "short": null,
               "value_names": [
                 "MISTRALRS_BIN"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "mistralrs_isq",
+              "long": "mistralrs-isq",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "MISTRALRS_ISQ"
               ]
             },
             {
@@ -9566,6 +9638,24 @@
               "env": null,
               "global": false,
               "hidden": false,
+              "id": "mistralrs_isq",
+              "long": "mistralrs-isq",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "MISTRALRS_ISQ"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
               "id": "hipfire_bin",
               "long": "hipfire-bin",
               "num_args": "1",
@@ -10006,6 +10096,24 @@
               "short": null,
               "value_names": [
                 "MISTRALRS_BIN"
+              ]
+            },
+            {
+              "action": "Set",
+              "aliases": null,
+              "default_values": [],
+              "env": null,
+              "global": false,
+              "hidden": false,
+              "id": "mistralrs_isq",
+              "long": "mistralrs-isq",
+              "num_args": "1",
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "value_names": [
+                "MISTRALRS_ISQ"
               ]
             },
             {

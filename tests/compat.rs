@@ -182,6 +182,11 @@
 //!   is for ppl only, `judge_backend` added; `surgeon_eval` lost `export_gguf`, `quant` and
 //!   `llama_cpp_dir` and gained `backend`. Only the tool schema hash moved: every reference
 //!   output is unchanged.
+//! - in-situ quantization of the mistral.rs built into surgeon (ROCm build): the option
+//!   `--mistralrs-isq` wherever the engine options are (`eval`, `bench eval`, `bench
+//!   refusal`, `bench judge-eval`, `pipeline plan`, `pipeline run`; the key `mistralrs_isq`
+//!   of the user configuration). The rewrite added those six entries to `cli_surface.json`
+//!   and nothing else; no tool schema, no output hash moved.
 //!
 //! Apart from that value, no entry changed or disappeared, and the only output hashes that moved are the two
 //! schemas, which list those properties; every extraction file is still byte for byte what

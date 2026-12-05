@@ -261,6 +261,10 @@ pub struct EngineArgs {
     /// mistralrs: the binary itself (wins over --mistralrs-dir and the PATH).
     #[arg(long)]
     pub mistralrs_bin: Option<PathBuf>,
+    /// mistralrs built into surgeon (ROCm build): in-situ quantization at load, q4k or q8_0
+    /// for example (`mistralrs_isq` in the user configuration).
+    #[arg(long)]
+    pub mistralrs_isq: Option<String>,
     /// hipfire: the binary (default: the PATH); found, its daemon is 127.0.0.1:11435.
     #[arg(long)]
     pub hipfire_bin: Option<PathBuf>,
@@ -293,6 +297,7 @@ impl EngineArgs {
         crate::backend::BackendConfig {
             mistralrs_dir: self.mistralrs_dir.clone(),
             mistralrs_bin: self.mistralrs_bin.clone(),
+            mistralrs_isq: self.mistralrs_isq.clone(),
             hipfire_bin: self.hipfire_bin.clone(),
             hipfire_url: self.hipfire_url.clone(),
             hipfire_requantize: self.hipfire_requantize,
@@ -308,6 +313,7 @@ impl EngineArgs {
     pub fn set(&mut self, config: &crate::backend::BackendConfig) {
         self.mistralrs_dir.clone_from(&config.mistralrs_dir);
         self.mistralrs_bin.clone_from(&config.mistralrs_bin);
+        self.mistralrs_isq.clone_from(&config.mistralrs_isq);
         self.hipfire_bin.clone_from(&config.hipfire_bin);
         self.hipfire_url.clone_from(&config.hipfire_url);
         self.hipfire_requantize = config.hipfire_requantize;
