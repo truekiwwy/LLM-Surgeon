@@ -32,10 +32,17 @@ done
 sub="$1"
 shift
 patch() { printf 'patch.crates-io.%s.path="%s"' "$1" "$2"; }
+config=(
+  --config "$(patch mistralrs "$forks/mistral.rs/mistralrs")"
+  --config "$(patch candle-core "$forks/candle/candle-core")"
+  --config "$(patch candle-nn "$forks/candle/candle-nn")"
+  --config "$(patch candle-transformers "$forks/candle/candle-transformers")"
+)
+# The clone starts from the crates.io lock, where the forks' versions are not used until
+# updated: mistralrs first (it drops the candle 0.10 that 0.8.1 brought), then candle.
+if ! grep -A1 '^name = "mistralrs"$' Cargo.lock | grep -q '^version = "0\.9'; then
+  cargo update "${config[@]}" -p mistralrs
+  cargo update "${config[@]}" -p candle-core@0.11.1 -p candle-nn@0.11.1 -p candle-transformers@0.11.1
+fi
 # mistralrs/rocm and candle-core/rocm exist in the forks only, hence here and not in Cargo.toml.
-exec cargo "$sub" --features rocm,mistralrs/rocm,candle-core/rocm \
-  --config "$(patch mistralrs "$forks/mistral.rs/mistralrs")" \
-  --config "$(patch candle-core "$forks/candle/candle-core")" \
-  --config "$(patch candle-nn "$forks/candle/candle-nn")" \
-  --config "$(patch candle-transformers "$forks/candle/candle-transformers")" \
-  "$@"
+exec cargo "$sub" --features rocm,mistralrs/rocm,candle-core/rocm "${config[@]}" "$@"
