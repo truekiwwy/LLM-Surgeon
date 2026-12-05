@@ -241,12 +241,13 @@ pub mod embedded {
                 None,
                 None,
             );
-            let sender = self
-                .model
-                .inner()
-                .inner()
-                .get_sender(None)
-                .map_err(|e| failed("moteur", e))?;
+            let engine = self.model.inner().inner();
+            #[cfg(not(feature = "rocm"))]
+            let sender = engine.get_sender(None);
+            // The ROCm fork is mistral.rs 0.9, whose sender also takes a model category.
+            #[cfg(feature = "rocm")]
+            let sender = engine.get_sender(None, None);
+            let sender = sender.map_err(|e| failed("moteur", e))?;
             sender
                 .blocking_send(Request::Normal(Box::new(request)))
                 .map_err(|e| failed(crate::i18n::pick("sending", "envoi"), e))?;
