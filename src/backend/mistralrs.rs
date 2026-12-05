@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use super::config::BackendConfig;
+use super::detect::Vendor;
 use crate::eval::server::ServerOptions;
 use crate::eval::server::{capture, listed, resolve_flags, Dialect, Launch, ServerGenerator};
 use crate::eval::{find_binary, EvalError};
@@ -132,8 +133,21 @@ pub fn start(
     ServerGenerator::spawn(launch, opts, cancel)
 }
 
-/// Whether this build runs mistral.rs on a GPU in its own process (`--features cuda|metal`).
-pub const EMBEDDED_GPU: bool = cfg!(any(feature = "cuda", feature = "metal"));
+/// Whether this build runs mistral.rs on a GPU in its own process (`--features
+/// cuda|metal|rocm`).
+pub const EMBEDDED_GPU: bool = cfg!(any(feature = "cuda", feature = "metal", feature = "rocm"));
+
+/// Whether the GPU this build embeds mistral.rs for is `vendor`'s: CUDA for NVIDIA, Metal for
+/// Apple Silicon, ROCm for AMD. Never another family: its runtime would be missing and
+/// mistral.rs would fall back to the CPU.
+pub fn embedded_gpu_for(vendor: Vendor) -> bool {
+    match vendor {
+        Vendor::Nvidia => cfg!(feature = "cuda"),
+        Vendor::Apple => cfg!(feature = "metal"),
+        Vendor::Amd => cfg!(feature = "rocm"),
+        Vendor::Gaudi | Vendor::Tpu | Vendor::Trainium | Vendor::Intel | Vendor::Cpu => false,
+    }
+}
 
 /// Whether this build holds mistral.rs at all (`--features mistralrs`, on the CPU without
 /// `cuda` or `metal`).
@@ -186,7 +200,17 @@ pub mod embedded {
             }
             let path = std::path::absolute(model)
                 .map_err(|e| failed(crate::i18n::pick("path", "chemin"), e))?;
-            let model = BlockingModel::from_builder(TextModelBuilder::new(path.to_string_lossy()))
+            let builder = TextModelBuilder::new(path.to_string_lossy());
+            // mistral.rs falls back to the CPU when no HIP runtime answers: the AMD GPU is
+            // asked for by name instead, so that its absence fails the load.
+            #[cfg(feature = "rocm")]
+            let builder = builder.with_device(mistralrs::Device::new_hip(0).map_err(|e| {
+                failed(
+                    crate::i18n::pick("AMD GPU (HIP device 0)", "GPU AMD (périphérique HIP 0)"),
+                    e,
+                )
+            })?);
+            let model = BlockingModel::from_builder(builder)
                 .map_err(|e| failed(crate::i18n::pick("loading", "chargement"), e))?;
             Ok(Self { model })
         }

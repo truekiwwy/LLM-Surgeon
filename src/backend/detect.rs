@@ -163,8 +163,28 @@ fn gpu_names() -> Vec<String> {
     names.extend(windows_adapters());
     #[cfg(target_os = "linux")]
     names.extend(linux_accelerators(&LinuxSources::machine()));
+    #[cfg(feature = "rocm")]
+    if !names.iter().any(|n| family(n) == Some(Vendor::Amd)) {
+        names.extend(hip_gpu_names());
+    }
     names.dedup();
     names
+}
+
+/// The GPUs the HIP runtime of a ROCm build sees: under WSL2 an AMD GPU shows through
+/// `/dev/dxg`, not through the DRM sysfs the hardware probe reads.
+#[cfg(feature = "rocm")]
+fn hip_gpu_names() -> Vec<String> {
+    use candle_core::role::backend::cudarc::driver::{result::device, sys};
+    // SAFETY: the probe loads libamdhip64 once and keeps it; without it there is no device.
+    if !unsafe { sys::is_culib_present() } {
+        return Vec::new();
+    }
+    (0..16)
+        .map_while(|ordinal| device::get(ordinal).ok())
+        // SAFETY: each handle was just returned by hipDeviceGet.
+        .filter_map(|dev| unsafe { device::get_name(dev) }.ok())
+        .collect()
 }
 
 /// Where Linux tells about its accelerators, so that a test can stand in for the machine.
@@ -323,11 +343,13 @@ fn windows_adapters() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The engine an accelerator calls for: hipfire on AMD, mistral.rs on NVIDIA and Apple
-/// Silicon, the native CPU engine without an accelerator; `None` for the accelerators no
-/// engine of this binary runs on (TPU, Trainium / Inferentia, Gaudi, Intel GPUs).
+/// The engine an accelerator calls for: hipfire on AMD (mistral.rs when this build embeds it
+/// for ROCm), mistral.rs on NVIDIA and Apple Silicon, the native CPU engine without an
+/// accelerator; `None` for the accelerators no engine of this binary runs on (TPU, Trainium /
+/// Inferentia, Gaudi, Intel GPUs).
 pub fn gpu_engine(vendor: Vendor) -> Option<Backend> {
     match vendor {
+        Vendor::Amd if super::mistralrs::embedded_gpu_for(Vendor::Amd) => Some(Backend::MistralRs),
         Vendor::Amd => Some(Backend::Hipfire),
         Vendor::Nvidia | Vendor::Apple => Some(Backend::MistralRs),
         Vendor::Cpu => Some(Backend::Native),
@@ -434,15 +456,15 @@ fn with_hipfire_default(config: &BackendConfig) -> BackendConfig {
     probed
 }
 
-/// Whether the accelerator's engine can run now: hipfire's daemon answers (AMD), mistral.rs
-/// is built in for the GPU or found (NVIDIA, Apple Silicon). Nothing is probed for the other
-/// families, which have no engine here.
+/// Whether the accelerator's engine can run now: mistral.rs is built in for that GPU (CUDA,
+/// Metal, ROCm), or else hipfire's daemon answers (AMD) or a mistral.rs binary is found
+/// (NVIDIA, Apple Silicon). Nothing is probed for the other families, which have no engine
+/// here.
 pub fn rust_ready(vendor: Vendor, config: &BackendConfig) -> bool {
+    let embedded = super::mistralrs::embedded_gpu_for(vendor);
     match vendor {
-        Vendor::Amd => hipfire::probe(&with_hipfire_default(config)).is_ok(),
-        Vendor::Nvidia | Vendor::Apple => {
-            super::mistralrs::EMBEDDED_GPU || super::mistralrs::locate(config).is_some()
-        }
+        Vendor::Amd => embedded || hipfire::probe(&with_hipfire_default(config)).is_ok(),
+        Vendor::Nvidia | Vendor::Apple => embedded || super::mistralrs::locate(config).is_some(),
         Vendor::Gaudi | Vendor::Tpu | Vendor::Trainium | Vendor::Intel | Vendor::Cpu => false,
     }
 }
@@ -482,9 +504,9 @@ pub fn recommend(
     hipfire_up: bool,
     found: BackendConfig,
 ) -> (BackendConfig, String) {
-    use super::mistralrs::{EMBEDDED, EMBEDDED_GPU};
+    use super::mistralrs::{embedded_gpu_for, EMBEDDED};
     let mistral = |gpu: bool| match mistralrs {
-        _ if gpu && EMBEDDED_GPU => crate::i18n::pick(
+        _ if gpu && embedded_gpu_for(vendor) => crate::i18n::pick(
             "mistral.rs built into surgeon (GPU)",
             "mistral.rs intégré à surgeon (GPU)",
         )
@@ -497,8 +519,8 @@ pub fn recommend(
         .to_owned(),
     };
     let ready = match vendor {
-        Vendor::Amd => hipfire_up,
-        Vendor::Nvidia | Vendor::Apple => EMBEDDED_GPU || mistralrs.is_some(),
+        Vendor::Amd => embedded_gpu_for(vendor) || hipfire_up,
+        Vendor::Nvidia | Vendor::Apple => embedded_gpu_for(vendor) || mistralrs.is_some(),
         _ => false,
     };
     let label = vendor.label();
@@ -856,10 +878,11 @@ mod tests {
     fn an_accelerator_is_never_recommended_the_cpu() {
         let bin = Path::new("mistralrs.exe");
         let pick = |vendor, mistral, up| recommend(vendor, mistral, up, Default::default());
-        assert_eq!(
-            pick(Vendor::Amd, None, true).0.backend,
-            Some(Backend::Hipfire)
-        );
+        let amd = match crate::backend::mistralrs::embedded_gpu_for(Vendor::Amd) {
+            true => Backend::MistralRs,
+            false => Backend::Hipfire,
+        };
+        assert_eq!(pick(Vendor::Amd, None, true).0.backend, Some(amd));
         assert_eq!(
             pick(Vendor::Nvidia, Some(bin), true).0.backend,
             Some(Backend::MistralRs),
@@ -867,8 +890,7 @@ mod tests {
         );
         // Not ready, or no engine here: auto, which fails each run with the way out.
         for vendor in EVERY.into_iter().filter(|v| *v != Vendor::Cpu) {
-            let embedded = crate::backend::mistralrs::EMBEDDED_GPU;
-            if embedded && matches!(vendor, Vendor::Nvidia | Vendor::Apple) {
+            if crate::backend::mistralrs::embedded_gpu_for(vendor) {
                 continue;
             }
             let (config, why) = pick(vendor, None, false);
@@ -881,6 +903,32 @@ mod tests {
         if !crate::backend::mistralrs::EMBEDDED {
             assert_eq!(cpu(None), Some(Backend::Native), "no accelerator: the CPU");
         }
+    }
+
+    #[test]
+    fn an_embedded_gpu_serves_its_own_family_only() {
+        let built = [
+            (Vendor::Nvidia, cfg!(feature = "cuda")),
+            (Vendor::Apple, cfg!(feature = "metal")),
+            (Vendor::Amd, cfg!(feature = "rocm")),
+        ];
+        for vendor in EVERY {
+            let expected = built.iter().any(|(v, on)| *v == vendor && *on);
+            assert_eq!(
+                crate::backend::mistralrs::embedded_gpu_for(vendor),
+                expected,
+                "{vendor:?}"
+            );
+        }
+        // A ROCm build runs an AMD GPU in process: no hipfire daemon needed.
+        let amd = recommend(Vendor::Amd, None, false, Default::default())
+            .0
+            .backend;
+        let expected = match cfg!(feature = "rocm") {
+            true => Backend::MistralRs,
+            false => Backend::Auto,
+        };
+        assert_eq!(amd, Some(expected));
     }
 
     #[test]

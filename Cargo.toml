@@ -26,8 +26,10 @@ path = "src/main.rs"
 [dependencies]
 anstream = "1.0.0"
 anstyle = "1.0.14"
-candle-core = { version = "0.11.1", default-features = false }
-candle-nn = { version = "0.11.1", default-features = false }
+# 0.11, not 0.11.1: the `rocm` build patches in the ROCm fork of candle, which is 0.11.0
+# (packaging/rocm-cargo.sh); Cargo.lock keeps 0.11.1 everywhere else.
+candle-core = { version = "0.11", default-features = false }
+candle-nn = { version = "0.11", default-features = false }
 clap = { version = "4.6.7", features = ["derive", "env"] }
 ctrlc = "3.5.2"
 # Signing of `surgeon sign` (src/audit): pure Rust, no C build step.
@@ -58,8 +60,9 @@ thiserror = "2.0.21"
 tokenizers = { version = "0.23.2", default-features = false, features = ["unstable_wasm"] }
 unicode-width = "0.2.3"
 # The in-process mistral.rs engine (src/backend/mistralrs.rs), off by default: its GPU builds
-# need the CUDA toolkit or Xcode, so CI and machines without them never compile it.
-mistralrs = { version = "0.8.1", optional = true }
+# need the CUDA toolkit, Xcode or ROCm, so CI and machines without them never compile it.
+# Up to 0.9: the `rocm` build patches in the ROCm fork of mistral.rs 0.9.2.
+mistralrs = { version = ">=0.8.1, <0.10", optional = true }
 # Its request channels (already in the graph through mistralrs, same version).
 tokio = { version = "1", optional = true, default-features = false, features = ["sync"] }
 
@@ -71,6 +74,11 @@ mistralrs = ["dep:mistralrs", "dep:tokio"]
 cuda = ["mistralrs", "mistralrs/cuda"]
 # Apple Silicon (macOS arm64, Xcode command line tools).
 metal = ["mistralrs", "mistralrs/metal"]
+# AMD GPUs through ROCm/HIP, on Linux or WSL2 only (hipcc, ROCm 7.2). Build it with
+# packaging/rocm-cargo.sh: it patches in the ROCm forks of mistral.rs and candle and adds their
+# `mistralrs/rocm` and `candle-core/rocm` features, which the crates.io releases do not have
+# (so they cannot be listed here). On crates.io sources it fails to compile.
+rocm = ["mistralrs"]
 
 # NVIDIA probing in src/hardware/probe.rs, compiled out on macOS (no discrete GPUs there).
 [target.'cfg(not(target_os = "macos"))'.dependencies]
@@ -91,7 +99,7 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [dev-dependencies]
-candle-transformers = { version = "0.11.1", default-features = false }
+candle-transformers = { version = "0.11", default-features = false }
 jsonschema = { version = "0.61.0", default-features = false }
 tempfile = "3.27.0"
 
