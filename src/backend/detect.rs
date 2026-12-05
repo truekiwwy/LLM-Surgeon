@@ -172,18 +172,16 @@ fn gpu_names() -> Vec<String> {
 }
 
 /// The GPUs the HIP runtime of a ROCm build sees: under WSL2 an AMD GPU shows through
-/// `/dev/dxg`, not through the DRM sysfs the hardware probe reads.
+/// `/dev/dxg`, not through the DRM sysfs the hardware probe reads. `Device::new_hip` checks
+/// first that a HIP runtime loads, so a machine without ROCm just has none.
 #[cfg(feature = "rocm")]
 fn hip_gpu_names() -> Vec<String> {
-    use candle_core::role::backend::cudarc::driver::{result::device, sys};
-    // SAFETY: the probe loads libamdhip64 once and keeps it; without it there is no device.
-    if !unsafe { sys::is_culib_present() } {
-        return Vec::new();
-    }
     (0..16)
-        .map_while(|ordinal| device::get(ordinal).ok())
-        // SAFETY: each handle was just returned by hipDeviceGet.
-        .filter_map(|dev| unsafe { device::get_name(dev) }.ok())
+        .map_while(|ordinal| candle_core::Device::new_hip(ordinal).ok())
+        .filter_map(|device| match device {
+            candle_core::Device::Hip(hip) => hip.cuda_stream().context().name().ok(),
+            _ => None,
+        })
         .collect()
 }
 
