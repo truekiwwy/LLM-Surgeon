@@ -789,6 +789,9 @@ mod tests {
                 match (vendor, ready) {
                     (Vendor::Cpu, _) => assert_eq!(routed, Ok(Native)),
                     (Vendor::Nvidia | Vendor::Apple, true) => assert_eq!(routed, Ok(MistralRs)),
+                    (Vendor::Amd, true) if cfg!(feature = "rocm") => {
+                        assert_eq!(routed, Ok(MistralRs))
+                    }
                     (Vendor::Amd, true) => assert_eq!(routed, Ok(Hipfire)),
                     _ => assert_eq!(routed, Err(diagnostic(vendor)), "{vendor:?} {ready}"),
                 }
