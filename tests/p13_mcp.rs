@@ -129,10 +129,10 @@ fn tools_list(dir: &Path) -> Vec<Value> {
 // ------------------------------------------------------------------ tools/list and schemas
 
 #[test]
-fn tools_list_has_twenty_three_tools_and_the_new_schemas_are_valid() {
+fn tools_list_has_twenty_six_tools_and_the_new_schemas_are_valid() {
     let dir = tempfile::tempdir().unwrap();
     let tools = tools_list(dir.path());
-    assert_eq!(tools.len(), 23);
+    assert_eq!(tools.len(), 26);
     let by_name = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap();
     for name in ["surgeon_diff", "surgeon_lora"] {
         let tool = by_name(name);
@@ -260,7 +260,10 @@ fn schema_kind_tools_equals_tools_list_for_the_new_tools() {
             "update_plan",
             "surgeon_causal_trace",
             "surgeon_checkpoint",
-            "surgeon_sweep"
+            "surgeon_sweep",
+            "surgeon_select_model",
+            "surgeon_engine",
+            "surgeon_chat"
         ]
     );
 }
@@ -327,6 +330,11 @@ fn every_path_argument_is_sandboxed() {
             "surgeon_lora",
             json!({"mode": "extract", "base": inside, "patched": inside, "out": out("a.safetensors")}),
             "out",
+        ),
+        (
+            "surgeon_select_model",
+            json!({"model": out("m"), "plan_only": true}),
+            "model",
         ),
     ];
     let config = cfg(allowed.path());

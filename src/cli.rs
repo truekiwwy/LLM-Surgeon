@@ -88,6 +88,11 @@ pub enum Commands {
     Schema(SchemaArgs),
     /// Run the MCP (Model Context Protocol) server on stdio.
     Mcp(McpArgs),
+    /// The MCP tools over HTTP, beside a supervised mistral.rs whose OpenAI routes it relays.
+    Serve(ServeArgs),
+    /// Free and total VRAM of HIP device 0 as JSON (used by the engine supervisor).
+    #[command(hide = true)]
+    EngineVram,
     /// Measure a surgery: logits shift, perplexity delta, Pass@1, logits dumps.
     Bench(BenchArgs),
     /// Fit per-layer steering coefficients by ridge regression on measured responses.
@@ -1203,6 +1208,48 @@ pub struct McpArgs {
     /// Honor `backup: false` in patches (a backup is imposed otherwise).
     #[arg(long)]
     pub allow_no_backup: bool,
+    /// Loopback port of the mistral.rs that surgeon_select_model starts.
+    #[arg(long, default_value_t = crate::serve::engine::DEFAULT_PORT)]
+    pub engine_port: u16,
+    /// mistral.rs binary of that engine. Default: the backend configuration, $MISTRALRS_DIR,
+    /// then the PATH.
+    #[arg(long)]
+    pub mistralrs_bin: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct ServeArgs {
+    /// Port of the HTTP API.
+    #[arg(long, default_value_t = 8090)]
+    pub port: u16,
+    /// Address to listen on. Anything but loopback needs --api-key.
+    #[arg(long, default_value = "127.0.0.1")]
+    pub host: String,
+    /// Bearer key every request must carry (Authorization: Bearer KEY). Default:
+    /// $SURGEON_SERVE_API_KEY.
+    #[arg(long)]
+    pub api_key: Option<String>,
+    /// Loopback port of the supervised mistral.rs.
+    #[arg(long, default_value_t = crate::serve::engine::DEFAULT_PORT)]
+    pub engine_port: u16,
+    /// mistral.rs binary. Default: the backend configuration, $MISTRALRS_DIR, then the PATH.
+    #[arg(long)]
+    pub mistralrs_bin: Option<PathBuf>,
+    /// Model to serve at startup (the placement is computed as for /v1/surgeon/select).
+    #[arg(long)]
+    pub model: Option<PathBuf>,
+    /// Context of that model.
+    #[arg(long, default_value_t = crate::serve::engine::DEFAULT_MAX_SEQ_LEN)]
+    pub max_seq_len: usize,
+    /// Allowed directory, repeatable (as for surgeon mcp). Default: the current directory.
+    #[arg(long)]
+    pub allow_dir: Vec<PathBuf>,
+    /// Folder or file the tools may read but never write, repeatable.
+    #[arg(long)]
+    pub allow_read: Vec<PathBuf>,
+    /// Refuse weight writes.
+    #[arg(long)]
+    pub read_only: bool,
 }
 
 #[cfg(test)]

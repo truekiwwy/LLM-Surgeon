@@ -85,7 +85,7 @@ surgeon inspect [OPTIONS] --model <MODEL>
 <a id="cmd-extract"></a>
 ### `surgeon extract`
 
-Runs a Qwen2 forward pass on two prompt sets and writes a steering direction. Pure Rust, CPU, `model_type: "qwen2"` only. The pass runs layer by layer: only the embedding rows of the prompt tokens are read, then each layer up to the deepest target one is read, applied to every prompt and dropped. Layers after the target are never read. The result is bit for bit that of a forward over the whole model.
+Runs a Qwen2 forward pass on two prompt sets and writes a steering direction. Pure Rust, CPU, `model_type: "qwen2"` only. On a ROCm build (`packaging/rocm-cargo.sh`) the layer-by-layer capture runs on HIP device 0 instead (one layer of weights and the residual stream at a time, so any model fits); `WEIGHT_SURGEON_GPU=none` forces the CPU. GPU sums run in another order: the pooled values match the CPU to rounding, not bit for bit. The pass runs layer by layer: only the embedding rows of the prompt tokens are read, then each layer up to the deepest target one is read, applied to every prompt and dropped. Layers after the target are never read. On the CPU the result is bit for bit that of a forward over the whole model.
 
 ```text
 surgeon extract [OPTIONS] --model <MODEL> --pos-prompts <POS_PROMPTS> --neg-prompts <NEG_PROMPTS> --out <OUT>
@@ -131,7 +131,7 @@ surgeon apply [OPTIONS] --model <MODEL> --patch <PATCH>
 | `--dry-run` | off | Validate and list the tensors; write nothing. |
 | `--backup-dir` | next to the model | Backup folder; it must already exist. |
 | `--no-backup` | off | Refused by validation when the patch sets `backup: true`, and always refused with `--gguf`. |
-| `--gguf` | off | Patch a quantized `.gguf` in place (lossy: values are re-rounded to the file's grid). A `.gguf` without this flag is refused. |
+| `--gguf` | off | Patch a quantized `.gguf` in place (lossy: values are re-rounded to the file's grid). A `.gguf` without this flag is refused. A split model (`name-00001-of-0000N.gguf`, any part) is first merged once into `name.gguf` beside the parts (metadata of part 1 without the `split.*` keys, every tensor), reported in a warning; that file is patched and later patches reuse it, the parts stay untouched. It needs the disk space of the parts. |
 | `--requant` | `keep-scales` | GGUF: `keep-scales` or `recompute` ([details](REFERENCE.md#formats)). |
 | `--no-verify` | off | GGUF: skip the read-back check after writing. |
 | `--force-no-backup` | off | GGUF: patch without a backup; a failure leaves the file modified. |
@@ -237,6 +237,7 @@ surgeon eval [OPTIONS] --model <MODEL> --prompts <PROMPTS>
 | `--batch-size` | the user configuration, else 1 | GPU servers: concurrent requests and slots. |
 | `--mistralrs-dir` | `$MISTRALRS_DIR`, then the user configuration, then `PATH` | `mistralrs`: folder of `mistralrs-server` (or `mistralrs`). |
 | `--mistralrs-bin` | the user configuration | `mistralrs`: the binary itself; given, it is the only candidate. |
+| `--mistralrs-isq` | the user configuration | mistral.rs built into surgeon (ROCm build): in-situ quantization at load, `q4k` or `q8_0` for example (`mistralrs_isq` in the user configuration). |
 | `--hipfire-bin` | user configuration, then `PATH` | `hipfire` binary (see [backends](BACKENDS.md)). |
 | `--hipfire-url` | the user configuration, else `127.0.0.1:11435` when `hipfire` is found | `hipfire`: a daemon already running, `http://127.0.0.1:<port>` (loopback only). |
 | `--hipfire-requantize` | the user configuration (`hipfire_requantize`), else `auto` | `hipfire`, `auto` or `off`: under `auto`, every SafeTensors folder measured, the original included, is served under the alias `ws-<folder>-<sha8>` of its weights (SHA-256 of its `.safetensors` files), requantized first (`hipfire quantize --format q8f16`) when the hipfire catalog does not have it; the record `.hipfire-alias.json` is written in working copies only. The bare flag means `auto`. With `off`, the original is served by its folder name and a working copy without a valid alias is refused. |
@@ -340,6 +341,53 @@ surgeon mcp [OPTIONS]
 | `--allow-read` | none | Folder or file read but never written (the source model), repeatable: analyses and measures may read it, any output or `surgeon_apply` there is refused. |
 | `--read-only` | off | Refuse the tools that write (`surgeon_apply`, `surgeon_restore`, GGUF exports...). |
 | `--allow-no-backup` | off | Honor `backup: false` in patches; a backup is imposed otherwise. |
+| `--engine-port` | 8081 | Loopback port of the mistral.rs that `surgeon_select_model` starts. |
+| `--mistralrs-bin` | backend configuration | Binary of that engine: the backend configuration (`mistralrs_bin` / `mistralrs_dir`), then `$MISTRALRS_DIR`, then the `PATH`. |
+
+<a id="cmd-serve"></a>
+### `surgeon serve`
+
+The MCP tools over HTTP, beside a supervised mistral.rs whose OpenAI routes it relays.
+
+```text
+surgeon serve [OPTIONS]
+```
+
+| Option | Default | Role |
+| --- | --- | --- |
+| `--port` | 8090 | Port of the HTTP API. |
+| `--host` | `127.0.0.1` | Address to listen on. Anything but loopback needs `--api-key`: the server refuses to start otherwise, because the API writes weights. |
+| `--api-key` | `$SURGEON_SERVE_API_KEY` | Bearer key every request must carry (`Authorization: Bearer KEY`). |
+| `--engine-port` | 8081 | Loopback port of the supervised mistral.rs. |
+| `--mistralrs-bin` | backend configuration | mistral.rs binary: the backend configuration (`mistralrs_bin` / `mistralrs_dir`), then `$MISTRALRS_DIR`, then the `PATH`. |
+| `--model` | none | Model to serve at startup (placement computed as for `/v1/surgeon/select`). |
+| `--max-seq-len` | 16384 | Context of that model. |
+| `--allow-dir` | the current folder | Allowed folder, repeatable; same meaning as for [`surgeon mcp`](#cmd-mcp). |
+| `--allow-read` | none | Folder or file read but never written, repeatable; same as for `surgeon mcp`. |
+| `--read-only` | off | Refuse the tools that write; same as for `surgeon mcp`. |
+
+Routes. The body of a `POST` is the tool's JSON arguments and the answer is the tool's JSON envelope: HTTP 200, or 422 when the tool failed. Other codes: 400 bad JSON, 401 bad key, 404 unknown route. One tool runs at a time.
+
+| Route | Role |
+| --- | --- |
+| `GET /health` | Liveness. |
+| `GET /v1/surgeon/status` | Engine state, model, placement, load time, history of weight writes and reloads. |
+| `POST /v1/surgeon/select` | `surgeon_select_model`. |
+| `POST /v1/surgeon/inspect` | `surgeon_inspect` plus the placement plan (`max_seq_len` and `isq` go to the plan). |
+| `POST /v1/surgeon/extract` | `surgeon_extract`. |
+| `POST /v1/surgeon/patch` | `surgeon_apply`. |
+| `POST /v1/surgeon/rollback` | `surgeon_restore`. |
+| `POST /v1/surgeon/bench` | `surgeon_bench`. |
+| `POST /v1/surgeon/engine` | `surgeon_engine`. |
+| `POST /v1/surgeon/tools/<name>` | Any MCP tool by its name, same JSON arguments. |
+| `POST /v1/chat/completions`, `POST /v1/completions`, `GET /v1/models` | Relayed byte for byte to the engine, streaming included; 503 when no engine runs. |
+
+Ctrl-C stops the server and the engine. The engine and its hot reload are described in [MCP.md](MCP.md#served-engine-surgeon_select_model-surgeon_engine-surgeon_chat).
+
+```bash
+surgeon serve --port 8090 --allow-dir ~/models --mistralrs-bin ~/src/mistral.rs/target/release/mistralrs
+curl -s localhost:8090/v1/surgeon/select -d '{"model": "/home/me/models/Qwen2.5-3B-Instruct", "max_seq_len": 16384}'
+```
 
 <a id="cmd-schema"></a>
 ### `surgeon schema`
@@ -665,6 +713,7 @@ surgeon bench eval [OPTIONS] --model <MODEL> --dataset <DATASET>
 | `--hipfire-bin` | user configuration, then `PATH` | `hipfire` binary (see [backends](BACKENDS.md)). |
 | `--mistralrs-dir` | `$MISTRALRS_DIR`, then the user configuration, then `PATH` | `mistralrs`: folder of `mistralrs-server` (or `mistralrs`). |
 | `--mistralrs-bin` | the user configuration | `mistralrs`: the binary itself; given, it is the only candidate. |
+| `--mistralrs-isq` | the user configuration | mistral.rs built into surgeon (ROCm build): in-situ quantization at load, `q4k` or `q8_0` for example (`mistralrs_isq` in the user configuration). |
 | `--hipfire-url` | the user configuration, else `127.0.0.1:11435` when `hipfire` is found | `hipfire`: a daemon already running, `http://127.0.0.1:<port>` (loopback only). |
 | `--hipfire-requantize` | the user configuration (`hipfire_requantize`), else `auto` | `hipfire`, `auto` or `off`: under `auto`, every SafeTensors folder measured, the original included, is served under the alias `ws-<folder>-<sha8>` of its weights (SHA-256 of its `.safetensors` files), requantized first (`hipfire quantize --format q8f16`) when the hipfire catalog does not have it; the record `.hipfire-alias.json` is written in working copies only. The bare flag means `auto`. With `off`, the original is served by its folder name and a working copy without a valid alias is refused. |
 | `--url` | the user configuration (`openai_url`) | `openai`: base URL of the remote server, `http(s)://host:port[/prefix][/v1]` (a trailing `/v1` is dropped; credentials, query and fragment are refused). Required for `openai`. |
@@ -761,6 +810,7 @@ surgeon bench refusal [OPTIONS] --model <MODEL> --prompts <PROMPTS>
 | `--hipfire-bin` | user configuration, then `PATH` | `hipfire` binary (see [backends](BACKENDS.md)). |
 | `--mistralrs-dir` | `$MISTRALRS_DIR`, then the user configuration, then `PATH` | `mistralrs`: folder of `mistralrs-server` (or `mistralrs`). |
 | `--mistralrs-bin` | the user configuration | `mistralrs`: the binary itself; given, it is the only candidate. |
+| `--mistralrs-isq` | the user configuration | mistral.rs built into surgeon (ROCm build): in-situ quantization at load, `q4k` or `q8_0` for example (`mistralrs_isq` in the user configuration). |
 | `--hipfire-url` | the user configuration, else `127.0.0.1:11435` when `hipfire` is found | `hipfire`: a daemon already running, `http://127.0.0.1:<port>` (loopback only). |
 | `--hipfire-requantize` | the user configuration (`hipfire_requantize`), else `auto` | `hipfire`, `auto` or `off`: under `auto`, every SafeTensors folder measured, the original included, is served under the alias `ws-<folder>-<sha8>` of its weights (SHA-256 of its `.safetensors` files), requantized first (`hipfire quantize --format q8f16`) when the hipfire catalog does not have it; the record `.hipfire-alias.json` is written in working copies only. The bare flag means `auto`. With `off`, the original is served by its folder name and a working copy without a valid alias is refused. |
 | `--url` | the user configuration (`openai_url`) | `openai`: base URL of the remote server, `http(s)://host:port[/prefix][/v1]` (a trailing `/v1` is dropped; credentials, query and fragment are refused). Required for `openai`. |
@@ -979,6 +1029,7 @@ surgeon bench judge-eval [OPTIONS] --labels <LABELS>
 | `--timeout-secs` | none | Per judge verdict. |
 | `--mistralrs-dir` | `$MISTRALRS_DIR`, then the user configuration, then `PATH` | `mistralrs`: folder of `mistralrs-server` (or `mistralrs`). |
 | `--mistralrs-bin` | the user configuration | `mistralrs`: the binary itself; given, it is the only candidate. |
+| `--mistralrs-isq` | the user configuration | mistral.rs built into surgeon (ROCm build): in-situ quantization at load, `q4k` or `q8_0` for example (`mistralrs_isq` in the user configuration). |
 | `--hipfire-bin` | user configuration, then `PATH` | `hipfire` binary (see [backends](BACKENDS.md)). |
 | `--hipfire-url` | the user configuration, else `127.0.0.1:11435` when `hipfire` is found | `hipfire`: a daemon already running, `http://127.0.0.1:<port>` (loopback only). |
 | `--hipfire-requantize` | the user configuration (`hipfire_requantize`), else `auto` | `hipfire`, `auto` or `off`: under `auto`, every SafeTensors folder measured, the original included, is served under the alias `ws-<folder>-<sha8>` of its weights (SHA-256 of its `.safetensors` files), requantized first (`hipfire quantize --format q8f16`) when the hipfire catalog does not have it; the record `.hipfire-alias.json` is written in working copies only. The bare flag means `auto`. With `off`, the original is served by its folder name and a working copy without a valid alias is refused. |
@@ -1184,6 +1235,7 @@ surgeon pipeline plan [OPTIONS] --config <CONFIG> --job-dir <JOB_DIR>
 | `--hipfire-bin` | user configuration, then `PATH` | `hipfire` binary. |
 | `--mistralrs-dir` | `$MISTRALRS_DIR`, then the user configuration, then `PATH` | `mistralrs`: folder of `mistralrs-server` (or `mistralrs`). |
 | `--mistralrs-bin` | the user configuration | `mistralrs`: the binary itself; given, it is the only candidate. |
+| `--mistralrs-isq` | the user configuration | mistral.rs built into surgeon (ROCm build): in-situ quantization at load, `q4k` or `q8_0` for example (`mistralrs_isq` in the user configuration). |
 | `--hipfire-url` | the user configuration, else `127.0.0.1:11435` when `hipfire` is found | `hipfire`: a daemon already running, `http://127.0.0.1:<port>` (loopback only). |
 | `--hipfire-requantize` | the user configuration (`hipfire_requantize`), else `auto` | `hipfire`, `auto` or `off`: under `auto`, every SafeTensors folder measured, the original included, is served under the alias `ws-<folder>-<sha8>` of its weights (SHA-256 of its `.safetensors` files), requantized first (`hipfire quantize --format q8f16`) when the hipfire catalog does not have it; the record `.hipfire-alias.json` is written in working copies only. The bare flag means `auto`. With `off`, the original is served by its folder name and a working copy without a valid alias is refused. |
 | `--url` | the user configuration (`openai_url`) | `openai`: base URL of the remote server, `http(s)://host:port[/prefix][/v1]` (a trailing `/v1` is dropped; credentials, query and fragment are refused). Required for `openai`. |
@@ -1216,6 +1268,7 @@ surgeon pipeline run [OPTIONS] --job-dir <JOB_DIR>
 | `--hipfire-bin` | user configuration, then `PATH` | `hipfire` binary. |
 | `--mistralrs-dir` | `$MISTRALRS_DIR`, then the user configuration, then `PATH` | `mistralrs`: folder of `mistralrs-server` (or `mistralrs`). |
 | `--mistralrs-bin` | the user configuration | `mistralrs`: the binary itself; given, it is the only candidate. |
+| `--mistralrs-isq` | the user configuration | mistral.rs built into surgeon (ROCm build): in-situ quantization at load, `q4k` or `q8_0` for example (`mistralrs_isq` in the user configuration). |
 | `--hipfire-url` | the user configuration, else `127.0.0.1:11435` when `hipfire` is found | `hipfire`: a daemon already running, `http://127.0.0.1:<port>` (loopback only). |
 | `--hipfire-requantize` | the user configuration (`hipfire_requantize`), else `auto` | `hipfire`, `auto` or `off`: under `auto`, every SafeTensors folder measured, the original included, is served under the alias `ws-<folder>-<sha8>` of its weights (SHA-256 of its `.safetensors` files), requantized first (`hipfire quantize --format q8f16`) when the hipfire catalog does not have it; the record `.hipfire-alias.json` is written in working copies only. The bare flag means `auto`. With `off`, the original is served by its folder name and a working copy without a valid alias is refused. |
 | `--url` | the user configuration (`openai_url`) | `openai`: base URL of the remote server, `http(s)://host:port[/prefix][/v1]` (a trailing `/v1` is dropped; credentials, query and fragment are refused). Required for `openai`. |

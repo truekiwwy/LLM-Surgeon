@@ -51,7 +51,7 @@ With `rows`, every row receives the same vector (one value per column); with `co
 | Format | Where it is used |
 | --- | --- |
 | SafeTensors (file, shards, index) | Read and patched in place by `inspect`, `apply`, `diff`, `lora`, `eval`; memory-mapped. Dtypes of the shift kernels: bf16, f16, f32. |
-| GGUF v3, single file, little endian | `inspect`, `apply --gguf`; target types F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K, Q6_K. |
+| GGUF v3, little endian (a split model is merged once into `name.gguf` by `apply --gguf`) | `inspect`, `apply --gguf`; target types F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K, Q6_K. |
 | `.surgery` | Low-rank patch written by `diff`, applied by `apply`; magic `SURG`, specified in [SPECIFICATION.md](SPECIFICATION.md); header schema: `surgeon schema --kind surgery`. |
 | PEFT LoRA adapter | `adapter_model.safetensors` (keys `base_model.model.<path>.lora_A.weight` and `lora_B.weight`) plus `adapter_config.json`; read by `lora merge`, written by `lora extract`. |
 | Logits dumps | `.safetensors` written by `bench dump`; `bench logits` also reads `.npy` and `.pt`. |

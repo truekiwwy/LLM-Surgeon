@@ -25,6 +25,7 @@ pub mod patch;
 pub mod pipeline;
 pub mod plugin;
 pub mod process;
+pub mod serve;
 pub mod tui;
 pub mod ui;
 
