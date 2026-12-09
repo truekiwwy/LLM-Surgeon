@@ -361,7 +361,7 @@ surgeon serve [OPTIONS]
 | `--engine-port` | 8081 | Loopback port of the supervised mistral.rs. |
 | `--mistralrs-bin` | backend configuration | mistral.rs binary: the backend configuration (`mistralrs_bin` / `mistralrs_dir`), then `$MISTRALRS_DIR`, then the `PATH`. |
 | `--model` | none | Model to serve at startup (placement computed as for `/v1/surgeon/select`). |
-| `--max-seq-len` | 16384 | Context of that model. |
+| `--max-seq-len` | 32768 | Context of that model. The placement may plan a shorter one ([tiers](MCP.md#served-engine-surgeon_select_model-surgeon_engine-surgeon_chat)). |
 | `--allow-dir` | the current folder | Allowed folder, repeatable; same meaning as for [`surgeon mcp`](#cmd-mcp). |
 | `--allow-read` | none | Folder or file read but never written, repeatable; same as for `surgeon mcp`. |
 | `--read-only` | off | Refuse the tools that write; same as for `surgeon mcp`. |

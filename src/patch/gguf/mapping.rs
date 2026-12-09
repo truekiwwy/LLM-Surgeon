@@ -39,6 +39,23 @@ pub enum MappingError {
     /// The machine-readable kind is `unsupported_quant_type`.
     #[error("{}", tr!("unsupported_quant_type: {tensor} is {ggml_type} (patchable: F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K, Q6_K)", "unsupported_quant_type : {tensor} est en {ggml_type} (patchables : F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K, Q6_K)"))]
     UnsupportedQuantType { tensor: String, ggml_type: String },
+    /// Also `unsupported_quant_type`: every target in i-quant blocks, listed at once.
+    #[error("{}", tr!(
+        "unsupported_quant_type: {} target tensor(s) are i-quants ({}), first {}. Surgeon cannot \
+         re-quantize IQ blocks in place; inspect, select_model and bench still work (mistral.rs \
+         repacks them for the GPU). To patch, start from a Q4_K/Q5_K/Q6_K/Q8_0/F16 GGUF or the \
+         SafeTensors of the same model.",
+        "unsupported_quant_type : {} tenseur(s) cible(s) en i-quants ({}), le premier {}. \
+         Surgeon ne sait pas requantifier des blocs IQ sur place ; inspect, select_model et \
+         bench fonctionnent (mistral.rs les reconditionne pour le GPU). Pour patcher, partez \
+         d'un GGUF Q4_K/Q5_K/Q6_K/Q8_0/F16 ou des SafeTensors du même modèle.",
+        .tensors.len(), .types.join(", "), .tensors.first().map_or("", String::as_str)
+    ))]
+    IQuantTargets {
+        tensors: Vec<String>,
+        /// The distinct i-quant types among them.
+        types: Vec<String>,
+    },
     #[error("{}", tr!("{tensor}: 2D tensor expected, dimensions {ne:?}", "{tensor} : tenseur 2D attendu, dimensions {ne:?}"))]
     NotMatrix { tensor: String, ne: Vec<u64> },
     #[error("{}", tr!("{tensor}: {cols} columns, not a multiple of the {block}-element block", "{tensor} : {cols} colonnes, pas un multiple du bloc de {block} éléments"))]

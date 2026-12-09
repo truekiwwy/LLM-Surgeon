@@ -671,7 +671,7 @@ GGUF-specific errors:
 
 | `error.kind` | Meaning |
 | --- | --- |
-| `unsupported_quant_type` | A target is not in F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K or Q6_K; all the targets are checked before the first write. |
+| `unsupported_quant_type` | A target is not in F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K or Q6_K; all the targets are checked before the first write. For i-quant targets (IQ1_S to IQ4_XS) a single error gives their count, their types and the first tensor: `surgeon_inspect`, `surgeon_select_model` and `surgeon_bench` still work on such a file, since mistral.rs repacks it for the GPU, but to patch it start from a Q4_K, Q5_K, Q6_K, Q8_0 or F16 GGUF, or from the SafeTensors. |
 | `invalid_gguf` | Unreadable, truncated or big-endian file. |
 | `invalid_target` | Non-2D target, or columns that are not multiples of the block. |
 
@@ -697,15 +697,28 @@ Three tools drive a mistral.rs supervised by the server, on its loopback port (`
 
 | Tool | Arguments | Role |
 | --- | --- | --- |
-| `surgeon_select_model` | `model`, `max_seq_len` (16384), `isq`, `plan_only` | Starts or restarts the engine on a model. |
+| `surgeon_select_model` | `model`, `max_seq_len` (32768), `isq`, `plan_only` | Starts or restarts the engine on a model. |
 | `surgeon_engine` | `action`: `status`, `reload` or `stop` | State of the engine, restart on the current weights, or stop. |
 | `surgeon_chat` | `prompt` or `messages`, `max_tokens` (256), `temperature` (0) | One chat completion from the served model: `content`, `finish_reason`, `usage`. |
 
-**Placement.** Layers go to the GPU while the free VRAM holds them with their KV cache at
-`max_seq_len` (1 GiB is kept for the runtime), the rest to the RAM (mistral.rs `-n 0:N`), and
-everything to the CPU when no layer fits. The tool refuses when the RAM left (keeping 2 GiB)
-cannot hold the rest. `data` gives the format, the parameters, the per-layer split, the VRAM and
-RAM budget and the load time. `plan_only` computes the placement without starting anything. The
+**Placement.** The planner tries four tiers in order, so that the mistral.rs decode graphs stay on
+as long as possible (1 GiB of VRAM is kept for the runtime, 2 GiB of RAM as a reserve):
+
+| Tier | Layout |
+| --- | --- |
+| 1 | Everything on the GPU at the requested `max_seq_len`. |
+| 2 | Everything on the GPU at a shorter context: 16384, then 8192, only those below the requested one. The context kept is reported in `placement.max_seq_len`, and the status `max_seq_len` shows the planned context, not the requested one. |
+| 3 | The token embeddings stay in RAM (`--cpu-embeddings`), every layer and the output head on the GPU. Only when the embeddings are not tied to the output head (GGUF with an `output.weight`, SafeTensors with an `lm_head.weight`) and when the RAM holds them plus the reserve. |
+| 4 | The first N layers on the GPU, the rest in RAM (mistral.rs `-n 0:N`), at the requested context. |
+
+When no GPU is usable the model runs on the CPU alone (tier 0). The tool refuses when the RAM
+left (keeping 2 GiB) cannot hold what is not on the GPU. `data` gives the format, the
+parameters, the per-layer split, the VRAM and RAM budget and the load time; the placement JSON
+carries `tier` (0 to 4) and `cpu_embeddings` (bool), and the `layout` line reads for example
+`Gpu (tier 3, embeddings in RAM): 28/28 layers on the GPU, VRAM 8.7/9.5 GiB, RAM 1.0/40.0 GiB, context 16384`.
+GGUF i-quant tensors (IQ1_S to IQ4_XS) are sized as mistral.rs loads them on a GPU: IQ4_XS
+repacked to Q4_K, the other i-quants to Q8_0, so an IQ2 model needs about 3.7 times its file size
+in VRAM. `plan_only` computes the placement without starting anything. The
 free VRAM comes from NVML or the amdgpu sysfs, or on a ROCm build from HIP, read in a short child
 process so that surgeon keeps no GPU context.
 

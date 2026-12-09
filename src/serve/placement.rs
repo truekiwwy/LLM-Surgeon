@@ -1,7 +1,13 @@
-//! Where the supervised mistral.rs puts a model's layers: all on the GPU, the first N on the
-//! GPU and the rest in RAM (`-n 0:N`), or the CPU. Sizes come from the weight files (bytes
-//! per layer as stored, scaled for ISQ), the KV cache from the attention shape at
-//! `max_seq_len`, the budget from the VRAM and RAM free when the model is selected.
+//! Where the supervised mistral.rs puts a model, tried in this order so the decode graphs stay
+//! on as long as possible:
+//! 1. everything on the GPU at the requested context;
+//! 2. everything on the GPU at a shorter context (16384, then 8192);
+//! 3. the token embeddings in RAM (`--cpu-embeddings`), every layer and the head on the GPU;
+//! 4. the first N layers on the GPU and the rest in RAM (`-n 0:N`), or the CPU alone.
+//!
+//! Sizes come from the weight files (bytes per layer as loaded: scaled for ISQ, i-quants at
+//! the size mistral.rs repacks them to), the KV cache from the attention shape, the budget
+//! from the VRAM and RAM free when the model is selected.
 
 use std::fs::File;
 use std::io::Read;
@@ -10,6 +16,7 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::patch::gguf::mapping::{OUTPUT, TOKEN_EMBD};
 use crate::patch::gguf::{merge, GgmlType};
 
 /// VRAM kept free for the runtime context, activations, decode graphs and the sampler.
@@ -28,6 +35,9 @@ pub struct Footprint {
     pub layer_bytes: Vec<u64>,
     /// Embeddings, output head, final norm, MTP or vision towers: kept with layer 0.
     pub other_bytes: u64,
+    /// The input embeddings inside `other_bytes` that `--cpu-embeddings` keeps in RAM; 0 when
+    /// they are tied to the output head (the head needs them on the GPU).
+    pub embed_bytes: u64,
     /// Bits per weight of the stored layers (ISQ scales from it); 0 for GGUF.
     pub source_bits: u32,
     /// K and V of one token, all layers together.
@@ -52,6 +62,9 @@ pub enum Mode {
 #[derive(Debug, Clone, Serialize)]
 pub struct Placement {
     pub mode: Mode,
+    /// 1 to 4 as in the module docs; 0 for the CPU alone.
+    pub tier: u8,
+    pub cpu_embeddings: bool,
     pub gpu_layers: usize,
     pub total_layers: usize,
     pub max_seq_len: usize,
@@ -77,6 +90,9 @@ impl Placement {
             ],
         };
         args.extend(["--max-seq-len".into(), self.max_seq_len.to_string()]);
+        if self.cpu_embeddings {
+            args.push("--cpu-embeddings".into());
+        }
         if let Some(isq) = &self.isq {
             args.extend(["--isq".into(), isq.clone()]);
         }
@@ -89,8 +105,15 @@ impl Placement {
             Some(free) => format!("VRAM {:.1}/{:.1} GiB", gib(self.vram_needed), gib(free)),
             None => "no GPU".into(),
         };
+        let tier = match self.tier {
+            1 => "tier 1, all on the GPU",
+            2 => "tier 2, all on the GPU with a shorter context",
+            3 => "tier 3, embeddings in RAM",
+            4 => "tier 4, layers split",
+            _ => "CPU",
+        };
         format!(
-            "{:?}: {}/{} layers on the GPU, {vram}, RAM {:.1}/{:.1} GiB, context {}",
+            "{:?} ({tier}): {}/{} layers on the GPU, {vram}, RAM {:.1}/{:.1} GiB, context {}",
             self.mode,
             self.gpu_layers,
             self.total_layers,
@@ -118,6 +141,13 @@ fn isq_bits(isq: &str) -> Option<f64> {
     })
 }
 
+/// Contexts tried for a GPU-only placement: the requested one, then 16384 and 8192 when shorter.
+fn context_ladder(max_seq_len: usize) -> Vec<usize> {
+    let mut ladder = vec![max_seq_len];
+    ladder.extend([16384, 8192].into_iter().filter(|&c| c < max_seq_len));
+    ladder
+}
+
 /// The placement of `fp` in `vram_free` (none: no usable GPU) and `ram_available`.
 pub fn plan(
     fp: &Footprint,
@@ -136,13 +166,61 @@ pub fn plan(
             (bits / f64::from(fp.source_bits)).min(1.0)
         }
     };
-    let layers = fp.layers().max(1) as u64;
-    let kv_layer = fp.kv_bytes_per_token * max_seq_len as u64 / layers;
-    let cost: Vec<u64> = fp
+    let weights: Vec<u64> = fp
         .layer_bytes
         .iter()
-        .map(|&b| (b as f64 * ratio).ceil() as u64 + kv_layer)
+        .map(|&b| (b as f64 * ratio).ceil() as u64)
         .collect();
+    let total_layers = weights.len();
+    let placement = |tier, mode, gpu_layers, max_seq_len, vram_needed, ram_needed| Placement {
+        mode,
+        tier,
+        cpu_embeddings: tier == 3,
+        gpu_layers,
+        total_layers,
+        max_seq_len,
+        isq: isq.map(str::to_owned),
+        vram_free,
+        vram_needed,
+        ram_available,
+        ram_needed,
+    };
+
+    if let Some(free) = vram_free {
+        let ladder = context_ladder(max_seq_len);
+        let on_gpu = |ctx: usize, embed_in_ram: u64| {
+            weights.iter().sum::<u64>() + fp.other_bytes - embed_in_ram
+                + VRAM_RESERVE
+                + fp.kv_bytes_per_token * ctx as u64
+        };
+        for (i, &ctx) in ladder.iter().enumerate() {
+            let need = on_gpu(ctx, 0);
+            if need <= free {
+                let tier = if i == 0 { 1 } else { 2 };
+                return Ok(placement(tier, Mode::Gpu, total_layers, ctx, need, 0));
+            }
+        }
+        if fp.embed_bytes > 0 && fp.embed_bytes + RAM_RESERVE <= ram_available {
+            for &ctx in &ladder {
+                let need = on_gpu(ctx, fp.embed_bytes);
+                if need <= free {
+                    return Ok(placement(
+                        3,
+                        Mode::Gpu,
+                        total_layers,
+                        ctx,
+                        need,
+                        fp.embed_bytes,
+                    ));
+                }
+            }
+        }
+    }
+
+    // Tier 4: as many layers as fit on the GPU at the requested context, the rest in RAM.
+    let layers = total_layers.max(1) as u64;
+    let kv_layer = fp.kv_bytes_per_token * max_seq_len as u64 / layers;
+    let cost: Vec<u64> = weights.iter().map(|&b| b + kv_layer).collect();
     let fixed = fp.other_bytes + VRAM_RESERVE;
     let mut gpu_layers = 0;
     let mut vram_needed = 0;
@@ -178,17 +256,15 @@ pub fn plan(
             RAM_RESERVE >> 30
         ));
     }
-    Ok(Placement {
+    let tier = if mode == Mode::Cpu { 0 } else { 4 };
+    Ok(placement(
+        tier,
         mode,
         gpu_layers,
-        total_layers: cost.len(),
         max_seq_len,
-        isq: isq.map(str::to_owned),
-        vram_free,
         vram_needed,
-        ram_available,
         ram_needed,
-    })
+    ))
 }
 
 /// The decoder layer a tensor belongs to (`model.layers.N.`, `blk.N.`); `None` for the
@@ -267,20 +343,45 @@ fn gguf_footprint(model: &Path) -> Result<Footprint, String> {
     let head_dim = key("attention.key_length")
         .or_else(|| key("embedding_length").map(|e| e / heads))
         .unwrap_or(0);
-    let tensors = s
-        .tensors
-        .iter()
-        .map(|(n, b, t, _)| (n.clone(), *b, GgmlType(*t).name()));
+    let tensors = s.tensors.iter().map(|(n, b, t, e)| {
+        (
+            n.clone(),
+            loaded_bytes(*b, GgmlType(*t), *e),
+            GgmlType(*t).name(),
+        )
+    });
     let (layer_bytes, other_bytes, dominant) = bucket(tensors, layers as usize);
+    let has = |name: &str| s.tensors.iter().any(|t| t.0 == name);
+    let embed_bytes = match has(OUTPUT) {
+        true => s
+            .tensors
+            .iter()
+            .find(|t| t.0 == TOKEN_EMBD)
+            .map_or(0, |(_, b, t, e)| loaded_bytes(*b, GgmlType(*t), *e)),
+        false => 0,
+    };
     Ok(Footprint {
         format: format!("GGUF {dominant}"),
         parameters: s.tensors.iter().map(|t| t.3).sum(),
         layer_bytes,
         other_bytes,
+        embed_bytes,
         source_bits: 0,
         kv_bytes_per_token: kv_per_token(kv_heads, head_dim, layers),
         split_parts: s.parts,
     })
+}
+
+/// Bytes of a GGUF tensor once loaded by mistral.rs: the i-quants have no GPU kernels and are
+/// repacked, IQ4_XS to Q4_K, the others to Q8_0.
+// shortcut: IQ4_NL is counted as Q8_0 though rows that fill whole Q4_K blocks go to Q4_K
+// (llama.cpp writes IQ4_NL where they do not), refine if an IQ4_NL model gets planned short.
+fn loaded_bytes(bytes: u64, ty: GgmlType, elements: u64) -> u64 {
+    match ty.0 {
+        23 => elements / 256 * 144,
+        _ if ty.is_iq() => elements / 32 * 34,
+        _ => bytes,
+    }
 }
 
 fn dtype_bits(dtype: &str) -> u32 {
@@ -361,8 +462,20 @@ fn safetensors_footprint(model: &Path) -> Result<Footprint, String> {
             tensors.push((name, bytes, dtype));
         }
     }
+    let untied = tensors
+        .iter()
+        .any(|(n, _, _)| n.ends_with("lm_head.weight"));
+    let embed_bytes = match untied {
+        true => tensors
+            .iter()
+            .filter(|(n, _, _)| n.ends_with("embed_tokens.weight") && layer_index(n).is_none())
+            .map(|(_, b, _)| *b)
+            .sum(),
+        false => 0,
+    };
     let (layer_bytes, other_bytes, dominant) = bucket(tensors.into_iter(), layers as usize);
     Ok(Footprint {
+        embed_bytes,
         source_bits: dtype_bits(&dominant),
         format: format!("SafeTensors {dominant}"),
         parameters,
@@ -385,6 +498,7 @@ mod tests {
             parameters: 0,
             layer_bytes: vec![layer; layers],
             other_bytes: other,
+            embed_bytes: 0,
             source_bits: 16,
             kv_bytes_per_token: kv_per_token,
             split_parts: 1,
@@ -434,12 +548,83 @@ mod tests {
     }
 
     #[test]
-    fn the_kv_cache_of_a_long_context_takes_layers_off_the_gpu() {
+    fn a_long_context_is_trimmed_before_layers_leave_the_gpu() {
+        // 8 GiB of layers, 1 GiB of other weights, 4 GiB of KV at 32768 (2 at 16384).
         let fp = model(32, GIB / 4, GIB, 128 * 1024);
         let short = plan(&fp, Some(12 * GIB), 40 * GIB, 4096, None).unwrap();
+        assert_eq!(
+            (short.tier, short.mode, short.max_seq_len),
+            (1, Mode::Gpu, 4096)
+        );
         let long = plan(&fp, Some(12 * GIB), 40 * GIB, 32768, None).unwrap();
-        assert_eq!(short.mode, Mode::Gpu);
-        assert!(long.gpu_layers < short.gpu_layers);
+        assert_eq!(
+            (long.tier, long.mode, long.max_seq_len),
+            (2, Mode::Gpu, 16384)
+        );
+        assert_eq!(long.engine_args("hip:0")[3], "16384");
+        let split = plan(&fp, Some(10 * GIB), 40 * GIB, 32768, None).unwrap();
+        assert_eq!(
+            (split.tier, split.mode, split.max_seq_len),
+            (4, Mode::Hybrid, 32768)
+        );
+    }
+
+    #[test]
+    fn the_placement_climbs_four_tiers_as_the_vram_shrinks() {
+        // 7 GiB of layers, 1.5 GiB of other weights with 1 GiB of untied embeddings, KV of
+        // 1.75 GiB at 32768, 0.875 at 16384, 0.4375 at 8192, 1 GiB of reserve.
+        let fp = Footprint {
+            embed_bytes: GIB,
+            ..model(28, GIB / 4, 3 * GIB / 2, 56 * 1024)
+        };
+        let at = |free: u64| plan(&fp, Some(free), 40 * GIB, 32768, None).unwrap();
+
+        let t1 = at(12 * GIB);
+        assert_eq!(
+            (t1.tier, t1.max_seq_len, t1.cpu_embeddings),
+            (1, 32768, false)
+        );
+        let t2 = at(21 * GIB / 2);
+        assert_eq!((t2.tier, t2.mode, t2.max_seq_len), (2, Mode::Gpu, 16384));
+        let t3 = at(19 * GIB / 2);
+        assert_eq!(
+            (t3.tier, t3.mode, t3.gpu_layers, t3.max_seq_len),
+            (3, Mode::Gpu, 28, 16384)
+        );
+        assert_eq!(t3.ram_needed, GIB);
+        assert_eq!(
+            t3.engine_args("hip:0"),
+            [
+                "--device",
+                "hip:0",
+                "--max-seq-len",
+                "16384",
+                "--cpu-embeddings"
+            ]
+        );
+        let t4 = at(8 * GIB);
+        assert_eq!(
+            (t4.tier, t4.mode, t4.gpu_layers, t4.cpu_embeddings),
+            (4, Mode::Hybrid, 17, false)
+        );
+        assert!(t4
+            .describe()
+            .starts_with("Hybrid (tier 4, layers split): 17/28 layers"));
+    }
+
+    #[test]
+    fn tied_embeddings_never_leave_the_gpu() {
+        let fp = model(28, GIB / 4, 3 * GIB / 2, 56 * 1024);
+        let p = plan(&fp, Some(19 * GIB / 2), 40 * GIB, 32768, None).unwrap();
+        assert_eq!((p.tier, p.cpu_embeddings), (4, false));
+    }
+
+    #[test]
+    fn i_quants_are_counted_at_their_repacked_size() {
+        assert_eq!(loaded_bytes(136, GgmlType(23), 256), 144);
+        assert_eq!(loaded_bytes(74, GgmlType(17), 256), 272);
+        assert_eq!(loaded_bytes(18, GgmlType(20), 32), 34);
+        assert_eq!(loaded_bytes(144, GgmlType(12), 256), 144);
     }
 
     #[test]

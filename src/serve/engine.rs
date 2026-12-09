@@ -132,7 +132,7 @@ static OPTIONS: Mutex<Option<EngineOptions>> = Mutex::new(None);
 static STOPPING: AtomicBool = AtomicBool::new(false);
 
 pub const DEFAULT_PORT: u16 = 8081;
-pub const DEFAULT_MAX_SEQ_LEN: usize = 16384;
+pub const DEFAULT_MAX_SEQ_LEN: usize = 32768;
 
 /// Sets the engine of this process (`--engine-port`, `--mistralrs-bin`); before any use.
 pub fn configure(opts: EngineOptions) {
@@ -437,7 +437,7 @@ impl Supervisor {
                 "split_parts": r.footprint.split_parts,
                 "placement": r.placement,
                 "layout": r.placement.describe(),
-                "max_seq_len": r.select.max_seq_len,
+                "max_seq_len": r.placement.max_seq_len,
                 "load_seconds": r.load_seconds,
                 "gpu_only": r.placement.mode == Mode::Gpu,
             }),

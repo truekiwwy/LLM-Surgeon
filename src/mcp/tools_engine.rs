@@ -25,7 +25,9 @@ pub struct SelectToolArgs {
     #[schemars(description = "SafeTensors folder or GGUF file (a split GGUF by its first part).")]
     pub model: PathBuf,
     #[serde(default)]
-    #[schemars(description = "Context the KV cache is sized for. Default 16384.")]
+    #[schemars(
+        description = "Context the KV cache is sized for. Default 32768, trimmed to 16384 then 8192 when that keeps the whole model on the GPU."
+    )]
     pub max_seq_len: Option<usize>,
     #[serde(default)]
     #[schemars(description = "In-situ quantization of a SafeTensors model (Q4K, Q8_0...).")]

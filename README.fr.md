@@ -153,7 +153,7 @@ Autres commandes : `compose`, `autotune`, `diff`, `lora merge`, `lora extract`, 
 
 Il est approché sur gemma2 et gemma3 : une norme apprise après chaque sous-couche réinjecte une partie de la direction, et `apply` refuse une ablation approchée sauf si `--accept-approximate` est donné. gpt_oss est intégré mais son ablation par les poids est refusée (`unsupported` : experts MXFP4 fusionnés avec un biais). La passe avant native (extraction et génération native) existe pour llama/mistral, qwen2, qwen3, mistral3 (Mistral Small 3.1/3.2, Ministral 3), qwen3_moe, gemma2, gemma3 et gpt_oss ; elle est vérifiée contre transformers. Qwen2-MoE, DeepSeek, Phi-3, Falcon, Command-R et Gemma 1 n'en ont pas.
 
-Le patch GGUF gère F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K et Q6_K. Un GGUF en plusieurs parties (`name-00001-of-0000N.gguf`) est fusionné une fois dans `name.gguf` à côté de ses parties, qui restent intactes ; les fichiers big-endian ne sont pas pris en charge. Détails et exactitude : [REFERENCE.md](docs/REFERENCE.md#formats).
+Le patch GGUF gère F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K et Q6_K ; les cibles i-quant (IQ1_S à IQ4_XS) sont refusées avant toute écriture (inspect et bench fonctionnent). Un GGUF en plusieurs parties (`name-00001-of-0000N.gguf`) est fusionné une fois dans `name.gguf` à côté de ses parties, qui restent intactes ; les fichiers big-endian ne sont pas pris en charge. Détails et exactitude : [REFERENCE.md](docs/REFERENCE.md#formats).
 
 <a id="backends"></a>
 ### Backends d'inférence
