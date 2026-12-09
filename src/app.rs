@@ -2510,6 +2510,29 @@ fn core_apply_gguf(
         .with_kind("model_error")
     })?;
     let mut warnings: Vec<String> = patch.warnings.iter().map(ToString::to_string).collect();
+    // A split model is patched as one file, merged beside its parts once, then reused.
+    let model = match gguf::merge::single_file(&model) {
+        Ok(merged) if merged != model => {
+            warnings.push(tr!(
+                "split model: its parts were merged into {}, which is the file patched",
+                "modèle scindé : ses parties ont été fusionnées dans {}, le fichier patché",
+                merged.display()
+            ));
+            merged
+        }
+        Ok(_) => model,
+        Err(e) => {
+            return Err(Outcome::fail(
+                exit::GENERAL,
+                tr!(
+                    "{}: merging the split model failed: {e}",
+                    "{} : la fusion du modèle scindé a échoué : {e}",
+                    model.display()
+                ),
+            )
+            .with_kind("model_error"))
+        }
+    };
     if opts.force_no_backup && !request.dry_run {
         warnings.push(
             crate::i18n::pick(
