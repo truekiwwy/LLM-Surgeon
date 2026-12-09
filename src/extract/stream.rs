@@ -24,6 +24,21 @@ use super::weights::{
 };
 use super::{ExtractEvent, ExtractObserver, ExtractRequest, MemoryPlan, PromptSet};
 
+/// Where the layers run: HIP device 0 on a ROCm build (one layer and the residual stream at a
+/// time, so any model the disk holds fits), the CPU otherwise or with `WEIGHT_SURGEON_GPU=none`.
+/// GPU sums are not in the CPU order: the pooled values match to rounding, not bit for bit.
+pub(super) fn compute_device() -> Device {
+    #[cfg(feature = "rocm")]
+    {
+        if std::env::var("WEIGHT_SURGEON_GPU").map_or(true, |v| v != "none") {
+            if let Ok(device) = Device::new_hip(0) {
+                return device;
+            }
+        }
+    }
+    Device::Cpu
+}
+
 /// The heaviest layer of `0..=deepest`: its elements, and its largest tensor as stored.
 /// Checks every tensor of those layers (names, shapes, dtypes) before anything is read.
 pub(super) fn largest_layer(
@@ -132,7 +147,7 @@ pub(super) fn capture(
     layers: &[usize],
     observer: &mut dyn ExtractObserver,
 ) -> Result<[Vec<Vec<Vec<f64>>>; 2]> {
-    let device = Device::Cpu;
+    let device = compute_device();
     let deepest = layers.iter().copied().max().unwrap_or(req.layer);
     let point = req.site.hook_point();
     let sets = [PromptSet::Pos, PromptSet::Neg];
