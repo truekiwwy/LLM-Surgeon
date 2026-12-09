@@ -3,7 +3,10 @@
 //! 1. everything on the GPU at the requested context;
 //! 2. everything on the GPU at a shorter context (16384, then 8192);
 //! 3. the token embeddings in RAM (`--cpu-embeddings`), every layer and the head on the GPU;
-//! 4. the first N layers on the GPU and the rest in RAM (`-n 0:N`), or the CPU alone.
+//! 4. MoE models: the routed experts of the last N layers in RAM (`--n-cpu-moe N`, `--cpu-moe`
+//!    when N is every layer), the fewest that fit; attention, routers, shared experts and the
+//!    other experts stay on the GPU, with the embeddings in RAM when they can leave;
+//! 5. the first N layers on the GPU and the rest in RAM (`-n 0:N`), or the CPU alone.
 //!
 //! Sizes come from the weight files (bytes per layer as loaded: scaled for ISQ, i-quants at
 //! the size mistral.rs repacks them to), the KV cache from the attention shape, the budget
@@ -21,6 +24,11 @@ use crate::patch::gguf::{merge, GgmlType};
 
 /// VRAM kept free for the runtime context, activations, decode graphs and the sampler.
 pub const VRAM_RESERVE: u64 = 1 << 30;
+/// What mistral.rs keeps free when it sizes a `--pa-context-len` pool after loading (1.5 GiB under
+/// WSL, 512 MiB elsewhere): tier 4 pins the pool, so it charges this too.
+// shortcut: the WSL value everywhere, which costs native Linux one more expert layer in RAM; read
+// '/dev/dxg' like mistral.rs if that ever matters.
+const ENGINE_POOL_FLOOR: u64 = 3 << 29;
 /// RAM kept free for the system and surgeon itself.
 pub const RAM_RESERVE: u64 = 2 << 30;
 /// mistral.rs keeps K and V in BF16 unless told otherwise.
@@ -38,6 +46,9 @@ pub struct Footprint {
     /// The input embeddings inside `other_bytes` that `--cpu-embeddings` keeps in RAM; 0 when
     /// they are tied to the output head (the head needs them on the GPU).
     pub embed_bytes: u64,
+    /// Routed MoE experts inside each entry of `layer_bytes` (`ffn_*_exps`, `.experts.`), what
+    /// `--n-cpu-moe` keeps in RAM; all 0 for a dense model.
+    pub expert_bytes: Vec<u64>,
     /// Bits per weight of the stored layers (ISQ scales from it); 0 for GGUF.
     pub source_bits: u32,
     /// K and V of one token, all layers together.
@@ -59,10 +70,21 @@ pub enum Mode {
     Cpu,
 }
 
+/// Where the routed experts of a MoE model are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MoeSplit {
+    /// The trailing layers whose routed experts are in RAM: the `--n-cpu-moe` value.
+    pub cpu_moe_layers: usize,
+    pub gpu_expert_layers: usize,
+    pub cpu_expert_layers: usize,
+    pub vram_used_mb: u64,
+    pub ram_used_mb: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Placement {
     pub mode: Mode,
-    /// 1 to 4 as in the module docs; 0 for the CPU alone.
+    /// 1 to 5 as in the module docs; 0 for the CPU alone.
     pub tier: u8,
     pub cpu_embeddings: bool,
     pub gpu_layers: usize,
@@ -73,6 +95,9 @@ pub struct Placement {
     pub vram_needed: u64,
     pub ram_available: u64,
     pub ram_needed: u64,
+    /// MoE models only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moe: Option<MoeSplit>,
 }
 
 impl Placement {
@@ -82,16 +107,34 @@ impl Placement {
         let mut args = match self.mode {
             Mode::Cpu => vec!["--cpu".to_string()],
             Mode::Gpu => vec!["--device".into(), gpu_device.into()],
-            Mode::Hybrid => vec![
-                "--device".into(),
-                gpu_device.into(),
-                "-n".into(),
-                format!("0:{}", self.gpu_layers),
-            ],
+            Mode::Hybrid => {
+                let mut args = vec!["--device".to_string(), gpu_device.into()];
+                if self.gpu_layers < self.total_layers {
+                    args.extend(["-n".into(), format!("0:{}", self.gpu_layers)]);
+                }
+                args
+            }
         };
         args.extend(["--max-seq-len".into(), self.max_seq_len.to_string()]);
         if self.cpu_embeddings {
             args.push("--cpu-embeddings".into());
+        }
+        match self.moe.as_ref().map_or(0, |m| m.cpu_moe_layers) {
+            0 => {}
+            n => {
+                match n >= self.total_layers {
+                    true => args.push("--cpu-moe".into()),
+                    false => args.extend(["--n-cpu-moe".into(), n.to_string()]),
+                }
+                // N was sized for a KV cache of this context: the engine's default pool (a share
+                // of the total VRAM) would be smaller. --fit-ctx shrinks it, loudly, if the
+                // desktop took VRAM since the plan.
+                args.extend([
+                    "--pa-context-len".into(),
+                    self.max_seq_len.to_string(),
+                    "--fit-ctx".into(),
+                ]);
+            }
         }
         if let Some(isq) = &self.isq {
             args.extend(["--isq".into(), isq.clone()]);
@@ -106,11 +149,15 @@ impl Placement {
             None => "no GPU".into(),
         };
         let tier = match self.tier {
-            1 => "tier 1, all on the GPU",
-            2 => "tier 2, all on the GPU with a shorter context",
-            3 => "tier 3, embeddings in RAM",
-            4 => "tier 4, layers split",
-            _ => "CPU",
+            1 => "tier 1, all on the GPU".to_string(),
+            2 => "tier 2, all on the GPU with a shorter context".into(),
+            3 => "tier 3, embeddings in RAM".into(),
+            4 => format!(
+                "tier 4, routed experts of {} layers in RAM",
+                self.moe.as_ref().map_or(0, |m| m.cpu_moe_layers)
+            ),
+            5 => "tier 5, layers split".into(),
+            _ => "CPU".into(),
         };
         format!(
             "{:?} ({tier}): {}/{} layers on the GPU, {vram}, RAM {:.1}/{:.1} GiB, context {}",
@@ -166,11 +213,14 @@ pub fn plan(
             (bits / f64::from(fp.source_bits)).min(1.0)
         }
     };
-    let weights: Vec<u64> = fp
-        .layer_bytes
-        .iter()
-        .map(|&b| (b as f64 * ratio).ceil() as u64)
-        .collect();
+    let scale = |bytes: &[u64]| -> Vec<u64> {
+        bytes
+            .iter()
+            .map(|&b| (b as f64 * ratio).ceil() as u64)
+            .collect()
+    };
+    let weights = scale(&fp.layer_bytes);
+    let experts = scale(&fp.expert_bytes);
     let total_layers = weights.len();
     let placement = |tier, mode, gpu_layers, max_seq_len, vram_needed, ram_needed| Placement {
         mode,
@@ -184,6 +234,7 @@ pub fn plan(
         vram_needed,
         ram_available,
         ram_needed,
+        moe: moe_split(&experts, gpu_layers, 0, vram_needed, ram_needed),
     };
 
     if let Some(free) = vram_free {
@@ -215,9 +266,35 @@ pub fn plan(
                 }
             }
         }
+        // Tier 4: every layer on the GPU but the routed experts of the last N layers, the
+        // fewest that fit at the requested context. Moving the embeddings first is cheaper.
+        if experts.iter().any(|&b| b > 0) {
+            let embed = match fp.embed_bytes + RAM_RESERVE <= ram_available {
+                true => fp.embed_bytes,
+                false => 0,
+            };
+            let whole = on_gpu(max_seq_len, embed) + ENGINE_POOL_FLOOR;
+            let mut offloaded = 0;
+            for n in 1..=total_layers {
+                offloaded += experts[total_layers - n];
+                let ram_needed = embed + offloaded;
+                if ram_needed + RAM_RESERVE > ram_available {
+                    break;
+                }
+                let need = whole - offloaded;
+                if need <= free {
+                    return Ok(Placement {
+                        mode: Mode::Hybrid,
+                        cpu_embeddings: embed > 0,
+                        moe: moe_split(&experts, total_layers, n, need, ram_needed),
+                        ..placement(4, Mode::Hybrid, total_layers, max_seq_len, need, ram_needed)
+                    });
+                }
+            }
+        }
     }
 
-    // Tier 4: as many layers as fit on the GPU at the requested context, the rest in RAM.
+    // Tier 5: as many layers as fit on the GPU at the requested context, the rest in RAM.
     let layers = total_layers.max(1) as u64;
     let kv_layer = fp.kv_bytes_per_token * max_seq_len as u64 / layers;
     let cost: Vec<u64> = weights.iter().map(|&b| b + kv_layer).collect();
@@ -256,7 +333,7 @@ pub fn plan(
             RAM_RESERVE >> 30
         ));
     }
-    let tier = if mode == Mode::Cpu { 0 } else { 4 };
+    let tier = if mode == Mode::Cpu { 0 } else { 5 };
     Ok(placement(
         tier,
         mode,
@@ -286,19 +363,52 @@ fn layer_index(name: &str) -> Option<usize> {
         .and_then(|w| w[1].parse().ok())
 }
 
-/// Sums the tensors of a model into per-layer and other bytes, with the dominant type of the
-/// layers by bytes.
+/// A routed MoE expert (`blk.N.ffn_up_exps`, `layers.N.mlp.experts.M.up_proj`), what
+/// `--n-cpu-moe` moves to RAM. Routers and shared experts (`_shexp`, `shared_expert`) are not.
+fn is_routed_expert(name: &str) -> bool {
+    name.contains("_exps.") || name.contains(".experts.")
+}
+
+/// How the routed experts of a MoE model sit when the first `gpu_layers` layers are on the GPU
+/// and the last `cpu_moe_layers` keep theirs in RAM; None for a dense model.
+fn moe_split(
+    experts: &[u64],
+    gpu_layers: usize,
+    cpu_moe_layers: usize,
+    vram_needed: u64,
+    ram_needed: u64,
+) -> Option<MoeSplit> {
+    if !experts.iter().any(|&b| b > 0) {
+        return None;
+    }
+    let gpu_end = gpu_layers.min(experts.len().saturating_sub(cpu_moe_layers));
+    let count = |layers: &[u64]| layers.iter().filter(|&&b| b > 0).count();
+    Some(MoeSplit {
+        cpu_moe_layers,
+        gpu_expert_layers: count(&experts[..gpu_end]),
+        cpu_expert_layers: count(&experts[gpu_end..]),
+        vram_used_mb: vram_needed >> 20,
+        ram_used_mb: ram_needed >> 20,
+    })
+}
+
+/// Sums the tensors of a model into per-layer bytes, the routed experts among them, and other
+/// bytes, with the dominant type of the layers by bytes.
 fn bucket(
     tensors: impl Iterator<Item = (String, u64, String)>,
     layers: usize,
-) -> (Vec<u64>, u64, String) {
+) -> (Vec<u64>, Vec<u64>, u64, String) {
     let mut layer_bytes = vec![0u64; layers];
+    let mut expert_bytes = vec![0u64; layers];
     let mut other = 0;
     let mut by_type: Vec<(String, u64)> = Vec::new();
     for (name, bytes, ty) in tensors {
         match layer_index(&name).filter(|&i| i < layers) {
             Some(i) => {
                 layer_bytes[i] += bytes;
+                if is_routed_expert(&name) {
+                    expert_bytes[i] += bytes;
+                }
                 match by_type.iter_mut().find(|(t, _)| *t == ty) {
                     Some((_, b)) => *b += bytes,
                     None => by_type.push((ty, bytes)),
@@ -312,7 +422,7 @@ fn bucket(
         .max_by_key(|(_, b)| *b)
         .map(|(t, _)| t)
         .unwrap_or_default();
-    (layer_bytes, other, dominant)
+    (layer_bytes, expert_bytes, other, dominant)
 }
 
 /// K+V bytes of one token over all attention layers: `2 * kv_heads * head_dim` per layer.
@@ -350,7 +460,7 @@ fn gguf_footprint(model: &Path) -> Result<Footprint, String> {
             GgmlType(*t).name(),
         )
     });
-    let (layer_bytes, other_bytes, dominant) = bucket(tensors, layers as usize);
+    let (layer_bytes, expert_bytes, other_bytes, dominant) = bucket(tensors, layers as usize);
     let has = |name: &str| s.tensors.iter().any(|t| t.0 == name);
     let embed_bytes = match has(OUTPUT) {
         true => s
@@ -364,6 +474,7 @@ fn gguf_footprint(model: &Path) -> Result<Footprint, String> {
         format: format!("GGUF {dominant}"),
         parameters: s.tensors.iter().map(|t| t.3).sum(),
         layer_bytes,
+        expert_bytes,
         other_bytes,
         embed_bytes,
         source_bits: 0,
@@ -473,13 +584,15 @@ fn safetensors_footprint(model: &Path) -> Result<Footprint, String> {
             .sum(),
         false => 0,
     };
-    let (layer_bytes, other_bytes, dominant) = bucket(tensors.into_iter(), layers as usize);
+    let (layer_bytes, expert_bytes, other_bytes, dominant) =
+        bucket(tensors.into_iter(), layers as usize);
     Ok(Footprint {
         embed_bytes,
         source_bits: dtype_bits(&dominant),
         format: format!("SafeTensors {dominant}"),
         parameters,
         layer_bytes,
+        expert_bytes,
         other_bytes,
         kv_bytes_per_token: kv_per_token(kv_heads, head_dim, attention_layers),
         split_parts: shards.len(),
@@ -497,6 +610,7 @@ mod tests {
             format: "SafeTensors BF16".into(),
             parameters: 0,
             layer_bytes: vec![layer; layers],
+            expert_bytes: vec![0; layers],
             other_bytes: other,
             embed_bytes: 0,
             source_bits: 16,
@@ -565,12 +679,12 @@ mod tests {
         let split = plan(&fp, Some(10 * GIB), 40 * GIB, 32768, None).unwrap();
         assert_eq!(
             (split.tier, split.mode, split.max_seq_len),
-            (4, Mode::Hybrid, 32768)
+            (5, Mode::Hybrid, 32768)
         );
     }
 
     #[test]
-    fn the_placement_climbs_four_tiers_as_the_vram_shrinks() {
+    fn the_placement_climbs_the_tiers_as_the_vram_shrinks() {
         // 7 GiB of layers, 1.5 GiB of other weights with 1 GiB of untied embeddings, KV of
         // 1.75 GiB at 32768, 0.875 at 16384, 0.4375 at 8192, 1 GiB of reserve.
         let fp = Footprint {
@@ -605,18 +719,116 @@ mod tests {
         let t4 = at(8 * GIB);
         assert_eq!(
             (t4.tier, t4.mode, t4.gpu_layers, t4.cpu_embeddings),
-            (4, Mode::Hybrid, 17, false)
+            (5, Mode::Hybrid, 17, false)
         );
+        assert!(t4.moe.is_none(), "a dense model");
         assert!(t4
             .describe()
-            .starts_with("Hybrid (tier 4, layers split): 17/28 layers"));
+            .starts_with("Hybrid (tier 5, layers split): 17/28 layers"));
+    }
+
+    #[test]
+    fn routed_experts_are_told_from_routers_and_shared_experts() {
+        for routed in [
+            "blk.3.ffn_gate_exps.weight",
+            "blk.3.ffn_down_exps.weight",
+            "model.layers.3.mlp.experts.7.up_proj.weight",
+            "model.layers.3.mlp.experts.gate_up_proj",
+            "model.layers.3.block_sparse_moe.experts.0.w1.weight",
+        ] {
+            assert!(is_routed_expert(routed), "{routed}");
+        }
+        for kept in [
+            "blk.3.ffn_gate_inp.weight",
+            "blk.3.ffn_up_shexp.weight",
+            "model.layers.3.mlp.gate.weight",
+            "model.layers.3.mlp.shared_expert.up_proj.weight",
+            "model.layers.3.mlp.shared_experts.down_proj.weight",
+            "model.layers.3.self_attn.q_proj.weight",
+        ] {
+            assert!(!is_routed_expert(kept), "{kept}");
+        }
+    }
+
+    #[test]
+    fn a_moe_model_moves_the_fewest_routed_experts_before_any_layer() {
+        // 4 layers of 2 GiB holding 3/2 GiB of routed experts each, 1 GiB of other weights with
+        // 1/2 GiB of untied embeddings, no KV, 1 GiB of reserve: 10 GiB whole, 9.5 GiB without
+        // the embeddings; tier 4 adds the 1.5 GiB engine pool floor, then saves 3/2 GiB per layer
+        // whose experts leave: 9.5, 8, 6.5, 5 GiB.
+        let fp = Footprint {
+            embed_bytes: GIB / 2,
+            expert_bytes: vec![3 * GIB / 2; 4],
+            ..model(4, 2 * GIB, GIB, 0)
+        };
+        let at = |free: u64| plan(&fp, Some(free), 40 * GIB, 4096, None).unwrap();
+
+        let whole = at(10 * GIB);
+        assert_eq!((whole.tier, whole.mode), (1, Mode::Gpu));
+        assert_eq!(
+            whole
+                .moe
+                .as_ref()
+                .map(|m| (m.gpu_expert_layers, m.cpu_expert_layers)),
+            Some((4, 0))
+        );
+        assert_eq!(at(19 * GIB / 2).tier, 3);
+
+        let two = at(8 * GIB);
+        assert_eq!(
+            (two.tier, two.mode, two.gpu_layers, two.cpu_embeddings),
+            (4, Mode::Hybrid, 4, true)
+        );
+        assert_eq!(
+            two.moe,
+            Some(MoeSplit {
+                cpu_moe_layers: 2,
+                gpu_expert_layers: 2,
+                cpu_expert_layers: 2,
+                vram_used_mb: 8 * 1024,
+                ram_used_mb: 7 * 512,
+            })
+        );
+        assert_eq!(
+            two.engine_args("hip:0"),
+            [
+                "--device",
+                "hip:0",
+                "--max-seq-len",
+                "4096",
+                "--cpu-embeddings",
+                "--n-cpu-moe",
+                "2",
+                "--pa-context-len",
+                "4096",
+                "--fit-ctx"
+            ]
+        );
+        assert!(two
+            .describe()
+            .starts_with("Hybrid (tier 4, routed experts of 2 layers in RAM): 4/4 layers"));
+
+        let all = at(5 * GIB);
+        assert_eq!(all.moe.as_ref().map(|m| m.cpu_moe_layers), Some(4));
+        assert!(all
+            .engine_args("hip:0")
+            .ends_with(&["--cpu-moe", "--pa-context-len", "4096", "--fit-ctx"].map(String::from)));
+
+        let none = at(2 * GIB);
+        assert_eq!((none.tier, none.mode), (0, Mode::Cpu));
+        assert_eq!(
+            none.moe
+                .as_ref()
+                .map(|m| (m.gpu_expert_layers, m.cpu_expert_layers)),
+            Some((0, 4))
+        );
     }
 
     #[test]
     fn tied_embeddings_never_leave_the_gpu() {
         let fp = model(28, GIB / 4, 3 * GIB / 2, 56 * 1024);
         let p = plan(&fp, Some(19 * GIB / 2), 40 * GIB, 32768, None).unwrap();
-        assert_eq!((p.tier, p.cpu_embeddings), (4, false));
+        assert_eq!((p.tier, p.cpu_embeddings), (5, false));
     }
 
     #[test]
