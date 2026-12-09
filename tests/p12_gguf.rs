@@ -987,11 +987,13 @@ fn a_non_finite_scale_in_the_original_is_refused_before_writing() {
 }
 
 #[test]
-fn split_names_and_non_gguf_files_are_refused() {
+fn a_split_part_without_its_siblings_and_non_gguf_files_are_refused() {
     let f = Fixture::new(mlp_gguf([Q4_K, Q8_0, Q6_K], 1, 24));
     f.vector("v.json", &hidden_vector(1, 1.0));
     let patch = f.patch(json!([op("d", "0", "down_proj", "v.json", "cols", 0.01)]));
-    let split = f.path("m-00001-of-00002.gguf");
+    // Split parts are merged into `<prefix>.gguf` before the patch: a missing part stops it
+    // before anything is written.
+    let split = f.path("n-00001-of-00002.gguf");
     std::fs::copy(&f.model, &split).unwrap();
     let (code, env) = run_json(
         &[
@@ -1006,8 +1008,10 @@ fn split_names_and_non_gguf_files_are_refused() {
     );
     assert_eq!(
         (code, env["error"]["kind"].as_str()),
-        (1, Some("invalid_gguf"))
+        (1, Some("model_error")),
+        "{env}"
     );
+    assert!(!f.path("n.gguf").exists() && !f.path("n.gguf.part").exists());
     let not_gguf = f.path("x.bin");
     std::fs::write(&not_gguf, b"not a model").unwrap();
     let (code, env) = run_json(

@@ -187,6 +187,12 @@
 //!   refusal`, `bench judge-eval`, `pipeline plan`, `pipeline run`; the key `mistralrs_isq`
 //!   of the user configuration). The rewrite added those six entries to `cli_surface.json`
 //!   and nothing else; no tool schema, no output hash moved.
+//! - the served engine (`surgeon serve`): the subcommands `serve` (`--port`, `--host`,
+//!   `--api-key`, `--engine-port`, `--mistralrs-bin`, `--model`, `--max-seq-len`, the sandbox
+//!   options) and the hidden `engine-vram`, with their `help` mirror; `mcp --engine-port` and
+//!   `--mistralrs-bin`; the tools `surgeon_select_model`, `surgeon_engine` and `surgeon_chat`
+//!   (26 tools). Checked by removing them from the new surface, which gives back the previous
+//!   one exactly; only the tool schema hash moved.
 //!
 //! Apart from that value, no entry changed or disappeared, and the only output hashes that moved are the two
 //! schemas, which list those properties; every extraction file is still byte for byte what
@@ -362,8 +368,8 @@ fn mcp_tools_surface_is_unchanged() {
     let current = mcp_tools_surface();
     assert_eq!(
         current.as_array().unwrap().len(),
-        23,
-        "twenty-three MCP tools"
+        26,
+        "twenty-six MCP tools"
     );
     let reference = read_fixture("mcp_tools_surface.json");
     assert!(
