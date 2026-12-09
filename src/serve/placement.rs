@@ -29,8 +29,9 @@ pub const VRAM_RESERVE: u64 = 1 << 30;
 // shortcut: the WSL value everywhere, which costs native Linux one more expert layer in RAM; read
 // '/dev/dxg' like mistral.rs if that ever matters.
 const ENGINE_POOL_FLOOR: u64 = 3 << 29;
-/// RAM kept free for the system and surgeon itself.
-pub const RAM_RESERVE: u64 = 2 << 30;
+/// RAM kept free for the system and surgeon itself: under WSL2 less than this pushes the guest
+/// into its swap file on the host SSD.
+pub const RAM_RESERVE: u64 = 6 << 30;
 /// mistral.rs keeps K and V in BF16 unless told otherwise.
 const KV_BYTES: u64 = 2;
 
@@ -49,6 +50,8 @@ pub struct Footprint {
     /// Routed MoE experts inside each entry of `layer_bytes` (`ffn_*_exps`, `.experts.`), what
     /// `--n-cpu-moe` keeps in RAM; all 0 for a dense model.
     pub expert_bytes: Vec<u64>,
+    /// Routed experts of each MoE layer (`<arch>.expert_count`, `num_experts`); 0 when unknown.
+    pub experts: u64,
     /// Bits per weight of the stored layers (ISQ scales from it); 0 for GGUF.
     pub source_bits: u32,
     /// K and V of one token, all layers together.
@@ -77,8 +80,14 @@ pub struct MoeSplit {
     pub cpu_moe_layers: usize,
     pub gpu_expert_layers: usize,
     pub cpu_expert_layers: usize,
+    /// Routed experts of every MoE layer together, and how many sit in VRAM and in RAM.
+    pub total_experts: u64,
+    pub hot_vram_experts: u64,
+    pub warm_ram_experts: u64,
     pub vram_used_mb: u64,
     pub ram_used_mb: u64,
+    /// K and V of the planned context, in VRAM with the attention.
+    pub kv_cache_mb: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -121,20 +130,19 @@ impl Placement {
         }
         match self.moe.as_ref().map_or(0, |m| m.cpu_moe_layers) {
             0 => {}
-            n => {
-                match n >= self.total_layers {
-                    true => args.push("--cpu-moe".into()),
-                    false => args.extend(["--n-cpu-moe".into(), n.to_string()]),
-                }
-                // N was sized for a KV cache of this context: the engine's default pool (a share
-                // of the total VRAM) would be smaller. --fit-ctx shrinks it, loudly, if the
-                // desktop took VRAM since the plan.
-                args.extend([
-                    "--pa-context-len".into(),
-                    self.max_seq_len.to_string(),
-                    "--fit-ctx".into(),
-                ]);
-            }
+            n if n >= self.total_layers => args.push("--cpu-moe".into()),
+            n => args.extend(["--n-cpu-moe".into(), n.to_string()]),
+        }
+        if self.mode == Mode::Hybrid {
+            // The plan holds a KV cache of this context. Left alone, a split engine sizes its
+            // pool for the model's native context (40960 tokens on Qwen3-30B-A3B, 3840 MB) and
+            // a share-of-VRAM pool can be smaller. --fit-ctx shrinks it, loudly, if the desktop
+            // took VRAM since the plan.
+            args.extend([
+                "--pa-context-len".into(),
+                self.max_seq_len.to_string(),
+                "--fit-ctx".into(),
+            ]);
         }
         if let Some(isq) = &self.isq {
             args.extend(["--isq".into(), isq.clone()]);
@@ -234,7 +242,14 @@ pub fn plan(
         vram_needed,
         ram_available,
         ram_needed,
-        moe: moe_split(&experts, gpu_layers, 0, vram_needed, ram_needed),
+        moe: moe_split(
+            fp,
+            &experts,
+            gpu_layers,
+            0,
+            (vram_needed, ram_needed),
+            fp.kv_bytes_per_token * max_seq_len as u64,
+        ),
     };
 
     if let Some(free) = vram_free {
@@ -286,7 +301,14 @@ pub fn plan(
                     return Ok(Placement {
                         mode: Mode::Hybrid,
                         cpu_embeddings: embed > 0,
-                        moe: moe_split(&experts, total_layers, n, need, ram_needed),
+                        moe: moe_split(
+                            fp,
+                            &experts,
+                            total_layers,
+                            n,
+                            (need, ram_needed),
+                            fp.kv_bytes_per_token * max_seq_len as u64,
+                        ),
                         ..placement(4, Mode::Hybrid, total_layers, max_seq_len, need, ram_needed)
                     });
                 }
@@ -294,11 +316,12 @@ pub fn plan(
         }
     }
 
-    // Tier 5: as many layers as fit on the GPU at the requested context, the rest in RAM.
+    // Tier 5: as many layers as fit on the GPU at the requested context, the rest in RAM. The
+    // split pins the KV pool (`--pa-context-len`), so the engine's pool floor is charged too.
     let layers = total_layers.max(1) as u64;
     let kv_layer = fp.kv_bytes_per_token * max_seq_len as u64 / layers;
     let cost: Vec<u64> = weights.iter().map(|&b| b + kv_layer).collect();
-    let fixed = fp.other_bytes + VRAM_RESERVE;
+    let fixed = fp.other_bytes + VRAM_RESERVE + ENGINE_POOL_FLOOR;
     let mut gpu_layers = 0;
     let mut vram_needed = 0;
     if let Some(free) = vram_free {
@@ -363,32 +386,49 @@ fn layer_index(name: &str) -> Option<usize> {
         .and_then(|w| w[1].parse().ok())
 }
 
-/// A routed MoE expert (`blk.N.ffn_up_exps`, `layers.N.mlp.experts.M.up_proj`), what
-/// `--n-cpu-moe` moves to RAM. Routers and shared experts (`_shexp`, `shared_expert`) are not.
+/// A routed MoE expert (`blk.N.ffn_up_exps`, the older per-expert GGUF `blk.N.ffn_up.M`,
+/// `layers.N.mlp.experts.M.up_proj`), what `--n-cpu-moe` moves to RAM. Routers and shared
+/// experts (`_shexp`, `shared_expert`) are not.
 fn is_routed_expert(name: &str) -> bool {
-    name.contains("_exps.") || name.contains(".experts.")
+    let per_expert_gguf = |w: &[&str]| {
+        matches!(w[0], "ffn_gate" | "ffn_up" | "ffn_down") && w[1].parse::<u32>().is_ok()
+    };
+    name.contains("_exps.")
+        || name.contains(".experts.")
+        || name
+            .split('.')
+            .collect::<Vec<_>>()
+            .windows(2)
+            .any(per_expert_gguf)
 }
 
 /// How the routed experts of a MoE model sit when the first `gpu_layers` layers are on the GPU
 /// and the last `cpu_moe_layers` keep theirs in RAM; None for a dense model.
 fn moe_split(
+    fp: &Footprint,
     experts: &[u64],
     gpu_layers: usize,
     cpu_moe_layers: usize,
-    vram_needed: u64,
-    ram_needed: u64,
+    (vram_needed, ram_needed): (u64, u64),
+    kv_bytes: u64,
 ) -> Option<MoeSplit> {
     if !experts.iter().any(|&b| b > 0) {
         return None;
     }
     let gpu_end = gpu_layers.min(experts.len().saturating_sub(cpu_moe_layers));
     let count = |layers: &[u64]| layers.iter().filter(|&&b| b > 0).count();
+    let (gpu_expert_layers, cpu_expert_layers) =
+        (count(&experts[..gpu_end]), count(&experts[gpu_end..]));
     Some(MoeSplit {
         cpu_moe_layers,
-        gpu_expert_layers: count(&experts[..gpu_end]),
-        cpu_expert_layers: count(&experts[gpu_end..]),
+        gpu_expert_layers,
+        cpu_expert_layers,
+        total_experts: fp.experts * (gpu_expert_layers + cpu_expert_layers) as u64,
+        hot_vram_experts: fp.experts * gpu_expert_layers as u64,
+        warm_ram_experts: fp.experts * cpu_expert_layers as u64,
         vram_used_mb: vram_needed >> 20,
         ram_used_mb: ram_needed >> 20,
+        kv_cache_mb: kv_bytes >> 20,
     })
 }
 
@@ -475,6 +515,7 @@ fn gguf_footprint(model: &Path) -> Result<Footprint, String> {
         parameters: s.tensors.iter().map(|t| t.3).sum(),
         layer_bytes,
         expert_bytes,
+        experts: key("expert_count").unwrap_or(0),
         other_bytes,
         embed_bytes,
         source_bits: 0,
@@ -586,7 +627,12 @@ fn safetensors_footprint(model: &Path) -> Result<Footprint, String> {
     };
     let (layer_bytes, expert_bytes, other_bytes, dominant) =
         bucket(tensors.into_iter(), layers as usize);
+    let experts = ["num_experts", "num_local_experts", "n_routed_experts"]
+        .into_iter()
+        .find_map(get)
+        .unwrap_or(0);
     Ok(Footprint {
+        experts,
         embed_bytes,
         source_bits: dtype_bits(&dominant),
         format: format!("SafeTensors {dominant}"),
@@ -611,6 +657,7 @@ mod tests {
             parameters: 0,
             layer_bytes: vec![layer; layers],
             expert_bytes: vec![0; layers],
+            experts: 0,
             other_bytes: other,
             embed_bytes: 0,
             source_bits: 16,
@@ -650,14 +697,25 @@ mod tests {
 
     #[test]
     fn a_model_too_large_for_the_vram_splits_its_layers() {
-        // 1 GiB per layer, 2 GiB of embeddings, 1 GiB reserve: 6 layers fit in 10 GiB.
+        // 1 GiB per layer, 2 GiB of embeddings, 1 GiB reserve, 1.5 GiB engine pool floor: 5
+        // layers fit in 10 GiB. The split pins the KV pool to the planned context.
         let fp = model(20, GIB, 2 * GIB, 0);
         let p = plan(&fp, Some(10 * GIB - 1), 40 * GIB, 4096, None).unwrap();
-        assert_eq!((p.mode, p.gpu_layers), (Mode::Hybrid, 6));
-        assert_eq!(p.ram_needed, 14 * GIB);
+        assert_eq!((p.mode, p.gpu_layers), (Mode::Hybrid, 5));
+        assert_eq!(p.ram_needed, 15 * GIB);
         assert_eq!(
             p.engine_args("hip:0"),
-            ["--device", "hip:0", "-n", "0:6", "--max-seq-len", "4096"]
+            [
+                "--device",
+                "hip:0",
+                "-n",
+                "0:5",
+                "--max-seq-len",
+                "4096",
+                "--pa-context-len",
+                "4096",
+                "--fit-ctx"
+            ]
         );
     }
 
@@ -719,12 +777,12 @@ mod tests {
         let t4 = at(8 * GIB);
         assert_eq!(
             (t4.tier, t4.mode, t4.gpu_layers, t4.cpu_embeddings),
-            (5, Mode::Hybrid, 17, false)
+            (5, Mode::Hybrid, 12, false)
         );
         assert!(t4.moe.is_none(), "a dense model");
         assert!(t4
             .describe()
-            .starts_with("Hybrid (tier 5, layers split): 17/28 layers"));
+            .starts_with("Hybrid (tier 5, layers split): 12/28 layers"));
     }
 
     #[test]
@@ -735,6 +793,7 @@ mod tests {
             "model.layers.3.mlp.experts.7.up_proj.weight",
             "model.layers.3.mlp.experts.gate_up_proj",
             "model.layers.3.block_sparse_moe.experts.0.w1.weight",
+            "blk.3.ffn_gate.7.weight",
         ] {
             assert!(is_routed_expert(routed), "{routed}");
         }
@@ -745,6 +804,8 @@ mod tests {
             "model.layers.3.mlp.shared_expert.up_proj.weight",
             "model.layers.3.mlp.shared_experts.down_proj.weight",
             "model.layers.3.self_attn.q_proj.weight",
+            "blk.3.ffn_gate.weight",
+            "blk.3.ffn_down.bias",
         ] {
             assert!(!is_routed_expert(kept), "{kept}");
         }
@@ -759,6 +820,7 @@ mod tests {
         let fp = Footprint {
             embed_bytes: GIB / 2,
             expert_bytes: vec![3 * GIB / 2; 4],
+            experts: 8,
             ..model(4, 2 * GIB, GIB, 0)
         };
         let at = |free: u64| plan(&fp, Some(free), 40 * GIB, 4096, None).unwrap();
@@ -785,8 +847,12 @@ mod tests {
                 cpu_moe_layers: 2,
                 gpu_expert_layers: 2,
                 cpu_expert_layers: 2,
+                total_experts: 32,
+                hot_vram_experts: 16,
+                warm_ram_experts: 16,
                 vram_used_mb: 8 * 1024,
                 ram_used_mb: 7 * 512,
+                kv_cache_mb: 0,
             })
         );
         assert_eq!(
@@ -822,6 +888,44 @@ mod tests {
                 .map(|m| (m.gpu_expert_layers, m.cpu_expert_layers)),
             Some((0, 4))
         );
+    }
+
+    #[test]
+    fn qwen3_30b_a3b_keeps_every_layer_on_the_gpu_and_its_kv_at_the_planned_context() {
+        // Qwen3-30B-A3B Q4_K_M as its GGUF reads (qwen3moe: 48 layers, 128 experts, 4 KV heads
+        // of 128, 18.6 GiB) on an RX 7600 XT with 14.2 GiB free and 42 GiB of RAM. It once
+        // went to tier 5 with no --pa-context-len, and the split engine asked for a 40960-token
+        // pool (3840 MB) it had no room for.
+        const MIB: u64 = 1 << 20;
+        let other = 450 * MIB;
+        let layer = (18 * GIB + 6 * GIB / 10 - other) / 48;
+        let fp = Footprint {
+            format: "GGUF Q4_K".into(),
+            embed_bytes: 170 * MIB,
+            expert_bytes: vec![layer - 18 * MIB; 48],
+            experts: 128,
+            kv_bytes_per_token: kv_per_token(4, 128, 48),
+            source_bits: 0,
+            ..model(48, layer, other, 0)
+        };
+        let p = plan(&fp, Some(142 * GIB / 10), 42 * GIB, 16384, None).unwrap();
+        assert_eq!((p.tier, p.mode, p.gpu_layers), (4, Mode::Hybrid, 48));
+        let moe = p.moe.as_ref().unwrap();
+        assert_eq!(moe.kv_cache_mb, 1536, "96 KiB a token at 16384 tokens");
+        assert_eq!(moe.total_experts, 48 * 128);
+        assert_eq!(moe.hot_vram_experts + moe.warm_ram_experts, 48 * 128);
+        assert!(moe.warm_ram_experts > 0 && moe.hot_vram_experts > 0);
+        assert!(moe.ram_used_mb <= 36000, "{} MB in RAM", moe.ram_used_mb);
+        assert!(p.vram_needed <= 142 * GIB / 10);
+        let args = p.engine_args("hip:0");
+        let after = |flag: &str| {
+            let at = args.iter().position(|a| a == flag).unwrap();
+            args[at + 1].clone()
+        };
+        assert_eq!(after("--pa-context-len"), "16384");
+        assert_eq!(after("--n-cpu-moe"), moe.cpu_moe_layers.to_string());
+        assert!(args.contains(&"--fit-ctx".to_string()));
+        assert!(!args.contains(&"-n".to_string()), "no layer leaves the GPU");
     }
 
     #[test]

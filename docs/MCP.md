@@ -702,18 +702,24 @@ Three tools drive a mistral.rs supervised by the server, on its loopback port (`
 | `surgeon_chat` | `prompt` or `messages`, `max_tokens` (256), `temperature` (0) | One chat completion from the served model: `content`, `finish_reason`, `usage`. |
 
 **Placement.** The planner tries five tiers in order, so that the mistral.rs decode graphs stay on
-as long as possible (1 GiB of VRAM is kept for the runtime, 2 GiB of RAM as a reserve):
+as long as possible (1 GiB of VRAM is kept for the runtime, 6 GiB of RAM as a reserve, because under WSL2 less free RAM pushes the guest into its swap file on the host SSD):
 
 | Tier | Layout |
 | --- | --- |
 | 1 | Everything on the GPU at the requested `max_seq_len`. |
 | 2 | Everything on the GPU at a shorter context: 16384, then 8192, only those below the requested one. The context kept is reported in `placement.max_seq_len`, and the status `max_seq_len` shows the planned context, not the requested one. |
 | 3 | The token embeddings stay in RAM (`--cpu-embeddings`), every layer and the output head on the GPU. Only when the embeddings are not tied to the output head (GGUF with an `output.weight`, SafeTensors with an `lm_head.weight`) and when the RAM holds them plus the reserve. |
-| 4 | MoE models only: every layer stays on the GPU, but the routed experts of the last N layers stay in RAM (mistral.rs `--n-cpu-moe N`, or `--cpu-moe` when N is every layer). N is the smallest value that fits at the requested context. Attention, norms, routers (gate), shared experts and the routed experts of the first layers stay on the GPU. The token embeddings also go to RAM when they are untied and the RAM holds them, since that is cheaper than moving experts. Routed experts are the GGUF tensors `blk.N.ffn_{gate,up,down}_exps` and the SafeTensors tensors under `.experts.` (not `shared_expert(s)`, not `_shexp`, not the router). mistral.rs moves only the hidden states and the top-k routing of each MoE block to the CPU, runs only the selected experts there and brings the output back. The decode graphs are off with this tier (the CPU hop cannot be captured), but it is far faster than splitting whole layers. |
-| 5 | The first N layers on the GPU, the rest in RAM (mistral.rs `-n 0:N`), at the requested context. |
+| 4 | MoE models only: every layer stays on the GPU, but the routed experts of the last N layers stay in RAM (mistral.rs `--n-cpu-moe N`, or `--cpu-moe` when N is every layer). N is the smallest value that fits at the requested context. Attention, norms, routers (gate), shared experts and the routed experts of the first layers stay on the GPU. The token embeddings also go to RAM when they are untied and the RAM holds them, since that is cheaper than moving experts. Routed experts are the GGUF tensors `blk.N.ffn_{gate,up,down}_exps` and the SafeTensors tensors under `.experts.`, plus the older per-expert GGUF names `blk.N.ffn_{gate,up,down}.M` (not `shared_expert(s)`, not `_shexp`, not the router). mistral.rs moves only the hidden states and the top-k routing of each MoE block to the CPU, runs only the selected experts there and brings the output back. The decode graphs are off with this tier (the CPU hop cannot be captured), but it is far faster than splitting whole layers. |
+| 5 | The first N layers on the GPU, the rest in RAM (mistral.rs `-n 0:N`), at the requested context. Its VRAM budget also charges the engine's 1.5 GiB KV pool floor, as tier 4 does, so it keeps fewer layers on the GPU than it used to. |
+
+Every hybrid placement (tier 4 and tier 5, whenever something sits in RAM next to the GPU)
+launches mistral.rs with `--pa-context-len <max_seq_len> --fit-ctx`. Without it, a split engine
+sized its KV pool for the model's native context (40960 tokens on Qwen3-30B-A3B, 3840 MB) and
+failed with "PagedAttention KV cache requires 3840 MB but only 641 MB is safely available after
+model loading".
 
 When no GPU is usable the model runs on the CPU alone (tier 0). The tool refuses when the RAM
-left (keeping 2 GiB) cannot hold what is not on the GPU. `data` gives the format, the
+left (keeping 6 GiB) cannot hold what is not on the GPU. `data` gives the format, the
 parameters, the per-layer split, the VRAM and RAM budget and the load time; the placement JSON
 carries `tier` (0 to 5) and `cpu_embeddings` (bool), and the `layout` line reads for example
 `Gpu (tier 3, embeddings in RAM): 28/28 layers on the GPU, VRAM 8.7/9.5 GiB, RAM 1.0/40.0 GiB, context 16384`,
@@ -723,9 +729,15 @@ For a MoE model the placement also carries a `moe` object (absent for a dense mo
 `surgeon_select_model` result and in `GET /v1/surgeon/status`: `cpu_moe_layers` (the
 `--n-cpu-moe` value, 0 when all experts are on the GPU), `gpu_expert_layers` and
 `cpu_expert_layers` (how many layers with routed experts have them on the GPU or in RAM,
-whatever the tier), `vram_used_mb` and `ram_used_mb` (the planned VRAM and RAM of the placement,
-in MiB). The footprint returned by `plan_only` gains `expert_bytes` (routed expert bytes per
-layer).
+whatever the tier), `total_experts` (routed experts of every MoE layer together: the
+`<arch>.expert_count` of a GGUF, or `num_experts` / `num_local_experts` / `n_routed_experts` of
+`config.json`, times the MoE layers; 0 when the count is unknown), `hot_vram_experts` and
+`warm_ram_experts` (how many of them are in VRAM and in RAM), `kv_cache_mb` (K and V of the
+planned context, for example 1536 for Qwen3-30B-A3B at 16384 tokens: 96 KiB a token),
+`vram_used_mb` and `ram_used_mb` (the planned VRAM and RAM of the placement, in MiB). Placement
+stays per layer (`--n-cpu-moe N`): there is no per-expert placement. The footprint returned by
+`plan_only` gains `expert_bytes` (routed expert bytes per layer) and `experts` (routed experts
+per MoE layer).
 GGUF i-quant tensors (IQ1_S to IQ4_XS) are sized as mistral.rs loads them on a GPU: IQ4_XS
 repacked to Q4_K, the other i-quants to Q8_0, so an IQ2 model needs about 3.7 times its file size
 in VRAM. `plan_only` computes the placement without starting anything. The
