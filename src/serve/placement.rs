@@ -22,6 +22,9 @@ use serde_json::Value;
 use crate::patch::gguf::mapping::{OUTPUT, TOKEN_EMBD};
 use crate::patch::gguf::{merge, GgmlType};
 
+/// The n-gram embedding table of a Qwen4 GGUF (`qwen4exp`).
+const PLE_TABLE: &str = "per_layer_token_embd.weight";
+
 /// VRAM kept free for the runtime context, activations, decode graphs and the sampler.
 pub const VRAM_RESERVE: u64 = 1 << 30;
 /// What mistral.rs keeps free when it sizes a `--pa-context-len` pool after loading (1.5 GiB under
@@ -44,6 +47,9 @@ pub struct Footprint {
     pub layer_bytes: Vec<u64>,
     /// Embeddings, output head, final norm, MTP or vision towers: kept with layer 0.
     pub other_bytes: u64,
+    /// Tensors the engine reads row by row from the mapped file, in neither VRAM nor RAM: the
+    /// n-gram (PLE) table of Qwen4. Not in `other_bytes`.
+    pub mmap_bytes: u64,
     /// The input embeddings inside `other_bytes` that `--cpu-embeddings` keeps in RAM; 0 when
     /// they are tied to the output head (the head needs them on the GPU).
     pub embed_bytes: u64,
@@ -57,6 +63,9 @@ pub struct Footprint {
     /// K and V of one token, all layers together.
     pub kv_bytes_per_token: u64,
     pub split_parts: usize,
+    /// Whether mistral.rs runs this model with PagedAttention on ROCm: not Qwen4, whose sparse
+    /// attention has a CUDA-only paged kernel and runs on an eager cache there.
+    pub paged_on_hip: bool,
 }
 
 impl Footprint {
@@ -104,6 +113,7 @@ pub struct Placement {
     pub vram_needed: u64,
     pub ram_available: u64,
     pub ram_needed: u64,
+    pub paged_on_hip: bool,
     /// MoE models only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moe: Option<MoeSplit>,
@@ -125,6 +135,10 @@ impl Placement {
             }
         };
         args.extend(["--max-seq-len".into(), self.max_seq_len.to_string()]);
+        let eager = self.mode != Mode::Cpu && gpu_device.starts_with("hip") && !self.paged_on_hip;
+        if eager {
+            args.extend(["--paged-attn".into(), "off".into()]);
+        }
         if self.cpu_embeddings {
             args.push("--cpu-embeddings".into());
         }
@@ -133,7 +147,7 @@ impl Placement {
             n if n >= self.total_layers => args.push("--cpu-moe".into()),
             n => args.extend(["--n-cpu-moe".into(), n.to_string()]),
         }
-        if self.mode == Mode::Hybrid {
+        if self.mode == Mode::Hybrid && !eager {
             // The plan holds a KV cache of this context. Left alone, a split engine sizes its
             // pool for the model's native context (40960 tokens on Qwen3-30B-A3B, 3840 MB) and
             // a share-of-VRAM pool can be smaller. --fit-ctx shrinks it, loudly, if the desktop
@@ -242,6 +256,7 @@ pub fn plan(
         vram_needed,
         ram_available,
         ram_needed,
+        paged_on_hip: fp.paged_on_hip,
         moe: moe_split(
             fp,
             &experts,
@@ -487,20 +502,47 @@ fn gguf_footprint(model: &Path) -> Result<Footprint, String> {
         .clone()
         .ok_or_else(|| format!("{}: no general.architecture", model.display()))?;
     let key = |k: &str| s.scalar(&format!("{arch}.{k}"));
-    let layers = key("block_count").ok_or_else(|| format!("{arch}.block_count missing"))?;
+    // block_count also counts the MTP blocks stored after the decoder layers.
+    let layers = key("block_count")
+        .ok_or_else(|| format!("{arch}.block_count missing"))?
+        .saturating_sub(key("nextn_predict_layers").unwrap_or(0));
     let heads = key("attention.head_count").unwrap_or(1).max(1);
     let kv_heads = key("attention.head_count_kv").unwrap_or(heads);
     let head_dim = key("attention.key_length")
         .or_else(|| key("embedding_length").map(|e| e / heads))
         .unwrap_or(0);
-    let tensors = s.tensors.iter().map(|(n, b, t, e)| {
-        (
-            n.clone(),
-            loaded_bytes(*b, GgmlType(*t), *e),
-            GgmlType(*t).name(),
-        )
-    });
+    // Qwen4 gathers the few rows of its n-gram table it needs per token on the host, from the
+    // mapped file (Gemma 3n has a table of the same name that it loads: hence the n-gram key).
+    let on_host = |name: &str| name == PLE_TABLE && key("ple.ngram_size").is_some();
+    // mistral.rs leaves the MTP block of a Qwen4 GGUF unloaded.
+    let unloaded =
+        |name: &str| arch == "qwen4exp" && layer_index(name).is_some_and(|i| i >= layers as usize);
+    let mmap_bytes = s
+        .tensors
+        .iter()
+        .filter(|t| on_host(&t.0))
+        .map(|t| t.1)
+        .sum();
+    let tensors = s
+        .tensors
+        .iter()
+        .filter(|t| !on_host(&t.0) && !unloaded(&t.0))
+        .map(|(n, b, t, e)| {
+            (
+                n.clone(),
+                loaded_bytes(*b, GgmlType(*t), *e),
+                GgmlType(*t).name(),
+            )
+        });
     let (layer_bytes, expert_bytes, other_bytes, dominant) = bucket(tensors, layers as usize);
+    // Hybrid models (linear attention every layer but one in N) cache K and V in their
+    // full-attention layers only; a Qwen4 sparse-attention layer also caches, per token, its
+    // indexer key and the rotary row (`[key | cos | sin]`).
+    let attention_layers = key("full_attention_interval")
+        .filter(|&n| n > 0)
+        .map_or(layers, |n| layers / n);
+    let indexer_row = key("attention.indexer.key_length")
+        .map_or(0, |k| k + key("rope.dimension_count").unwrap_or(0));
     let has = |name: &str| s.tensors.iter().any(|t| t.0 == name);
     let embed_bytes = match has(OUTPUT) {
         true => s
@@ -517,10 +559,13 @@ fn gguf_footprint(model: &Path) -> Result<Footprint, String> {
         expert_bytes,
         experts: key("expert_count").unwrap_or(0),
         other_bytes,
+        mmap_bytes,
         embed_bytes,
         source_bits: 0,
-        kv_bytes_per_token: kv_per_token(kv_heads, head_dim, layers),
+        kv_bytes_per_token: kv_per_token(kv_heads, head_dim, attention_layers)
+            + indexer_row * KV_BYTES * attention_layers,
         split_parts: s.parts,
+        paged_on_hip: arch != "qwen4exp",
     })
 }
 
@@ -633,6 +678,7 @@ fn safetensors_footprint(model: &Path) -> Result<Footprint, String> {
         .unwrap_or(0);
     Ok(Footprint {
         experts,
+        mmap_bytes: 0,
         embed_bytes,
         source_bits: dtype_bits(&dominant),
         format: format!("SafeTensors {dominant}"),
@@ -642,6 +688,10 @@ fn safetensors_footprint(model: &Path) -> Result<Footprint, String> {
         other_bytes,
         kv_bytes_per_token: kv_per_token(kv_heads, head_dim, attention_layers),
         split_parts: shards.len(),
+        paged_on_hip: !matches!(
+            config.get("model_type").and_then(Value::as_str),
+            Some("qwen4_moe" | "qwen4_exp")
+        ),
     })
 }
 
@@ -659,10 +709,12 @@ mod tests {
             expert_bytes: vec![0; layers],
             experts: 0,
             other_bytes: other,
+            mmap_bytes: 0,
             embed_bytes: 0,
             source_bits: 16,
             kv_bytes_per_token: kv_per_token,
             split_parts: 1,
+            paged_on_hip: true,
         }
     }
 

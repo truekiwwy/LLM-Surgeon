@@ -302,6 +302,64 @@ fn dense_names_of_each_family() {
     );
 }
 
+/// A Qwen4 GGUF (`qwen4exp`, names and keys of unsloth/Qwen4-35B-A3B-GGUF read through
+/// mistral.rs `gguf/qwen4exp.rs`): the n-gram table stays in the mapped file, only the
+/// full-attention layers (one in `full_attention_interval`) cache K, V and the indexer row, and
+/// the MTP block after the decoder layers (`nextn_predict_layers`) is neither a layer nor loaded.
+#[test]
+fn a_qwen4_footprint_maps_its_ngram_table_and_caches_its_attention_layers_only() {
+    let f32s = |n: usize| vec![0u8; n * 4];
+    let t = |name: &str, n: usize| T {
+        name: name.into(),
+        ne: vec![n as u64],
+        ty: 0,
+        data: f32s(n),
+    };
+    let mut tensors = vec![
+        t("token_embd.weight", 64),
+        t("output.weight", 64),
+        t("per_layer_token_embd.weight", 512),
+    ];
+    for layer in 0..9 {
+        tensors.push(t(&format!("blk.{layer}.attn_norm.weight"), 8));
+        tensors.push(t(&format!("blk.{layer}.ffn_gate_exps.weight"), 32));
+    }
+    tensors.push(t("blk.8.nextn.eh_proj.weight", 16));
+    let kv = [
+        ("general.architecture", Kv::Str("qwen4exp")),
+        ("general.alignment", Kv::U32(32)),
+        ("qwen4exp.block_count", Kv::U32(9)),
+        ("qwen4exp.nextn_predict_layers", Kv::U32(1)),
+        ("qwen4exp.full_attention_interval", Kv::U32(4)),
+        ("qwen4exp.attention.head_count", Kv::U32(4)),
+        ("qwen4exp.attention.head_count_kv", Kv::U32(2)),
+        ("qwen4exp.attention.key_length", Kv::U32(16)),
+        ("qwen4exp.attention.indexer.key_length", Kv::U32(8)),
+        ("qwen4exp.rope.dimension_count", Kv::U32(4)),
+        ("qwen4exp.expert_count", Kv::U32(4)),
+        ("qwen4exp.ple.ngram_size", Kv::U32(3)),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("qwen4.gguf");
+    std::fs::write(&path, gguf_bytes(&kv, &tensors)).unwrap();
+
+    let fp = weight_surgeon::serve::placement::footprint(&path).unwrap();
+    assert_eq!(fp.mmap_bytes, 512 * 4, "the table is mapped");
+    assert_eq!(
+        fp.other_bytes,
+        2 * 64 * 4,
+        "embeddings and head, not the table nor the MTP block"
+    );
+    assert_eq!(fp.expert_bytes, vec![32 * 4; 8], "8 decoder layers");
+    assert_eq!(fp.experts, 4);
+    // 2 full-attention layers of 8: K and V (2 x 2 heads x 16) plus [key 8 | rotary 4], BF16.
+    assert_eq!(fp.kv_bytes_per_token, 2 * (2 * 2 * 16 + 8 + 4) * 2);
+    assert!(
+        !fp.paged_on_hip,
+        "Qwen4 sparse attention is paged on CUDA only"
+    );
+}
+
 #[test]
 fn detection_from_config_gguf_and_fallback() {
     let r = arch::detect_config(&json!({"model_type": "mistral"}));
