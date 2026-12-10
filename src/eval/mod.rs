@@ -18,7 +18,7 @@
 //!          -> ControlFlow::Break on Loop -> check_expectations -> verdict
 //! ```
 
-mod command;
+pub(crate) mod command;
 mod error;
 mod generator;
 pub(crate) mod http;

@@ -12,7 +12,7 @@ These terms have the same meaning across the repository (CLI help, MCP server, d
 | **Surgery Engine** | The Rust library `weight_surgeon` (package `weight-surgeon`): mmap engine, kernels, formats, extraction, patch, LoRA, low-rank diff, measurement, evaluation. | `src/lib.rs` and the modules below |
 | **CLI front-end** | The `surgeon` binary: argument parsing, terminal rendering, dashboard. | `src/main.rs`, `src/cli.rs`, `src/app.rs`, `src/ui.rs`, `src/tui/` |
 | **Native viewer** | The `surgeon-gui` binary (egui): 3D weight graph, diff, `GraphPatch` stream, studio (projects, jobs, journal), agents, backend settings. It uses `weight_surgeon` as a library. Member of the root Cargo workspace with `crates/surgeon-tui`: a single `Cargo.lock`, and `tests/deps_purity.rs` checks the engine's own tree (`cargo tree -p weight-surgeon`), which the GUI stack does not enter. | `crates/surgeon-gui/`, [docs/GRAPH.md](GRAPH.md) section 7.3 |
-| **Agent extension (MCP)** | The `surgeon mcp` server: twenty-three typed tools over JSON-RPC on stdio (twenty from the engine, three session tools, see [MCP tools](#mcp-tools)), allowed folders, mandatory backup. | `src/mcp/`, [docs/MCP.md](MCP.md) |
+| **Agent extension (MCP)** | The `surgeon mcp` server: twenty-six typed tools over JSON-RPC on stdio (twenty-three from the engine, three session tools, see [MCP tools](#mcp-tools)), allowed folders, mandatory backup. | `src/mcp/`, [docs/MCP.md](MCP.md) |
 | **Extension point** | A public, versioned Rust trait that a third party implements and registers. Only one today: `ExtractionMethod`. | `src/plugin/` |
 | **Plugin** | Either an implementation of an extension point compiled with the library, or the `plugin/` package for Claude Code. Nothing else. | [docs/PLUGINS.md](PLUGINS.md) |
 
@@ -23,7 +23,7 @@ JSON envelope (`--json`, MCP results).
 ## Overview
 
 ```text
-   surgeon (CLI front-end)                       surgeon mcp (Agent extension, 23 tools)
+   surgeon (CLI front-end)                       surgeon mcp (Agent extension, 26 tools)
    cli.rs -> app::dispatch, ui.rs, tui/          mcp/ : sandbox, protocol, tools.rs
                  \                                  /
                   app::core_* -> Outcome -> envelope_of (shared JSON)
@@ -136,8 +136,8 @@ output).
 ## MCP tools
 
 List kept by `mcp::tool_definitions()` (`src/mcp/tools.rs` and its neighbours `tools_*.rs`),
-published as is by `tools/list` and `surgeon schema --kind tools`. Twenty-three tools:
-twenty engine tools and three session tools. The schemas are frozen by
+published as is by `tools/list` and `surgeon schema --kind tools`. Twenty-six tools:
+twenty-three engine tools and three session tools. The schemas are frozen by
 `tests/compat.rs`; [docs/MCP.md](MCP.md) details each parameter.
 
 | Tool | Role | Key parameters |
@@ -162,6 +162,9 @@ twenty engine tools and three session tools. The schemas are frozen by
 | `surgeon_causal_trace` | Locates the layers responsible for a behavior by activation patching, in pure Rust on the CPU. | `model`, `clean_prompts`, `corrupted_prompts`, `target`, `component`, `layers`, `window_threshold` |
 | `surgeon_checkpoint` | Instant checkpoints of a working copy under `work/checkpoints/`: `create`, `list`, `restore`. | `action`, `model`, `id`, `label`, `metrics` |
 | `surgeon_sweep` | Automatic Pareto sweep on a working copy: vectors x layer windows x alphas, target metric and drift measured per point. | `model`, `vectors`, `layers`, `alphas`, `target`, `drift`, `max_drift` |
+| `surgeon_select_model` | Starts or restarts the supervised mistral.rs on a model, with a GPU/RAM/CPU layer placement; `plan_only` computes it without starting. | `model`, `max_seq_len`, `isq`, `plan_only` |
+| `surgeon_engine` | Status, reload or stop of that engine. | `action` |
+| `surgeon_chat` | One chat completion from the served model. | `prompt` or `messages`, `max_tokens`, `temperature` |
 
 Session tools (`src/mcp/tools_session.rs`), always listed, active when the first allowed
 folder is a surgeon-gui project (`project.surgeon.json`):

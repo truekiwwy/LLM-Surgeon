@@ -578,12 +578,12 @@ impl Attention {
     ) -> candle_core::Result<Tensor> {
         let (b_sz, _, q_len, _) = q.dims4()?;
         let (cos, sin) = positions.rope(self.local);
-        let q = candle_nn::rotary_emb::rope(&q.contiguous()?, cos, sin)?;
+        let q = rope(&q.contiguous()?, cos, sin)?;
         let q = match &positions.q_scale {
             Some(scale) => q.broadcast_mul(scale)?,
             None => q,
         };
-        let k = candle_nn::rotary_emb::rope(&k.contiguous()?, cos, sin)?;
+        let k = rope(&k.contiguous()?, cos, sin)?;
         let v = v.contiguous()?;
         let (k, v) = match cache.take() {
             None => (k, v),
@@ -1028,6 +1028,16 @@ impl StreamedLayer {
             .frame
             .step(0, seq_len, std::iter::once(self.layer.window))?;
         self.layer.forward(xs, &step, self.index, hook)
+    }
+}
+
+/// Rotate-half RoPE. The fused kernel has no HIP build in the ROCm fork of candle: the same
+/// math in plain tensor ops there.
+fn rope(x: &Tensor, cos: &Tensor, sin: &Tensor) -> candle_core::Result<Tensor> {
+    let device = x.device();
+    match device.is_cpu() || device.is_cuda() || device.is_metal() {
+        true => candle_nn::rotary_emb::rope(x, cos, sin),
+        false => candle_nn::rotary_emb::rope_slow(x, cos, sin),
     }
 }
 

@@ -138,7 +138,7 @@ dependency (`tests/deps_purity.rs`). See [GUI_DEPENDENCIES.md](GUI_DEPENDENCIES.
 ## 3. Agent loop
 
 - Tools offered: exactly the `tools/list` definitions of the MCP server (name, description,
-  `inputSchema`; parity test), which serves 23 tools, plus `ask_user(question)`,
+  `inputSchema`; parity test), which serves 26 tools, plus `ask_user(question)`,
   `update_plan(steps)`, `show_in_3d(target)` and `record_finding(text, evidence, reasoning)`.
 - An engine tool call becomes a **project job** (Projects tab): same path as `surgeon mcp`
   (`weight_surgeon::mcp::call_tool`), same sandbox (project folder and original model

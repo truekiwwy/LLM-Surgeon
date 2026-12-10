@@ -272,6 +272,9 @@ fn nested_bench_commands_and_mcp_tool_count_are_checked() {
         "twenty-one",
         "twenty-two",
         "twenty-three",
+        "twenty-four",
+        "twenty-five",
+        "twenty-six",
     ];
     let mots = [
         "zéro",
@@ -298,6 +301,9 @@ fn nested_bench_commands_and_mcp_tool_count_are_checked() {
         "vingt et un",
         "vingt-deux",
         "vingt-trois",
+        "vingt-quatre",
+        "vingt-cinq",
+        "vingt-six",
     ];
     let (en, fr) = (read("README.md"), read("README.fr.md"));
     assert!(
@@ -410,7 +416,10 @@ fn sections(markdown: &str) -> Vec<(String, String)> {
 /// Every command path of the real CLI (`bench ppl`, `lora merge`...), parents included, with
 /// its long options (help, version and the global ones left out).
 fn command_paths(command: &clap::Command, prefix: &str, out: &mut Vec<(String, Vec<String>)>) {
-    for sub in command.get_subcommands().filter(|s| s.get_name() != "help") {
+    for sub in command
+        .get_subcommands()
+        .filter(|s| s.get_name() != "help" && !s.is_hide_set())
+    {
         let path = format!("{prefix}{}", sub.get_name());
         let options: Vec<String> = sub
             .get_arguments()

@@ -117,6 +117,29 @@ impl GgmlType {
     pub fn is_patchable(self) -> bool {
         self.block().is_some()
     }
+
+    /// `(elements per block, bytes per block)` of the patchable types and the i-quants, the
+    /// types whose tensors get a size (and a bounds check) at parse time.
+    pub fn storage(self) -> Option<(u64, u64)> {
+        self.block().or(match self.0 {
+            16 => Some((256, 66)),  // IQ2_XXS
+            17 => Some((256, 74)),  // IQ2_XS
+            18 => Some((256, 98)),  // IQ3_XXS
+            19 => Some((256, 50)),  // IQ1_S
+            20 => Some((32, 18)),   // IQ4_NL
+            21 => Some((256, 110)), // IQ3_S
+            22 => Some((256, 82)),  // IQ2_S
+            23 => Some((256, 136)), // IQ4_XS
+            29 => Some((256, 56)),  // IQ1_M
+            _ => None,
+        })
+    }
+
+    /// The i-quants (IQ1_S to IQ4_XS): readable and served by mistral.rs, which repacks them
+    /// for the GPU, but never re-quantized in place.
+    pub fn is_iq(self) -> bool {
+        matches!(self.0, 16..=23 | 29)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -418,7 +441,7 @@ pub fn parse(bytes: &[u8]) -> Result<GgufFile> {
                 "offset {offset} non multiple de l'alignement {alignment}"
             )));
         }
-        let size = match ggml_type.block() {
+        let size = match ggml_type.storage() {
             Some((elems, block_bytes)) if n_elements.is_multiple_of(elems) => Some(
                 (n_elements / elems)
                     .checked_mul(block_bytes)

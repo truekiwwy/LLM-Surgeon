@@ -48,6 +48,13 @@ pub struct BackendConfig {
     )]
     pub mistralrs_bin: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "mistral.rs built into surgeon (ROCm build): in-situ quantization at \
+         load, a mistral.rs --isq value such as q4k or q8_0; absent, the checkpoint's own \
+         dtype. Refused when mistral.rs runs as a separate binary."
+    )]
+    pub mistralrs_isq: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Binaire hipfire.")]
     pub hipfire_bin: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -111,6 +118,7 @@ impl BackendConfig {
             batch_size: self.batch_size.or(base.batch_size),
             mistralrs_dir: self.mistralrs_dir.or(base.mistralrs_dir),
             mistralrs_bin: self.mistralrs_bin.or(base.mistralrs_bin),
+            mistralrs_isq: self.mistralrs_isq.or(base.mistralrs_isq),
             hipfire_bin: self.hipfire_bin.or(base.hipfire_bin),
             hipfire_url: self.hipfire_url.or(base.hipfire_url),
             models_dir: self.models_dir.or(base.models_dir),
@@ -329,6 +337,7 @@ pub fn parse_toml(text: &str) -> Result<BackendConfig, String> {
             }
             "mistralrs_dir" => config.mistralrs_dir = Some(text(value)?.into()),
             "mistralrs_bin" => config.mistralrs_bin = Some(text(value)?.into()),
+            "mistralrs_isq" => config.mistralrs_isq = Some(text(value)?),
             "hipfire_bin" => config.hipfire_bin = Some(text(value)?.into()),
             "models_dir" => config.models_dir = Some(text(value)?.into()),
             "hipfire_url" => config.hipfire_url = Some(text(value)?),
@@ -376,6 +385,7 @@ pub fn to_toml(config: &BackendConfig) -> String {
         }
     }
     for (key, text) in [
+        ("mistralrs_isq", &config.mistralrs_isq),
         ("hipfire_url", &config.hipfire_url),
         ("openai_url", &config.openai_url),
         ("openai_api_key_env", &config.openai_api_key_env),
@@ -406,6 +416,7 @@ mod tests {
             batch_size: Some(6),
             mistralrs_dir: Some(r"C:\tools\mistral.rs".into()),
             mistralrs_bin: Some(r"C:\tools\mistral.rs\mistralrs-server.exe".into()),
+            mistralrs_isq: Some("q4k".into()),
             hipfire_bin: Some("/opt/hipfire/hipfire".into()),
             hipfire_url: Some("http://127.0.0.1:11435".into()),
             models_dir: Some(r"C:\models".into()),

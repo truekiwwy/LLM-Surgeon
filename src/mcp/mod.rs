@@ -47,6 +47,7 @@ mod tools_backend;
 mod tools_checkpoint;
 mod tools_compose;
 mod tools_doctor;
+mod tools_engine;
 mod tools_files;
 mod tools_graph;
 mod tools_p13;
@@ -134,5 +135,16 @@ pub fn run_stdio(args: &McpArgs, deps: &AppDeps, out: &mut dyn Write, err: &mut 
         }
     );
     crate::extract::weight_cache::enable();
-    server::serve_stdio(out, err, deps, &cfg)
+    if args.engine_port != crate::serve::engine::DEFAULT_PORT || args.mistralrs_bin.is_some() {
+        match crate::serve::engine::options(args.mistralrs_bin.clone(), args.engine_port) {
+            Ok(opts) => crate::serve::engine::configure(opts),
+            Err(e) => {
+                let _ = trwln!(err, "error: surgeon mcp: {e}", "erreur : surgeon mcp : {e}");
+                return exit::INVALID_INPUT;
+            }
+        }
+    }
+    let code = server::serve_stdio(out, err, deps, &cfg);
+    crate::serve::engine::shutdown();
+    code
 }

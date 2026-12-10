@@ -115,9 +115,9 @@ impl GgufApplyError {
         Some(match self {
             GgufApplyError::Patch(_) => return None,
             GgufApplyError::Format { .. } => "invalid_gguf",
-            GgufApplyError::Mapping(MappingError::UnsupportedQuantType { .. }) => {
-                "unsupported_quant_type"
-            }
+            GgufApplyError::Mapping(
+                MappingError::UnsupportedQuantType { .. } | MappingError::IQuantTargets { .. },
+            ) => "unsupported_quant_type",
             GgufApplyError::Mapping(_) => "invalid_target",
             GgufApplyError::Usage(_) => "invalid_input",
             GgufApplyError::InProgress { .. } => "apply_in_progress",
@@ -913,11 +913,26 @@ fn preflight(
         )));
     }
     let mut planned = Vec::new();
+    let mut iquants: Vec<&parse::TensorEntry> = Vec::new();
     for op in &patch.operations {
         for (role, _, t) in mapping::targets_by(spec, gguf, &op.layers, &op.projections) {
+            if t.ggml_type.is_iq() {
+                iquants.push(t);
+                continue;
+            }
             let layout = mapping::layout_as(t, role.layout)?;
             planned.push((op, Orientation::of(role.role), t, layout));
         }
+    }
+    if !iquants.is_empty() {
+        let mut types: Vec<String> = iquants.iter().map(|t| t.ggml_type.name()).collect();
+        types.sort();
+        types.dedup();
+        return Err(MappingError::IQuantTargets {
+            tensors: iquants.iter().map(|t| t.name.clone()).collect(),
+            types,
+        }
+        .into());
     }
     let tied = mapping::tied_embeddings(gguf);
     if let Some((op, ..)) = planned

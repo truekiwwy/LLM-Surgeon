@@ -860,6 +860,48 @@ fn usage_errors_are_explicit() {
 }
 
 #[test]
+fn i_quant_targets_are_sized_and_listed_in_one_diagnostic() {
+    const IQ4_XS: u32 = 23;
+    const IQ2_XS: u32 = 17;
+    let tensor = |name: &str, ty, block_bytes| T {
+        name: name.into(),
+        ne: vec![HIDDEN as u64, 2],
+        ty,
+        data: vec![0; 2 * HIDDEN / 256 * block_bytes],
+    };
+    let bytes = gguf_bytes(
+        &metadata(),
+        &[
+            tensor("blk.0.ffn_gate.weight", IQ4_XS, 136),
+            tensor("blk.0.ffn_up.weight", IQ2_XS, 74),
+        ],
+    );
+    let file = gguf::parse(&bytes).unwrap();
+    let gate = file.tensor("blk.0.ffn_gate.weight").unwrap();
+    assert_eq!(
+        (gate.ggml_type.name(), gate.size),
+        ("IQ4_XS".into(), Some(2 * 136))
+    );
+    assert!(gate.ggml_type.is_iq() && !gate.ggml_type.is_patchable());
+
+    let f = Fixture::new(bytes);
+    f.vector("v.json", &hidden_vector(1, 1.0));
+    let p = f.patch(json!([
+        op("g", "0", "gate_proj", "v.json", "rows", 0.01),
+        op("u", "0", "up_proj", "v.json", "rows", 0.01)
+    ]));
+    let (code, env) = apply_gguf_cli(&f, &p, &[]);
+    assert_eq!(code, 2, "{env}");
+    assert_eq!(env["error"]["kind"], "unsupported_quant_type");
+    let message = env["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("IQ2_XS, IQ4_XS") && message.contains("blk.0.ffn_gate.weight"),
+        "{message}"
+    );
+    assert!(std::fs::read(&f.model).unwrap() == f.original);
+}
+
+#[test]
 fn force_no_backup_skips_the_copy() {
     let f = Fixture::new(mlp_gguf([Q4_K, Q8_0, Q6_K], 1, 18));
     f.vector("v.json", &hidden_vector(1, 1.0));
@@ -945,11 +987,13 @@ fn a_non_finite_scale_in_the_original_is_refused_before_writing() {
 }
 
 #[test]
-fn split_names_and_non_gguf_files_are_refused() {
+fn a_split_part_without_its_siblings_and_non_gguf_files_are_refused() {
     let f = Fixture::new(mlp_gguf([Q4_K, Q8_0, Q6_K], 1, 24));
     f.vector("v.json", &hidden_vector(1, 1.0));
     let patch = f.patch(json!([op("d", "0", "down_proj", "v.json", "cols", 0.01)]));
-    let split = f.path("m-00001-of-00002.gguf");
+    // Split parts are merged into `<prefix>.gguf` before the patch: a missing part stops it
+    // before anything is written.
+    let split = f.path("n-00001-of-00002.gguf");
     std::fs::copy(&f.model, &split).unwrap();
     let (code, env) = run_json(
         &[
@@ -964,8 +1008,10 @@ fn split_names_and_non_gguf_files_are_refused() {
     );
     assert_eq!(
         (code, env["error"]["kind"].as_str()),
-        (1, Some("invalid_gguf"))
+        (1, Some("model_error")),
+        "{env}"
     );
+    assert!(!f.path("n.gguf").exists() && !f.path("n.gguf.part").exists());
     let not_gguf = f.path("x.bin");
     std::fs::write(&not_gguf, b"not a model").unwrap();
     let (code, env) = run_json(

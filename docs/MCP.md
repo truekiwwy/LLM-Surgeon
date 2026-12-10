@@ -21,6 +21,8 @@ surgeon mcp --allow-dir /project --allow-read /models/origin
 | `--allow-read <path>` | Folder or file that can be read but never written (the origin model), repeatable. The paths that the analysis and measurement tools read are accepted there: `model` of `surgeon_check`, `surgeon_inspect`, `surgeon_eval`, `surgeon_extract`, `surgeon_causal_trace`, `surgeon_autotune`, `surgeon_graph`; `baseline` and `vector` of `surgeon_graph`; the models, datasets, texts, `responses`, `labels` and `baseline_model` of `surgeon_bench`; `from_origin`, `backup` and `backup_dir` of `surgeon_restore`; `ablate` and `keep` of `surgeon_compose`; `base` and `tuned` of `surgeon_diff`, `base`, `patched`, `delta`, `lora` and `adapter_config` of `surgeon_lora`; `refusal_prompts` and `retention_dataset` of `surgeon_autotune`; `vectors`, `target.dataset` and `drift.dataset` of `surgeon_sweep`; prompt files, label files and `arch_spec`. Any path that is written or executed (`out`, `out_dir`, `cache_dir`, `backup_dir` of `surgeon_apply`, `judge_cache`), the `model` of `surgeon_restore`, `surgeon_checkpoint` and `surgeon_sweep`, all of `surgeon_apply`, the writes of `surgeon_diff` and `surgeon_lora` (`out`, the `model` and the `backup_dir` of a `merge`) and `surgeon_pipeline` stay limited to `--allow-dir` (`error.kind = "path_not_allowed"`, message "read-only folder"). |
 | `--read-only` | Refuses `surgeon_apply` (except `dry_run`), `surgeon_restore`, `surgeon_compose`, the `write` action of `surgeon_files`, `surgeon_extract`, `surgeon_bench` in `dump` and `judge_sample` modes (and `judge_eval` with `out`), `surgeon_autotune` with `out`, `surgeon_diff`, `surgeon_lora` (both modes), `surgeon_graph` with `out_dir` or `cache_dir` and the `start`, `cancel`, `promote_patch` actions of `surgeon_pipeline`, the `create` and `restore` actions of `surgeon_checkpoint` and `surgeon_sweep` (`error.kind = "read_only"`); `surgeon_autotune` without `out`, `surgeon_graph` without output, `surgeon_causal_trace` and `surgeon_checkpoint` `list` remain allowed. |
 | `--allow-no-backup` | Honours `backup: false` in a patch. Without this option, the backup is enforced. |
+| `--engine-port <port>` | Loopback port of the mistral.rs that `surgeon_select_model` starts. Default 8081. |
+| `--mistralrs-bin <path>` | Binary of that engine. Default: the backend configuration (`mistralrs_bin` / `mistralrs_dir`), then `$MISTRALRS_DIR`, then the `PATH`. |
 
 **Weight cache.** `surgeon mcp` keeps in memory the tensors that the native CPU engine has
 loaded (`surgeon_causal_trace`, `surgeon_bench` in native mode, `surgeon_autotune`...)
@@ -64,7 +66,7 @@ and `--mcp-config`); see [AGENTS.md](AGENTS.md) section 8 bis.
 
 ## Tools
 
-The server exposes twenty-three tools (`tools/list`), described here in the order in which an agent calls them
+The server exposes twenty-six tools (`tools/list`), described here in the order in which an agent calls them
 most often.
 
 | Tool | Role | Annotations |
@@ -88,6 +90,9 @@ most often.
 | `surgeon_lora` | `mode` `merge` (merges a LoRA adapter in place) or `extract` (writes an adapter) | destructive |
 | `surgeon_pipeline` | Atomic decision on a patch: `action` `plan`, `start`, `status`, `cancel`, `report`, `promote_patch` ([PIPELINE.md](PIPELINE.md)) | non-destructive (working copy, origin model never written) |
 | `surgeon_backends` | Inference engines of the machine (native, mistralrs, hipfire), user configuration and recommended backend (on a machine with a GPU, always its GPU engine, even if not ready yet: `reason` says what is missing) ([BACKENDS.md](BACKENDS.md)) | read-only |
+| `surgeon_select_model` | Starts or restarts the supervised mistral.rs on a model ([details](#served-engine-surgeon_select_model-surgeon_engine-surgeon_chat)) | starts a process |
+| `surgeon_engine` | `action` `status`, `reload` or `stop` of that engine | starts or stops a process |
+| `surgeon_chat` | One chat completion from the served model | read-only |
 | `surgeon_graph` | Directed graph of the residual stream writes/reads, with certified spectral bounds; bounded summary without `out_dir`, files with it | writes only with `out_dir` or `cache_dir`, non-destructive, idempotent |
 
 The exact schemas: `surgeon schema --kind tools`. The patch format:
@@ -666,8 +671,8 @@ GGUF-specific errors:
 
 | `error.kind` | Meaning |
 | --- | --- |
-| `unsupported_quant_type` | A target is not in F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K or Q6_K; all the targets are checked before the first write. |
-| `invalid_gguf` | Unreadable, truncated, big-endian or multi-part file. |
+| `unsupported_quant_type` | A target is not in F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K or Q6_K; all the targets are checked before the first write. For i-quant targets (IQ1_S to IQ4_XS) a single error gives their count, their types and the first tensor: `surgeon_inspect`, `surgeon_select_model` and `surgeon_bench` still work on such a file, since mistral.rs repacks it for the GPU, but to patch it start from a Q4_K, Q5_K, Q6_K, Q8_0 or F16 GGUF, or from the SafeTensors. |
+| `invalid_gguf` | Unreadable, truncated or big-endian file. |
 | `invalid_target` | Non-2D target, or columns that are not multiples of the block. |
 
 `data.gguf.tensors[]` gives the per-tensor fidelity (`realized_over_intended`,
@@ -678,6 +683,76 @@ GGUF-specific errors:
 page faults (absent in `dry_run`). A `warning` flags a patch lost under the half-step, or
 clipped values: retry then with `requant: "recompute"`, and validate with
 `surgeon_bench` (`ppl`) against the original file.
+
+**Split GGUF.** A split model (`name-00001-of-0000N.gguf`, any part given as `model`) is merged
+once into `name.gguf` beside the parts (metadata of part 1 without the `split.*` keys, every
+tensor) and that file is patched; the merge is reported in `warnings`. Later patches reuse it and
+the parts stay untouched. It needs the disk space of the parts. A served split model switches to
+the merged file at its next reload.
+
+## Served engine (`surgeon_select_model`, `surgeon_engine`, `surgeon_chat`)
+
+Three tools drive a mistral.rs supervised by the server, on its loopback port (`--engine-port`).
+`surgeon serve` exposes the same tools over HTTP ([CLI.md](CLI.md#cmd-serve)).
+
+| Tool | Arguments | Role |
+| --- | --- | --- |
+| `surgeon_select_model` | `model`, `max_seq_len` (32768), `isq`, `plan_only` | Starts or restarts the engine on a model. |
+| `surgeon_engine` | `action`: `status`, `reload` or `stop` | State of the engine, restart on the current weights, or stop. |
+| `surgeon_chat` | `prompt` or `messages`, `max_tokens` (256), `temperature` (0) | One chat completion from the served model: `content`, `finish_reason`, `usage`. |
+
+**Placement.** The planner tries five tiers in order, so that the mistral.rs decode graphs stay on
+as long as possible (1 GiB of VRAM is kept for the runtime, 6 GiB of RAM as a reserve, because under WSL2 less free RAM pushes the guest into its swap file on the host SSD):
+
+| Tier | Layout |
+| --- | --- |
+| 1 | Everything on the GPU at the requested `max_seq_len`. |
+| 2 | Everything on the GPU at a shorter context: 16384, then 8192, only those below the requested one. The context kept is reported in `placement.max_seq_len`, and the status `max_seq_len` shows the planned context, not the requested one. |
+| 3 | The token embeddings stay in RAM (`--cpu-embeddings`), every layer and the output head on the GPU. Only when the embeddings are not tied to the output head (GGUF with an `output.weight`, SafeTensors with an `lm_head.weight`) and when the RAM holds them plus the reserve. |
+| 4 | MoE models only: every layer stays on the GPU, but the routed experts of the last N layers stay in RAM (mistral.rs `--n-cpu-moe N`, or `--cpu-moe` when N is every layer). N is the smallest value that fits at the requested context. Attention, norms, routers (gate), shared experts and the routed experts of the first layers stay on the GPU. The token embeddings also go to RAM when they are untied and the RAM holds them, since that is cheaper than moving experts. Routed experts are the GGUF tensors `blk.N.ffn_{gate,up,down}_exps` and the SafeTensors tensors under `.experts.`, plus the older per-expert GGUF names `blk.N.ffn_{gate,up,down}.M` (not `shared_expert(s)`, not `_shexp`, not the router). mistral.rs moves only the hidden states and the top-k routing of each MoE block to the CPU, runs only the selected experts there and brings the output back. The decode graphs are off with this tier (the CPU hop cannot be captured), but it is far faster than splitting whole layers. |
+| 5 | The first N layers on the GPU, the rest in RAM (mistral.rs `-n 0:N`), at the requested context. Its VRAM budget also charges the engine's 1.5 GiB KV pool floor, as tier 4 does, so it keeps fewer layers on the GPU than it used to. |
+
+Every hybrid placement (tier 4 and tier 5, whenever something sits in RAM next to the GPU)
+launches mistral.rs with `--pa-context-len <max_seq_len> --fit-ctx`. Without it, a split engine
+sized its KV pool for the model's native context (40960 tokens on Qwen3-30B-A3B, 3840 MB) and
+failed with "PagedAttention KV cache requires 3840 MB but only 641 MB is safely available after
+model loading".
+
+When no GPU is usable the model runs on the CPU alone (tier 0). The tool refuses when the RAM
+left (keeping 6 GiB) cannot hold what is not on the GPU. `data` gives the format, the
+parameters, the per-layer split, the VRAM and RAM budget and the load time; the placement JSON
+carries `tier` (0 to 5) and `cpu_embeddings` (bool), and the `layout` line reads for example
+`Gpu (tier 3, embeddings in RAM): 28/28 layers on the GPU, VRAM 8.7/9.5 GiB, RAM 1.0/40.0 GiB, context 16384`,
+or for tier 4
+`Hybrid (tier 4, routed experts of 6 layers in RAM): 48/48 layers on the GPU, VRAM 14.2/14.8 GiB, RAM 3.1/40.0 GiB, context 32768`.
+For a MoE model the placement also carries a `moe` object (absent for a dense model), in the
+`surgeon_select_model` result and in `GET /v1/surgeon/status`: `cpu_moe_layers` (the
+`--n-cpu-moe` value, 0 when all experts are on the GPU), `gpu_expert_layers` and
+`cpu_expert_layers` (how many layers with routed experts have them on the GPU or in RAM,
+whatever the tier), `total_experts` (routed experts of every MoE layer together: the
+`<arch>.expert_count` of a GGUF, or `num_experts` / `num_local_experts` / `n_routed_experts` of
+`config.json`, times the MoE layers; 0 when the count is unknown), `hot_vram_experts` and
+`warm_ram_experts` (how many of them are in VRAM and in RAM), `kv_cache_mb` (K and V of the
+planned context, for example 1536 for Qwen3-30B-A3B at 16384 tokens: 96 KiB a token),
+`vram_used_mb` and `ram_used_mb` (the planned VRAM and RAM of the placement, in MiB). Placement
+stays per layer (`--n-cpu-moe N`): there is no per-expert placement. The footprint returned by
+`plan_only` gains `expert_bytes` (routed expert bytes per layer) and `experts` (routed experts
+per MoE layer).
+GGUF i-quant tensors (IQ1_S to IQ4_XS) are sized as mistral.rs loads them on a GPU: IQ4_XS
+repacked to Q4_K, the other i-quants to Q8_0, so an IQ2 model needs about 3.7 times its file size
+in VRAM. `plan_only` computes the placement without starting anything. The
+free VRAM comes from NVML or the amdgpu sysfs, or on a ROCm build from HIP, read in a short child
+process so that surgeon keeps no GPU context.
+
+**Hot reload.** After a weight write (`surgeon_apply`, `surgeon_restore`, `surgeon_checkpoint`,
+`surgeon_sweep`, `surgeon_lora`, `surgeon_pipeline`, `surgeon_workspace`) on the model the engine
+serves, and not a dry run, the engine restarts on the new weights. The `data` of that tool gains
+`engine_reload`: `{reloaded, engine}` or `{reloaded, error}`.
+
+**Engine process.** It runs with `MISTRALRS_CUDA_GRAPHS=1`, `MISTRALRS_PROMPT_LOOKUP=5`,
+`HSA_ENABLE_DXG_DETECTION=1` and `GPU_MAX_HW_QUEUES=1`, unless the environment sets them. Its log
+goes to `mistralrs-engine-<port>.log`. On Linux it receives SIGTERM if surgeon dies, so no engine
+is left orphaned.
 
 ## Checkpoint difference (`surgeon_diff`)
 

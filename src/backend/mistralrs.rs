@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use super::config::BackendConfig;
+use super::detect::Vendor;
 use crate::eval::server::ServerOptions;
 use crate::eval::server::{capture, listed, resolve_flags, Dialect, Launch, ServerGenerator};
 use crate::eval::{find_binary, EvalError};
@@ -132,8 +133,21 @@ pub fn start(
     ServerGenerator::spawn(launch, opts, cancel)
 }
 
-/// Whether this build runs mistral.rs on a GPU in its own process (`--features cuda|metal`).
-pub const EMBEDDED_GPU: bool = cfg!(any(feature = "cuda", feature = "metal"));
+/// Whether this build runs mistral.rs on a GPU in its own process (`--features
+/// cuda|metal|rocm`).
+pub const EMBEDDED_GPU: bool = cfg!(any(feature = "cuda", feature = "metal", feature = "rocm"));
+
+/// Whether the GPU this build embeds mistral.rs for is `vendor`'s: CUDA for NVIDIA, Metal for
+/// Apple Silicon, ROCm for AMD. Never another family: its runtime would be missing and
+/// mistral.rs would fall back to the CPU.
+pub fn embedded_gpu_for(vendor: Vendor) -> bool {
+    match vendor {
+        Vendor::Nvidia => cfg!(feature = "cuda"),
+        Vendor::Apple => cfg!(feature = "metal"),
+        Vendor::Amd => cfg!(feature = "rocm"),
+        Vendor::Gaudi | Vendor::Tpu | Vendor::Trainium | Vendor::Intel | Vendor::Cpu => false,
+    }
+}
 
 /// Whether this build holds mistral.rs at all (`--features mistralrs`, on the CPU without
 /// `cuda` or `metal`).
@@ -145,8 +159,9 @@ pub fn available(config: &BackendConfig) -> bool {
 }
 
 /// mistral.rs inside this process, on the GPU of its build: the SafeTensors folder given to
-/// the bench is loaded as is, from that exact path. The SDK documents no seed, so decoding is
-/// greedy only, like hipfire.
+/// the bench (or a GGUF file, ROCm build) is loaded from that exact path, quantized at load
+/// when `mistralrs_isq` asks for it. The SDK documents no seed, so decoding is greedy only,
+/// like hipfire.
 #[cfg(feature = "mistralrs")]
 pub mod embedded {
     use std::ops::ControlFlow;
@@ -154,9 +169,7 @@ pub mod embedded {
     use std::time::Instant;
 
     use mistralrs::blocking::BlockingModel;
-    use mistralrs::{
-        NormalRequest, Request, RequestMessage, Response, SamplingParams, TextModelBuilder,
-    };
+    use mistralrs::{NormalRequest, Request, RequestMessage, Response, SamplingParams};
 
     use crate::eval::{Decoding, EvalError, GenerationOutcome, Result, TextGenerator};
 
@@ -172,23 +185,110 @@ pub mod embedded {
     }
 
     impl EmbeddedGenerator {
-        /// Loads the SafeTensors folder `model`. Must not run inside a tokio runtime.
-        pub fn load(model: &Path) -> Result<Self> {
-            if !model.is_dir() {
+        /// Loads `model` (a SafeTensors folder, or a `.gguf` file in a ROCm build) with the
+        /// in-situ quantization `isq`. Must not run inside a tokio runtime.
+        pub fn load(model: &Path, isq: Option<&str>) -> Result<Self> {
+            let path = std::path::absolute(model)
+                .map_err(|e| failed(crate::i18n::pick("path", "chemin"), e))?;
+            #[cfg(feature = "rocm")]
+            let model = rocm::load(&path, isq)?;
+            #[cfg(not(feature = "rocm"))]
+            let model = {
+                if isq.is_some() {
+                    return Err(failed(
+                        "mistralrs_isq",
+                        crate::i18n::pick(
+                            "applied by the ROCm build of surgeon only",
+                            "appliquée par la build ROCm de surgeon seulement",
+                        ),
+                    ));
+                }
+                if !path.is_dir() {
+                    return Err(failed(
+                        &path.display().to_string(),
+                        crate::i18n::pick(
+                            "SafeTensors folder expected (a GGUF goes through the \
+                             mistralrs-server binary)",
+                            "dossier SafeTensors attendu (un GGUF passe par le binaire \
+                             mistralrs-server)",
+                        ),
+                    ));
+                }
+                BlockingModel::from_builder(mistralrs::TextModelBuilder::new(
+                    path.to_string_lossy(),
+                ))
+                .map_err(|e| failed(crate::i18n::pick("loading", "chargement"), e))?
+            };
+            Ok(Self { model })
+        }
+    }
+
+    /// The ROCm build. The AMD GPU is asked for by name: mistral.rs falls back to the CPU when
+    /// no HIP runtime answers, so its absence must fail the load. PagedAttention is on, since
+    /// the HIP decode graphs need it, and a GGUF file loads here too.
+    #[cfg(feature = "rocm")]
+    mod rocm {
+        use std::path::Path;
+
+        use mistralrs::blocking::BlockingModel;
+        use mistralrs::{Device, GgufModelBuilder, PagedAttentionMetaBuilder, TextModelBuilder};
+
+        use super::failed;
+        use crate::eval::Result;
+
+        pub(super) fn load(path: &Path, isq: Option<&str>) -> Result<BlockingModel> {
+            let pick = crate::i18n::pick;
+            let gguf = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("gguf"));
+            // Anything else would be taken for a Hugging Face id and downloaded.
+            if !gguf && !path.is_dir() {
                 return Err(failed(
-                    &model.display().to_string(),
-                    crate::i18n::pick(
-                        "SafeTensors folder expected (a GGUF goes through the mistralrs-server \
-                     binary)",
-                        "dossier SafeTensors attendu (un GGUF passe par le binaire mistralrs-server)",
+                    &path.display().to_string(),
+                    pick(
+                        "SafeTensors folder or GGUF file expected",
+                        "dossier SafeTensors ou fichier GGUF attendu",
                     ),
                 ));
             }
-            let path = std::path::absolute(model)
-                .map_err(|e| failed(crate::i18n::pick("path", "chemin"), e))?;
-            let model = BlockingModel::from_builder(TextModelBuilder::new(path.to_string_lossy()))
-                .map_err(|e| failed(crate::i18n::pick("loading", "chargement"), e))?;
-            Ok(Self { model })
+            let device = Device::new_hip(0).map_err(|e| {
+                failed(
+                    pick("AMD GPU (HIP device 0)", "GPU AMD (périphérique HIP 0)"),
+                    e,
+                )
+            })?;
+            let isq = isq
+                .map(|value| {
+                    mistralrs::parse_isq_value(value, Some(&device))
+                        .map_err(|e| failed("mistralrs_isq", e))
+                })
+                .transpose()?;
+            // One sequence at a time never outgrows the default KV cache (4096 tokens).
+            let paged = PagedAttentionMetaBuilder::default()
+                .build()
+                .map_err(|e| failed("PagedAttention", e))?;
+            let loaded = match (gguf, path.parent(), path.file_name()) {
+                (true, Some(dir), Some(file)) => {
+                    let mut builder =
+                        GgufModelBuilder::new(dir.to_string_lossy(), vec![file.to_string_lossy()])
+                            .with_device(device)
+                            .with_paged_attn(paged);
+                    if let Some(isq) = isq {
+                        builder = builder.with_isq(isq);
+                    }
+                    BlockingModel::from_gguf_builder(builder)
+                }
+                _ => {
+                    let mut builder = TextModelBuilder::new(path.to_string_lossy())
+                        .with_device(device)
+                        .with_paged_attn(paged);
+                    if let Some(isq) = isq {
+                        builder = builder.with_isq(isq);
+                    }
+                    BlockingModel::from_builder(builder)
+                }
+            };
+            loaded.map_err(|e| failed(pick("loading", "chargement"), e))
         }
     }
 
@@ -217,12 +317,13 @@ pub mod embedded {
                 None,
                 None,
             );
-            let sender = self
-                .model
-                .inner()
-                .inner()
-                .get_sender(None)
-                .map_err(|e| failed("moteur", e))?;
+            let engine = self.model.inner().inner();
+            #[cfg(not(feature = "rocm"))]
+            let sender = engine.get_sender(None);
+            // The ROCm fork is mistral.rs 0.9, whose sender also takes a model category.
+            #[cfg(feature = "rocm")]
+            let sender = engine.get_sender(None, None);
+            let sender = sender.map_err(|e| failed("moteur", e))?;
             sender
                 .blocking_send(Request::Normal(Box::new(request)))
                 .map_err(|e| failed(crate::i18n::pick("sending", "envoi"), e))?;
@@ -281,6 +382,16 @@ pub mod embedded {
     }
 }
 
+/// What the in-process engine loads: a SafeTensors folder, and a GGUF file in a ROCm build
+/// (the other builds hand a GGUF to the mistral.rs binary).
+#[cfg(feature = "mistralrs")]
+fn embedded_loads(model: &Path) -> bool {
+    let gguf = model
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("gguf"));
+    model.is_dir() || (cfg!(feature = "rocm") && gguf)
+}
+
 /// The generator of `--backend mistralrs` on `model`: in this process when built for a GPU,
 /// else the binary found, else in this process on the CPU (`--features mistralrs` alone).
 /// The embedded engine decodes greedily only (its SDK takes no seed).
@@ -295,7 +406,7 @@ pub fn generator(
 ) -> crate::eval::Result<Box<dyn crate::eval::TextGenerator>> {
     let binary = locate(config);
     #[cfg(feature = "mistralrs")]
-    if model.is_dir() && (EMBEDDED_GPU || binary.is_none()) {
+    if embedded_loads(model) && (EMBEDDED_GPU || binary.is_none()) {
         if !greedy {
             return Err(EvalError::InvalidConfig(
                 crate::i18n::pick(
@@ -307,7 +418,22 @@ pub fn generator(
                     .into(),
             ));
         }
-        return Ok(Box::new(embedded::EmbeddedGenerator::load(model)?));
+        return Ok(Box::new(embedded::EmbeddedGenerator::load(
+            model,
+            config.mistralrs_isq.as_deref(),
+        )?));
+    }
+    // A mistral.rs binary would serve the checkpoint unquantized: refused, not ignored.
+    if config.mistralrs_isq.is_some() {
+        return Err(EvalError::InvalidConfig(
+            crate::i18n::pick(
+                "mistralrs_isq is applied by the mistral.rs built into surgeon (ROCm build) \
+                 only: remove it to measure with the mistral.rs binary",
+                "mistralrs_isq n'est appliquée que par le mistral.rs intégré à surgeon (build \
+                 ROCm) : retirez-la pour mesurer avec le binaire mistral.rs",
+            )
+            .into(),
+        ));
     }
     match binary {
         Some(binary) => Ok(Box::new(start(&binary, model, seed, opts, cancel)?)),
@@ -335,6 +461,29 @@ mod tests {
         assert!(not_found(&config).contains("mistralrs_bin"));
         std::fs::write(&bin, b"").unwrap();
         assert_eq!(locate(&config), Some(bin));
+    }
+
+    #[test]
+    fn mistralrs_isq_is_refused_when_the_binary_would_serve() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir
+            .path()
+            .join(format!("mistralrs-server{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&bin, b"").unwrap();
+        let config = BackendConfig {
+            mistralrs_bin: Some(bin),
+            mistralrs_isq: Some("q4k".into()),
+            ..Default::default()
+        };
+        // A GPU build loads the folder in process, where the quantization applies.
+        if EMBEDDED_GPU {
+            return;
+        }
+        let opts = ServerOptions::default();
+        let err = generator(dir.path(), &config, 0, &opts, true, &AtomicBool::new(false))
+            .err()
+            .expect("refused before any launch");
+        assert!(err.to_string().contains("mistralrs_isq"), "{err}");
     }
 
     #[test]

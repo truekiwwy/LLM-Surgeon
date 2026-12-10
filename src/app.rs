@@ -296,6 +296,19 @@ pub fn run_with(mut cli: Cli, deps: &AppDeps, out: &mut dyn Write, err: &mut dyn
     match &cli.command {
         Commands::Schema(args) => return crate::mcp::write_schema(args.kind, out),
         Commands::Mcp(args) => return crate::mcp::run_stdio(args, deps, out, err),
+        Commands::Serve(args) => return crate::serve::run(args, deps, err),
+        Commands::EngineVram => {
+            return match crate::serve::engine::print_hip_vram() {
+                Ok(json) => {
+                    let _ = writeln!(out, "{json}");
+                    exit::OK
+                }
+                Err(e) => {
+                    let _ = writeln!(err, "{e}");
+                    exit::GENERAL
+                }
+            }
+        }
         // The TUI owns the terminal and has no envelope; it restores the terminal and
         // catches its own panics (code 70).
         Commands::Tui(args) => return crate::tui::run_cli(args, cli.json, deps, out, err),
@@ -365,6 +378,8 @@ fn command_name(command: &Commands) -> &'static str {
         Commands::Schema(_) => "schema",
         Commands::Tui(_) => "tui",
         Commands::Mcp(_) => "mcp",
+        Commands::Serve(_) => "serve",
+        Commands::EngineVram => "engine-vram",
         Commands::Autotune(_) => "autotune",
         Commands::Diff(_) => "diff",
         Commands::Lora(args) => match args.command {
@@ -472,7 +487,11 @@ fn dispatch(command: &Commands, deps: &AppDeps, io: &mut Io) -> Outcome {
         Commands::Sign(args) => crate::audit::core_sign(args, &io.ui),
         Commands::VerifyAttestation(args) => crate::audit::core_verify(args, &io.ui),
         // Routed by run_with before dispatch: they have no envelope.
-        Commands::Schema(_) | Commands::Mcp(_) | Commands::Tui(_) => Err(Outcome::fail(
+        Commands::Schema(_)
+        | Commands::Mcp(_)
+        | Commands::Serve(_)
+        | Commands::EngineVram
+        | Commands::Tui(_) => Err(Outcome::fail(
             exit::INTERNAL,
             crate::i18n::pick(
                 "command without a JSON envelope",
@@ -2510,6 +2529,29 @@ fn core_apply_gguf(
         .with_kind("model_error")
     })?;
     let mut warnings: Vec<String> = patch.warnings.iter().map(ToString::to_string).collect();
+    // A split model is patched as one file, merged beside its parts once, then reused.
+    let model = match gguf::merge::single_file(&model) {
+        Ok(merged) if merged != model => {
+            warnings.push(tr!(
+                "split model: its parts were merged into {}, which is the file patched",
+                "modèle scindé : ses parties ont été fusionnées dans {}, le fichier patché",
+                merged.display()
+            ));
+            merged
+        }
+        Ok(_) => model,
+        Err(e) => {
+            return Err(Outcome::fail(
+                exit::GENERAL,
+                tr!(
+                    "{}: merging the split model failed: {e}",
+                    "{} : la fusion du modèle scindé a échoué : {e}",
+                    model.display()
+                ),
+            )
+            .with_kind("model_error"))
+        }
+    };
     if opts.force_no_backup && !request.dry_run {
         warnings.push(
             crate::i18n::pick(

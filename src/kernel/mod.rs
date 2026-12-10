@@ -31,6 +31,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod child;
 pub mod dispatch;
 pub mod links;
 pub mod metrics;

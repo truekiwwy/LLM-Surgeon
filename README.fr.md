@@ -153,7 +153,7 @@ Autres commandes : `compose`, `autotune`, `diff`, `lora merge`, `lora extract`, 
 
 Il est approché sur gemma2 et gemma3 : une norme apprise après chaque sous-couche réinjecte une partie de la direction, et `apply` refuse une ablation approchée sauf si `--accept-approximate` est donné. gpt_oss est intégré mais son ablation par les poids est refusée (`unsupported` : experts MXFP4 fusionnés avec un biais). La passe avant native (extraction et génération native) existe pour llama/mistral, qwen2, qwen3, mistral3 (Mistral Small 3.1/3.2, Ministral 3), qwen3_moe, gemma2, gemma3 et gpt_oss ; elle est vérifiée contre transformers. Qwen2-MoE, DeepSeek, Phi-3, Falcon, Command-R et Gemma 1 n'en ont pas.
 
-Le patch GGUF gère F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K et Q6_K. Les GGUF en plusieurs parties et en big-endian ne sont pas pris en charge. Détails et exactitude : [REFERENCE.md](docs/REFERENCE.md#formats).
+Le patch GGUF gère F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K et Q6_K ; les cibles i-quant (IQ1_S à IQ4_XS) sont refusées avant toute écriture (inspect et bench fonctionnent). Un GGUF en plusieurs parties (`name-00001-of-0000N.gguf`) est fusionné une fois dans `name.gguf` à côté de ses parties, qui restent intactes ; les fichiers big-endian ne sont pas pris en charge. Détails et exactitude : [REFERENCE.md](docs/REFERENCE.md#formats).
 
 <a id="backends"></a>
 ### Backends d'inférence
@@ -173,7 +173,7 @@ Le backend ne sert qu'aux mesures (`bench`, `eval`, `pipeline`) ; patcher n'en d
 <a id="agents"></a>
 ## Agents et MCP
 
-`surgeon mcp` est un serveur MCP sur stdio. Il sert vingt-trois outils, qui renvoient la même enveloppe que `--json` : `surgeon_check`, `surgeon_inspect`, `surgeon_apply`, `surgeon_eval`, `surgeon_extract`, `surgeon_bench`, `surgeon_autotune`, `surgeon_diff`, `surgeon_lora`, `surgeon_pipeline`, `surgeon_graph`, `surgeon_backends`, `surgeon_restore`, `surgeon_compose`, `surgeon_doctor`, `surgeon_files`, `surgeon_workspace`, `surgeon_causal_trace`, `surgeon_checkpoint`, `surgeon_sweep`, et les outils du studio `record_finding`, `show_in_3d` et `update_plan`.
+`surgeon mcp` est un serveur MCP sur stdio. Il sert vingt-six outils, qui renvoient la même enveloppe que `--json` : `surgeon_check`, `surgeon_inspect`, `surgeon_apply`, `surgeon_eval`, `surgeon_extract`, `surgeon_bench`, `surgeon_autotune`, `surgeon_diff`, `surgeon_lora`, `surgeon_pipeline`, `surgeon_graph`, `surgeon_backends`, `surgeon_restore`, `surgeon_compose`, `surgeon_doctor`, `surgeon_files`, `surgeon_workspace`, `surgeon_causal_trace`, `surgeon_checkpoint`, `surgeon_sweep`, `surgeon_select_model`, `surgeon_engine`, `surgeon_chat`, et les outils du studio `record_finding`, `show_in_3d` et `update_plan`.
 
 Garde-fous : les outils ne touchent que les dossiers donnés avec `--allow-dir` (ou `--allow-read`), `--read-only` refuse les écritures, et une sauvegarde est obligatoire sauf avec `--allow-no-backup`. Déclaration dans Claude Code, Codex ou Cursor : [MCP.md](docs/MCP.md) et [AGENTS.md](docs/AGENTS.md). L'application de bureau (`surgeon-gui`) fait tourner l'agent elle-même et montre la chirurgie en 3D : [STUDIO.md](docs/STUDIO.md).
 

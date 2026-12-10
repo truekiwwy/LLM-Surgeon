@@ -464,7 +464,7 @@ The Model Context Protocol (MCP) lets an AI assistant call external tools throug
 <a id="tools"></a>
 ### 4.2 Tools
 
-`surgeon mcp` serves twenty-three tools: fifteen, one per engine command (a command and its tool share the same core, arguments and JSON envelope; `backend detect --save` stays CLI only, an agent never rewrites the operator's configuration), `surgeon_files` for an agent's working files, `surgeon_causal_trace`, `surgeon_checkpoint` and `surgeon_sweep` (MCP only), and four studio tools (real answer of `tools/list`, also printed by `surgeon schema --kind tools`):
+`surgeon mcp` serves twenty-six tools: fifteen, one per engine command (a command and its tool share the same core, arguments and JSON envelope; `backend detect --save` stays CLI only, an agent never rewrites the operator's configuration), `surgeon_files` for an agent's working files, `surgeon_causal_trace`, `surgeon_checkpoint`, `surgeon_sweep`, `surgeon_select_model`, `surgeon_engine` and `surgeon_chat` (MCP only), and four studio tools (real answer of `tools/list`, also printed by `surgeon schema --kind tools`):
 
 | Tool | Role |
 | --- | --- |
@@ -488,6 +488,9 @@ The Model Context Protocol (MCP) lets an AI assistant call external tools throug
 | `surgeon_checkpoint` | Instant snapshots of a working copy under `work/checkpoints/<id>/`: `action` `create` (hard links, a copy on another volume, SHA-256 manifest, label, metrics and parent), `list` (the tree and the real disk footprint, a shared file counted once) and `restore` (checkpoint verified, then an atomic folder swap). An apply copies a file shared with a checkpoint before writing it, so a checkpoint never changes; tools cannot write under the store. |
 | `surgeon_sweep` | Automatic Pareto sweep: every point of vectors x `layers` windows x `alphas` is applied to the working copy, measured (target success rate, drift against the start), kept as a checkpoint when it improves the front within `max_drift`, rolled back otherwise; returns the non-dominated points and leaves the copy on the best compromise. |
 | `surgeon_workspace` | Studio project for an agent that works outside the GUI: `action` `init` writes `project.surgeon.json` with the origin model as the Studio records it (canonical path, SHA-256 and size) and creates `runs/`, `artifacts/`, `copies/` and `chat/`. The origin is only read; an existing manifest is replaced only with `force`. |
+| `surgeon_select_model` | Starts or restarts the supervised mistral.rs on a model (`model`, `max_seq_len`, `isq`, `plan_only`); layers go to the GPU while they fit, the rest to the RAM ([MCP.md](MCP.md#served-engine-surgeon_select_model-surgeon_engine-surgeon_chat)). |
+| `surgeon_engine` | `action` `status`, `reload` or `stop` of that engine. |
+| `surgeon_chat` | One chat completion from the served model (`prompt` or `messages`, `max_tokens`, `temperature`). |
 | `record_finding` | Studio project only: appends a finding to the evidence log (`chat/findings.jsonl`), citing the `run_id` every other tool returns in a project. |
 | `show_in_3d` | Studio project only: selects a tensor or graph node in the studio's 3D view (`chat/focus.json`). |
 | `update_plan` | Studio project only: replaces the plan shown to the user (`chat/plan.json`). |

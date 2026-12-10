@@ -71,6 +71,7 @@
 pub mod args;
 pub mod backend;
 pub mod mapping;
+pub mod merge;
 pub mod parse;
 pub mod project;
 pub mod quant;

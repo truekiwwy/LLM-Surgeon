@@ -414,7 +414,7 @@ fn default_extract_max_tokens() -> u32 {
 }
 
 /// Draft-07 with every subschema inlined: many MCP clients mishandle `$ref`.
-fn schema_value<T: JsonSchema>() -> Value {
+pub(super) fn schema_value<T: JsonSchema>() -> Value {
     let mut settings = SchemaSettings::draft07();
     settings.inline_subschemas = true;
     let schema = settings.into_generator().into_root_schema_for::<T>();
@@ -444,7 +444,13 @@ pub fn patch_schema() -> Value {
     schema_value::<PatchFile>()
 }
 
-fn tool(name: &str, title: &str, description: &str, input: Value, annotations: Value) -> Value {
+pub(super) fn tool(
+    name: &str,
+    title: &str,
+    description: &str,
+    input: Value,
+    annotations: Value,
+) -> Value {
     let mut annotations = annotations;
     annotations["title"] = json!(title);
     annotations["openWorldHint"] = json!(false);
@@ -467,6 +473,7 @@ pub fn tool_definitions() -> Value {
         list.extend(super::tools_session::definitions());
         list.extend(super::tools_trace::definitions());
         list.extend(super::tools_checkpoint::definitions());
+        list.extend(super::tools_engine::definitions());
     }
     sorted(tools)
 }
@@ -628,6 +635,7 @@ pub(crate) fn is_known(name: &str) -> bool {
         || super::tools_session::NAMES.contains(&name)
         || super::tools_trace::NAMES.contains(&name)
         || super::tools_checkpoint::NAMES.contains(&name)
+        || super::tools_engine::NAMES.contains(&name)
 }
 
 pub(crate) struct ToolContext<'a> {
@@ -653,6 +661,12 @@ const WRITES_WEIGHTS: [&str; 7] = [
 /// `tools/call` result for a known tool. Every failure here is a tool execution error
 /// (`isError: true`), never a JSON-RPC error: the agent reads it and can correct itself.
 pub(crate) fn call(name: &str, arguments: Value, ctx: &mut ToolContext) -> Value {
+    // The model a write may change under the supervised engine (a dry run writes nothing).
+    let written = (WRITES_WEIGHTS.contains(&name)
+        && arguments.get("dry_run").and_then(Value::as_bool) != Some(true))
+    .then(|| arguments.get("model").and_then(Value::as_str))
+    .flatten()
+    .map(|m| ctx.cfg.sandbox.base().join(m));
     let (command, result) = match name {
         _ if super::tools_session::NAMES.contains(&name) => {
             super::tools_session::call(name, arguments, ctx)
@@ -681,6 +695,9 @@ pub(crate) fn call(name: &str, arguments: Value, ctx: &mut ToolContext) -> Value
         super::tools_checkpoint::TOOL_CHECKPOINT | super::tools_checkpoint::TOOL_SWEEP => {
             super::tools_checkpoint::call(name, arguments, ctx)
         }
+        _ if super::tools_engine::NAMES.contains(&name) => {
+            super::tools_engine::call(name, arguments, ctx)
+        }
         _ => ("extract", extract_direction(arguments, ctx)),
     };
     if WRITES_WEIGHTS.contains(&name) {
@@ -691,6 +708,12 @@ pub(crate) fn call(name: &str, arguments: Value, ctx: &mut ToolContext) -> Value
     let mut outcome = result.unwrap_or_else(|failure| failure);
     if !outcome.is_ok() && ctx.deps.interrupted.load(Ordering::SeqCst) {
         outcome = outcome.with_kind("cancelled");
+    }
+    if let Some(model) = &written {
+        let reload = crate::serve::engine::after_write(name, Some(model), outcome.is_ok());
+        if let (Some(reload), Value::Object(data)) = (reload, &mut outcome.data) {
+            data.insert("engine_reload".into(), reload);
+        }
     }
     let envelope = envelope_of(Some(command), &outcome);
     json!({
